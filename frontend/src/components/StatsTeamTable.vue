@@ -12,14 +12,14 @@
     <table class="st-table st-fit">
       <thead>
         <tr>
-          <th>{{ $t('stats.team') }}</th>
-          <th>{{ $t('stats.campaigns') }}</th>
-          <th>{{ $t('stats.sent') }}</th>
-          <th>{{ $t('stats.click') }} ▼ <stats-help field="click" :details="headerClickDetails" /></th>
-          <th>{{ $t('stats.perCampaign') }}</th>
-          <th>{{ $t('stats.open') }} <stats-help field="open" /></th>
-          <th>{{ $t('stats.bounce') }} (2%) <stats-help field="bounce" /></th>
-          <th>{{ $t('stats.complaint') }} (0.1%) <stats-help field="complaint" /></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.team') }}</span></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.campaigns') }}</span></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.sent') }}</span></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.click') }} ▼</span><stats-help field="click" :details="headerClickDetails" /></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.perCampaign') }}</span></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.open') }}</span><stats-help field="open" /></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.bounce') }} (2%)</span><stats-help field="bounce" /></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.complaint') }} (0.1%)</span><stats-help field="complaint" /></span></th>
         </tr>
       </thead>
       <tbody>
@@ -42,7 +42,7 @@
               <span v-if="!r.a.enough" class="st-tag dash">{{ $t('stats.small') }} · {{ $t('stats.sent') }} {{ n(r.a.sent) }}</span>
               <span v-if="selected === r.tag" class="st-tag dash">✓ {{ $t('stats.shownBelow') }}</span>
             </td>
-            <td>{{ r.a.n }}<span class="s">{{ $t('stats.rateCount', { n: r.a.nRate }) }}{{ excluded(r.a) }}</span></td>
+            <td>{{ r.a.n }}<span class="s brk">{{ $t('stats.rateCount', { n: r.a.nRate }) }}{{ excluded(r.a) }}</span></td>
             <td>{{ n(r.a.sent) }}</td>
             <template v-if="r.a.enough">
               <td>
@@ -51,12 +51,15 @@
                 <span class="s brk">{{ n(r.a.clickers) }}{{ $t('stats.people') }} · <span :class="chgClass(r, 'click')">{{ prevText(r, 'click') }}</span></span>
               </td>
               <td>
-<svg v-if="spark(r).length" :width="spark(r).length * 10" height="24" style="display:block;margin-left:auto">
-                  <title>{{ $t('stats.perCampaignTitle') }}</title>
-                  <rect v-for="(b, i) in spark(r)" :key="i" :x="i * 10" :y="24 - b" width="8" :height="b"
-                    :fill="i === spark(r).length - 1 ? '#0055d4' : '#aab4c5'" />
-                </svg>
-</td>
+                <div v-if="spark(r).bars.length" class="st-spark">
+                  <svg :width="spark(r).bars.length * 10" height="24">
+                    <title>{{ sparkTitle(r) }}</title>
+                    <rect v-for="(b, i) in spark(r).bars" :key="i" :x="i * 10" :y="24 - b" width="8" :height="b"
+                      :fill="i === spark(r).bars.length - 1 ? '#0055d4' : '#aab4c5'" />
+                  </svg>
+                  <span v-if="sparkCaption(r)" class="st-spark-cap" data-cy="spark-caption">{{ sparkCaption(r) }}</span>
+                </div>
+              </td>
               <td>{{ pt(r.a.open) }}<span class="s brk">{{ n(r.a.viewers) }}{{ $t('stats.people') }} · <span :class="chgClass(r, 'open')">{{ prevText(r, 'open') }}</span></span></td>
               <td>
 <span :class="{ 'st-over': bounceWarning(r.a) }">{{ pt(r.a.bounce) }}<template v-if="bounceWarning(r.a)"> ⚠</template></span>
@@ -77,7 +80,7 @@
         </template>
         <tr class="tot" data-cy="team-row-all">
           <td>{{ $t('stats.all') }}</td>
-          <td>{{ all.n }}<span class="s">{{ $t('stats.rateCount', { n: all.nRate }) }}</span></td>
+          <td>{{ all.n }}<span class="s brk">{{ $t('stats.rateCount', { n: all.nRate }) }}</span></td>
           <td>{{ n(all.sent) }}</td>
           <td>
 <span v-if="all.nRate" class="st-rbv"><b>{{ pt(all.click) }}</b><stats-help field="click" :details="clickDetails(all, prevAll)" /><span class="st-bar"><i style="background:#b9c1cf" :style="{ width: w(all.click) }" /><u :style="{ left: w(all.click) }" /></span></span>
@@ -99,7 +102,8 @@
 import StatsHelp from './StatsHelp.vue';
 import { MIN, NEUTRAL } from '../stats-definitions';
 import {
-  change, changeText, bounceOver, complaintOver, fmt, pctText, clickRate, classify, teamLabel, previousStatus, NO_TEAM_KEY,
+  change, changeText, bounceOver, complaintOver, fmt, pctText, teamLabel, previousStatus, NO_TEAM_KEY,
+  sparkBars, SPARK_MAX,
 } from '../stats';
 
 export default {
@@ -146,11 +150,17 @@ export default {
       const x = [a.collecting ? this.$t('stats.collectingN', { n: a.collecting }) : '', a.untracked ? this.$t('stats.untrackedN', { n: a.untracked }) : ''].filter(Boolean);
       return x.length ? ` · ${x.join(' · ')} ${this.$t('stats.excluded')}` : '';
     },
-    // Bars of the click rates of the team's campaigns, oldest first, 0% at the bottom (14% = full).
-    spark(r) {
-      return r.camps.filter((c) => classify(c, this.now).rateOk)
-        .sort((x, y) => new Date(x.startedAt) - new Date(y.startedAt))
-        .map((c) => Math.max(1, Math.min(24, (clickRate(c) / 14) * 24)));
+    // The latest SPARK_MAX click rates that count. Within that window the bars run oldest first.
+    spark(r) { return sparkBars(r.camps, this.now); },
+    sparkCaption(r) {
+      const s = this.spark(r);
+      return s.total > SPARK_MAX ? this.$t('stats.sparkWindow', { n: SPARK_MAX, total: s.total }) : '';
+    },
+    sparkTitle(r) {
+      const s = this.spark(r);
+      return s.total > SPARK_MAX
+        ? this.$t('stats.sparkWindowTitle', { n: SPARK_MAX })
+        : this.$t('stats.perCampaignTitle');
     },
     chgOf(r, kind) {
       const p = this.prevByTeam[r.tag];

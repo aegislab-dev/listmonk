@@ -147,7 +147,8 @@ describe('Statistics dashboard (fixed answers)', () => {
         expect(lines($td.find('[data-cy=campaign-subject]')[0])).to.be.greaterThan(1);
       });
       cy.get('[data-cy=camp-row-15] td').eq(1).then(($td) => expect(lines($td[0])).to.equal(1));
-      cy.get('[data-cy=stats-campaigns] thead th').each(($th) => expect($th[0].getBoundingClientRect().height).to.be.lessThan(40));
+      // LST-85: an English header may wrap onto two or three lines. A column crushed to one letter is still too tall.
+      cy.get('[data-cy=stats-campaigns] thead th').each(($th) => expect($th[0].getBoundingClientRect().height).to.be.lessThan(96));
     };
     check(false);
     // A laptop and a narrow window: one link a line, still no link broken.
@@ -589,7 +590,8 @@ describe('Statistics dashboard (fixed answers)', () => {
     cy.get('[data-cy=period-all]').click();
     cy.wait('@allStats').its('request.query.from').should('eq', 'all');
     cy.get('[data-cy=camp-row-900]').should('contain', 'Historic campaign');
-    cy.get('[data-cy="team-row-팀:가"]').click();
+    // The row's center can be the "?" (it stops the click). The team name is the control that filters.
+    cy.get('[data-cy="team-row-팀:가"] .st-team-select').click();
     cy.wait('@allStats').its('request.query.from').should('eq', 'all');
     cy.get('[data-cy=team-filter]').should('contain', '가');
     cy.get('[data-cy=camp-row-900]').should('exist');
@@ -646,7 +648,8 @@ describe('Statistics dashboard (fixed answers)', () => {
     stub({ cur: [...repeated, camp({ id: 200, team_tags: ['팀:나'], sent: 100, ledger_rows: 100, overlap30: 0 })], overlapTotals: teams });
     visitWithFixedClock();
     cy.get('[data-cy=concl-overlap]').should('contain', '66.7% (200 of 300 unique recipients)');
-    cy.get('[data-cy="team-row-팀:가"]').click();
+    // The row's center can be the "?" (it stops the click). The team name is the control that filters.
+    cy.get('[data-cy="team-row-팀:가"] .st-team-select').click();
     cy.get('[data-cy=concl-overlap]').should('contain', '100.0% (200 of 200 unique recipients)').and('not.contain', '400');
   });
 
@@ -668,6 +671,123 @@ describe('Statistics dashboard (fixed answers)', () => {
     cy.get('[data-cy=card-overlap]').should('contain', 'Calculating send overlap');
     cy.wait('@overlap');
     cy.get('[data-cy=card-overlap]').should('contain', 'at least 95%');
+  });
+
+  // LST-85: the sparkline stops at 12, English headers keep their words, and the tables stay inside 1280.
+  it('caps the trend bars and keeps the English tables inside a 1280 window', () => {
+    const trend = (team, n, id0) => Array.from({ length: n }, (_, i) => camp({
+      id: id0 + i,
+      name: `${team} trend ${i}`,
+      team_tags: [team],
+      started_at: day(40 - i),
+      clickers: 40 + i,
+      sent: 1000,
+    }));
+    stub({ cur: [
+      ...trend('팀:가', 13, 100),
+      camp({ id: 190, name: 'Still collecting', team_tags: ['팀:가'], started_at: day(1), sent: 1000, clickers: 50 }),
+      ...trend('팀:나', 4, 200),
+    ] });
+    cy.viewport(1280, 900);
+    visitWithFixedClock();
+    cy.wait('@stats');
+    cy.get('[data-cy="team-row-팀:가"] svg').should('have.attr', 'width', '120');
+    cy.get('[data-cy="team-row-팀:가"] [data-cy=spark-caption]').should('have.text', 'Latest 12 of 13');
+    cy.get('[data-cy="team-row-팀:가"] svg title').should('have.text', 'Latest 12, oldest first within them');
+    cy.get('[data-cy="team-row-팀:나"] svg').should('have.attr', 'width', '40');
+    cy.get('[data-cy="team-row-팀:나"]').should('not.contain', 'Latest');
+    cy.get('[data-cy=stats-teams]').should('contain', 'Open rate (for reference)');
+    cy.get('[data-cy=stats-campaigns]').should('contain', 'Click rate vs team median');
+    cy.get('[data-cy=stats-teams] thead th').last().find('[data-cy=help-complaint]').should('exist');
+    cy.document().then((doc) => {
+      expect(doc.documentElement.scrollWidth).to.be.at.most(doc.documentElement.clientWidth + 1);
+    });
+    cy.get('[data-cy=stats-teams] table, [data-cy=stats-campaigns] table').each(($table) => {
+      const doc = $table[0].ownerDocument.documentElement;
+      expect($table[0].getBoundingClientRect().right).to.be.at.most(doc.clientWidth + 1);
+    });
+  });
+
+  // LST-85: a weekday (and a subject-length band) with only a campaign inside the three-day window
+  // is not "No sends". Running campaigns still are.
+  it('says a weekday is collecting when its only campaign is not settled yet', () => {
+    const monday = (id) => camp({ id, clickers: 100, started_at: day(9), sent: 1000, subject: 'Short' });
+    const fresh = camp({
+      id: 50, name: 'Fresh Wednesday', started_at: day(0), sent: 8272, clickers: 100,
+      subject: 'x'.repeat(41),
+    });
+    const running = camp({
+      id: 51, name: 'Running Thursday', status: 'running', started_at: day(6), sent: 500, subject: 'Short',
+    });
+    stub({ cur: [monday(1), monday(2), monday(3), fresh, running] });
+    visitWithFixedClock();
+    cy.contains('[data-cy=card-weekday] .st-br', 'Wed').should('contain', 'Collecting')
+      .and('contain', '1 campaign').and('contain', '8,272 sent')
+      .and('not.contain', 'No sends').and('not.contain', '%');
+    cy.contains('[data-cy=card-weekday] .st-br', 'Thu').should('contain', 'No sends').and('not.contain', 'Collecting');
+    cy.contains('[data-cy=card-weekday] .st-br', 'Tue').should('contain', 'No sends');
+    cy.get('[data-cy=small-weekday]').should('not.exist');
+    cy.get('[data-cy=card-weekday]').should('not.contain', 'Highest');
+    cy.contains('[data-cy=card-length] .st-br', '20 or fewer').should('contain', '3 campaigns').and('not.contain', 'Collecting');
+    cy.contains('[data-cy=card-length] .st-br', '41 or more').should('contain', 'Collecting').and('contain', '8,272 sent');
+  });
+
+  // LST-85: overlap rows show the whole campaign name, the send time, and a team mark only on the all-teams view.
+  it('shows the full campaign name on a send-overlap row', () => {
+    const name = 'Nov 16 US TikTok affiliates (round 2, existing people)';
+    const otherName = 'December LUNA concealer palette, round 2';
+    stub({ cur: [
+      camp({ id: 58, name, started_at: day(12), overlap30: 400, ledger_rows: 1000 }),
+      camp({
+        id: 71, name: otherName, team_tags: ['팀:나'], own: false, lists: undefined,
+        started_at: day(11), overlap30: 200, ledger_rows: 1000,
+      }),
+    ] });
+    visitWithFixedClock();
+    cy.contains('[data-cy=card-overlap] .st-br', name).within(() => {
+      cy.get('.nm').should('have.attr', 'title', `#58 ${name}`);
+      cy.get('.st-pill').should('contain', 'My team');
+      cy.get('.when').should('contain', '11-13');
+      cy.get('.nm').then(($nm) => expect($nm[0].scrollWidth).to.be.at.most($nm[0].clientWidth + 1));
+    });
+    cy.contains('[data-cy=card-overlap] .st-br', otherName).find('.st-tag').should('have.text', '나');
+    cy.get('[data-cy="team-row-팀:가"] .st-team-select').click();
+    cy.contains('[data-cy=card-overlap] .st-br', name).within(() => {
+      cy.get('.st-pill').should('not.exist');
+      cy.get('.st-tag').should('not.exist');
+      cy.get('.when').should('exist');
+    });
+    cy.get('[data-cy=card-overlap]').should('not.contain', otherName);
+  });
+
+  // LST-85: names in one card share a column. A long name wraps inside 16em, and a full-width card may use 22em.
+  it('gives every name in a card the same column and does not clip a long one', () => {
+    const longList = '2팀 11월 18일 폴란드 팔로업(젤리패드+트러블패드)';
+    stub({ cur: [
+      camp({ id: 40, lists: [{ id: 1, name: longList }], clickers: 126, started_at: day(10) }),
+      camp({ id: 41, lists: [{ id: 2, name: '짧은' }], clickers: 63, started_at: day(11) }),
+    ] });
+    cy.viewport(1280, 900);
+    visitWithFixedClock();
+    cy.get('[data-cy=card-list] .nm').should('have.length', 2).then(($nm) => {
+      const widths = [...$nm].map((el) => Math.round(el.getBoundingClientRect().width));
+      expect(widths[0]).to.equal(widths[1]);
+      expect(widths[0]).to.be.at.least(110);
+      expect(widths[0]).to.be.at.most(201);
+      [...$nm].forEach((el) => expect(el.scrollWidth).to.be.at.most(el.clientWidth + 1));
+    });
+    cy.get('[data-cy=card-list]').should('contain', longList);
+    cy.get('[data-cy=card-list] .nm').first().should('have.attr', 'title', longList);
+    cy.get('[data-cy=card-list] .tr').then(($tr) => {
+      const lefts = [...$tr].map((el) => Math.round(el.getBoundingClientRect().left));
+      expect(new Set(lefts).size).to.equal(1);
+    });
+    cy.contains('[data-cy=stats-insights] .st-chips button', 'Lists and sources').click();
+    cy.get('[data-cy=card-list] .nm').first().then(($nm) => {
+      const width = $nm[0].getBoundingClientRect().width;
+      expect(width).to.be.greaterThan(201);
+      expect(width).to.be.at.most(276);
+    });
   });
 
   it('shows the empty "no sends" rows when no campaign was sent', () => {

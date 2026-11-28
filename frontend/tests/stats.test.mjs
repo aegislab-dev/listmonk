@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   aggregate, change, changeText, classify, formatKST, groupBy, lengthBandOf, listGroups, medianOf,
   overlapRows, recipientRows, teamMedian, teamRows, weekdayOf, clickRate, bounceOver, complaintOver, campaignSummary, followupPairs, NO_TEAM_KEY,
+  sparkBars, SPARK_MAX,
 } from '../src/stats.js';
 import { readFileSync } from 'node:fs';
 import { DEFINITIONS, MIN, helpParts } from '../src/stats-definitions.js';
@@ -177,6 +178,71 @@ test('groups: a group needs three campaigns and 1,000 messages, and the best nee
   assert.equal(lone.best, null, 'no best with one group that qualifies');
 });
 
+test('a group with only campaigns still collecting is listed, without a rate or a small-sample count', () => {
+  const mon = new Date('2026-11-16T01:00:00Z').toISOString(); // Monday, settled by NOW
+  const wed = new Date('2026-11-24T18:00:00Z').toISOString(); // Wednesday 03:00 KST, a few hours old
+  const thu = new Date('2026-11-19T01:00:00Z').toISOString(); // Thursday
+  const youngMon = new Date('2026-11-23T01:00:00Z').toISOString(); // Monday, under three days
+  const labels = ['월', '화', '수', '목'];
+  const settled = [1, 2, 3].map(() => camp({ startedAt: mon, sent: 1000, clickers: 100 }));
+  const fresh = camp({ startedAt: wed, sent: 8272, clickers: 900 });
+  const running = camp({ status: 'running', startedAt: thu, sent: 500, clickers: 100 });
+  const paused = camp({ status: 'paused', startedAt: thu, sent: 500 });
+  const g = groupBy([...settled, fresh, running, paused], labels, (c) => weekdayOf(c), NOW);
+  assert.equal(g.rows[2].label, '수');
+  assert.deepEqual(g.rows[2].collecting, { n: 1, sent: 8272 });
+  assert.equal(g.rows[2].n, 0);
+  assert.equal(g.rows[2].ok, false);
+  assert.equal(g.rows[2].a.click, null);
+  assert.ok(g.listed.includes(g.rows[2]));
+  assert.equal(g.rows[1].collecting, null, 'a day with no campaign stays "no sends"');
+  assert.equal(g.rows[1].n, 0);
+  assert.equal(g.rows[3].collecting, null, 'running and paused are not collecting');
+  assert.equal(g.rows[3].n, 0);
+  assert.equal(g.small, 0);
+  assert.equal(g.best, null, 'one settled group is not a comparison');
+  assert.ok(!g.ok.includes(g.rows[2]));
+
+  const mixed = groupBy([
+    ...settled,
+    camp({ startedAt: youngMon, sent: 4000, clickers: 2000 }),
+  ], labels, (c) => weekdayOf(c), NOW);
+  assert.equal(mixed.rows[0].collecting, null, 'collecting campaigns are not added to a settled line');
+  assert.equal(mixed.rows[0].n, 3);
+  assert.equal(mixed.rows[0].a.sent, 3000);
+
+  const small = groupBy([
+    camp({ startedAt: mon, sent: 1000, clickers: 100 }),
+    camp({ startedAt: youngMon, sent: 8000, clickers: 100 }),
+  ], ['월'], () => 0, NOW);
+  assert.equal(small.rows[0].collecting, null);
+  assert.equal(small.rows[0].a.sent, 1000);
+  assert.equal(small.listed.length, 0);
+  assert.equal(small.small, 1, 'a small settled sample is still only a count, even with a collecting sibling');
+
+  const unsent = groupBy([
+    camp({ startedAt: wed, sent: 0, clickers: 0 }),
+    camp({ status: 'cancelled', startedAt: wed, sent: 100 }),
+  ], ['수'], () => 0, NOW);
+  assert.equal(unsent.rows[0].collecting, null);
+  assert.equal(unsent.rows[0].n, 0);
+});
+
+test('the team sparkline keeps the latest 12 campaigns that count, oldest first inside that window', () => {
+  assert.equal(SPARK_MAX, 12);
+  const camps = Array.from({ length: 14 }, (_, i) => camp({ startedAt: day(30 - i), clickers: 10 + i }));
+  camps.push(camp({ startedAt: day(1), clickers: 900 }));
+  camps.push(camp({ status: 'running', startedAt: day(2), clickers: 900 }));
+  const s = sparkBars(camps, NOW);
+  assert.equal(s.total, 14);
+  assert.equal(s.bars.length, 12);
+  assert.ok(s.bars[s.bars.length - 1] > s.bars[0], 'the newest bar is the taller one');
+  const dozen = Array.from({ length: 12 }, (_, i) => camp({ startedAt: day(20 - i), clickers: 80 }));
+  const exact = sparkBars(dozen, NOW);
+  assert.equal(exact.total, 12);
+  assert.equal(exact.bars.length, 12);
+});
+
 test('subject length bands count characters, not bytes', () => {
   assert.equal(lengthBandOf({ subject: '가'.repeat(20) }), 0);
   assert.equal(lengthBandOf({ subject: '가'.repeat(21) }), 1);
@@ -226,6 +292,7 @@ test('overlap uses per-campaign rows and the distinct period total for the selec
     ...totals,
   ], '팀:가');
   assert.equal(o.rows.length, 2);
+  assert.ok(o.rows.every((r) => r.startedAt && r.name && r.teams.length === 1));
   assert.equal(o.total.overlap30, 100);
   assert.equal(o.rate, 100);
   assert.equal(o.recentRate, 50);

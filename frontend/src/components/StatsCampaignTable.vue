@@ -10,10 +10,15 @@
     <table class="st-table st-fit">
       <thead>
         <tr>
-          <th>{{ $tc('globals.terms.campaign', 1) }}</th><th>{{ $t('stats.start') }}</th><th>{{ $t('stats.sent') }}</th>
-          <th>{{ $t('stats.click') }} <stats-help field="click" /></th><th>{{ $t('stats.open') }}</th>
-          <th>{{ $t('stats.bounce') }}</th><th>{{ $t('stats.complaint') }}</th>
-          <th>{{ $t('stats.vsTeam') }} <stats-help field="median" /></th><th>{{ $t('stats.open2') }}</th>
+          <th><span class="st-th"><span class="lab">{{ $tc('globals.terms.campaign', 1) }}</span></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.start') }}</span></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.sent') }}</span></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.click') }}</span><stats-help field="click" /></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.open') }}</span></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.bounce') }}</span></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.complaint') }}</span></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.vsTeam') }}</span><stats-help field="median" /></span></th>
+          <th><span class="st-th"><span class="lab">{{ $t('stats.open2') }}</span></span></th>
         </tr>
       </thead>
       <tbody>
@@ -50,7 +55,7 @@
               <span v-else-if="k(c).untracked" />
               <template v-else-if="sum(c).median">
                 <span :class="['st-chg', sum(c).cmp.good ? 'good' : '']">{{ changeText(sum(c).cmp) }}</span>
-                <span class="s">{{ label(sum(c).team) }} {{ $t('stats.median') }} {{ pt(sum(c).median.value) }} ({{ sum(c).median.n }}{{ $t('stats.cases2') }})</span>
+                <span class="s brk">{{ label(sum(c).team) }} {{ $t('stats.median') }} {{ pt(sum(c).median.value) }} ({{ sum(c).median.n }}{{ $t('stats.cases2') }})</span>
               </template>
               <span v-else class="st-note">{{ $t('stats.noCompare') }}</span>
             </td>

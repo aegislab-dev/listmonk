@@ -100,6 +100,19 @@ export function teamMedian(camps, now = new Date()) {
   return rates.length >= MIN.groupCampaigns ? { value: medianOf(rates), n: rates.length } : null;
 }
 
+// Team-table sparkline (LST-85): the click rates that count, oldest first, and only the latest
+// SPARK_MAX of them. The bar height is the same scale as before (14% fills the 24px cell).
+export const SPARK_MAX = 12;
+export function sparkBars(camps, now = new Date()) {
+  const all = camps.filter((c) => classify(c, now).rateOk)
+    .sort((x, y) => new Date(x.startedAt) - new Date(y.startedAt) || x.id - y.id);
+  const shown = all.slice(-SPARK_MAX);
+  return {
+    total: all.length,
+    bars: shown.map((c) => Math.max(1, Math.min(24, (clickRate(c) / 14) * 24))),
+  };
+}
+
 // How a change reads: 'same' inside the neutral width, else up or down; `good` tells whether
 // that direction is the better one (a falling bounce rate is). No red or green: the screen
 // colors a good change blue and the rest grey.
@@ -195,17 +208,28 @@ export function formatKST(iso, locale = 'en') {
   return `${p.month}-${p.day}(${weekday}) ${p.hour}:${p.minute}`;
 }
 
-// Groups of campaigns by a function of the campaign: the label, the campaigns, the totals,
+// Groups of campaigns by a function of the campaign: the label, the settled campaigns, the totals,
 // whether the group may be compared (enough campaigns and messages), and the best one (only
-// when two or more groups may be compared). `listed` is what a card shows: the groups that may be
-// compared and, to keep the scale whole, those without sends. A group with sends but too few of
-// them is only counted (`small`): its rate would stand next to the others as if it meant as much.
+// when two or more groups may be compared). Rates use settled campaigns only. `listed` is what a
+// card shows: the groups that may be compared, those without sends, and a group whose only sends
+// are still inside the three-day window (`collecting`: how many, and how many messages). A group
+// with settled sends but too few of them is only counted (`small`). Running, paused and cancelled
+// campaigns are not sends and not "collecting".
 export function groupBy(camps, labels, indexOf, now = new Date()) {
   const rows = labels.map((label, i) => {
-    const cs = camps.filter((c) => classify(c, now).bounceOk && indexOf(c) === i);
-    const a = aggregate(cs, now);
+    const settled = camps.filter((c) => classify(c, now).bounceOk && indexOf(c) === i);
+    const collectingCamps = camps.filter((c) => {
+      const k = classify(c, now);
+      return k.collecting && c.startedAt && c.sent > 0 && indexOf(c) === i;
+    });
+    const a = aggregate(settled, now);
+    // A settled campaign, even a small sample, keeps the line about settled results. Collecting
+    // campaigns that share the group stay out of that line (the team table already counts them).
+    const collecting = settled.length === 0 && collectingCamps.length > 0
+      ? { n: collectingCamps.length, sent: collectingCamps.reduce((sum, c) => sum + c.sent, 0) }
+      : null;
     return {
-      label, n: cs.length, a, ok: a.enough,
+      label, n: settled.length, a, ok: a.enough, collecting,
     };
   });
   const ok = rows.filter((r) => r.ok);
@@ -255,6 +279,8 @@ export function overlapRows(camps, overlaps, team = '') {
     return {
       id: c.id,
       name: c.name,
+      startedAt: c.startedAt,
+      teams: campaignTeams(c),
       ledger: r.ledgerRows,
       overlap7: r.overlap7,
       overlap30: r.overlap30,
