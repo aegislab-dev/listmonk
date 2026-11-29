@@ -37,10 +37,12 @@ import (
 // These tests run the real campaign manager, the real queries and the real store against
 // a disposable Postgres named by AXM_TEST_DB_URL. Each test owns a separate schema.
 // Installing schema.sql once per test was most of the cmd package's time, so the first
-// test builds a template database and the rest clone it. The clone's schema is renamed:
-// the campaign lock is an advisory lock keyed by schema name, and those locks are
-// cluster-wide, so a shared name would collide with internal/core's tests. A role that
-// cannot create databases installs the schema into the shared database instead.
+// test builds a template database and the rest clone it. The template installs into
+// axm_seed, and the clone renames that schema to the name on this test's search_path.
+// Advisory locks are per database (cmd/install.go). Each clone is already its own
+// database, so the rename is what lines the cloned objects up with that search_path.
+// A role that cannot create databases installs the schema into the shared database
+// instead, and there the schema name is what keeps the installs apart.
 
 // sendGapSQL lists the current recipients of a regular campaign who have no send record,
 // up to the highest subscriber ID the campaign covered. FORK.md documents the same query
