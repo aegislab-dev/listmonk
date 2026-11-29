@@ -38,14 +38,24 @@
             <div class="s">{{ p.sub }}</div>
           </div>
         </div>
-        <div v-for="(r, i) in c.rows" :key="i" class="st-br" :class="{ mute: r.mute }">
-          <span>{{ r.label }}</span>
-          <span class="tr"><span class="fl" :class="{ best: r.best }" :style="{ width: r.click == null ? '0%' : `${Math.min(100, (r.click / (c.scale || 12)) * 100)}%` }" /></span>
-          <span class="nn">
-            <template v-if="r.text">{{ r.text }}</template>
-            <template v-else><b>{{ r.main }}</b> · {{ r.sub }}</template>
-            <span v-if="r.best" class="st-best"> {{ $t('stats.best') }}</span>
-          </span>
+        <div v-if="c.rows.length" class="st-rows">
+          <div v-for="(r, i) in c.rows" :key="i" class="st-br" :class="{ mute: r.mute }">
+            <span class="nm" :title="r.title || r.label">
+              <template v-if="r.name">
+                <b>#{{ r.id }}</b> {{ r.name }}
+                <span v-if="r.mine" class="st-pill">{{ $t('stats.myTeam') }}</span>
+                <span v-else-if="r.team" class="st-tag">{{ r.team }}</span>
+                <span v-if="r.when" class="when">{{ r.when }}</span>
+              </template>
+              <template v-else>{{ r.label }}</template>
+            </span>
+            <span class="tr"><span class="fl" :class="{ best: r.best }" :style="{ width: r.click == null ? '0%' : `${Math.min(100, (r.click / (c.scale || 12)) * 100)}%` }" /></span>
+            <span class="nn">
+              <template v-if="r.text">{{ r.text }}</template>
+              <template v-else><b>{{ r.main }}</b> · {{ r.sub }}</template>
+              <span v-if="r.best" class="st-best"> {{ $t('stats.best') }}</span>
+            </span>
+          </div>
         </div>
         <div v-if="c.small" class="left" :data-cy="`small-${c.key}`">{{ c.small }}</div>
         <div v-if="c.merged" class="left" :data-cy="`merged-${c.key}`">{{ c.merged }}</div>
@@ -120,6 +130,10 @@ export default {
     compareClicks(label, rate, baseline, baselineRate) {
       return this.t('clickRateCompare', { label, baseline, delta: signedPoints(rate - baselineRate) });
     },
+    // A weekday or subject-length group with nothing settled yet, only campaigns inside the three-day window.
+    collectingLine({ n, sent }) {
+      return this.t(n === 1 ? 'collectingGroup' : 'collectingGroups', { n, sent: fmt(sent) });
+    },
     rates(a) {
       return {
         main: this.t('clickValue', { rate: pctText(a.click) }),
@@ -159,6 +173,7 @@ export default {
       const g = groupBy(this.camps, this.t(`${key}Labels`).split('|'), fn, this.now);
       const next = g.ok.filter((r) => r !== g.best).sort((a, b) => b.a.click - a.a.click)[0];
       const rows = g.listed.map((r) => {
+        if (r.collecting) return { label: r.label, mute: true, text: this.collectingLine(r.collecting) };
         if (!r.n) return { label: r.label, mute: true, text: this.t('noSend') };
         const { main, sub } = this.rates(r.a);
         sub.push(this.t('groupCount', { n: r.n }), this.t('sentCount', { n: fmt(r.a.sent) }));
@@ -243,15 +258,24 @@ export default {
       const {
         rows: overlaps, rate, total, recentRate,
       } = overlapRows(this.camps, this.overlap, this.teamKey);
-      const rows = overlaps.slice(0, 5).map((r) => ({
-        label: `#${r.id} ${r.name.slice(0, 8)}`,
-        click: r.rate * 1.2,
-        main: pctText(r.rate),
-        sub: [
-          this.t('overlapCount', { overlap: fmt(r.overlap30), ledger: fmt(r.ledger) }),
-          this.t('overlapRecent', { rate: pctText(pct(r.overlap7, r.ledger)) }),
-        ].join(' · '),
-      }));
+      const showTeam = !this.teamKey;
+      const rows = overlaps.slice(0, 5).map((r) => {
+        const mine = showTeam && !!this.myTeam && r.teams.includes(this.myTeam);
+        return {
+          id: r.id,
+          name: r.name,
+          title: `#${r.id} ${r.name}`,
+          mine,
+          team: showTeam && !mine ? r.teams.map((tag) => teamLabel(tag, this.$t.bind(this))).join(', ') : '',
+          when: r.startedAt ? formatKST(r.startedAt, this.$i18n.locale) : '',
+          click: r.rate * 1.2,
+          main: pctText(r.rate),
+          sub: [
+            this.t('overlapCount', { overlap: fmt(r.overlap30), ledger: fmt(r.ledger) }),
+            this.t('overlapRecent', { rate: pctText(pct(r.overlap7, r.ledger)) }),
+          ].join(' · '),
+        };
+      });
       const rest = overlaps.slice(5);
       if (rest.length) {
         rows.push({

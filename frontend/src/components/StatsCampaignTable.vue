@@ -10,10 +10,15 @@
     <table class="st-table st-fit">
       <thead>
         <tr>
-          <th>{{ $tc('globals.terms.campaign', 1) }}</th><th>{{ $t('stats.start') }}</th><th>{{ $t('stats.sent') }}</th>
-          <th>{{ $t('stats.click') }} <stats-help field="click" /></th><th>{{ $t('stats.open') }}</th>
-          <th>{{ $t('stats.bounce') }}</th><th>{{ $t('stats.complaint') }}</th>
-          <th>{{ $t('stats.vsTeam') }} <stats-help field="median" /></th><th>{{ $t('stats.open2') }}</th>
+          <th><span class="st-th"><stats-lab :text="$tc('globals.terms.campaign', 1)" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.start')" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.sent')" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.click')" /><stats-help field="click" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.open')" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.bounce')" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.complaint')" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.vsTeam')" /><stats-help field="median" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.open2')" /></span></th>
         </tr>
       </thead>
       <tbody>
@@ -50,7 +55,7 @@
               <span v-else-if="k(c).untracked" />
               <template v-else-if="sum(c).median">
                 <span :class="['st-chg', sum(c).cmp.good ? 'good' : '']">{{ changeText(sum(c).cmp) }}</span>
-                <span class="s">{{ label(sum(c).team) }} {{ $t('stats.median') }} {{ pt(sum(c).median.value) }} ({{ sum(c).median.n }}{{ $t('stats.cases2') }})</span>
+                <span class="s brk">{{ label(sum(c).team) }} {{ $t('stats.median') }} {{ pt(sum(c).median.value) }} ({{ sum(c).median.n }}{{ $t('stats.cases2') }})</span>
               </template>
               <span v-else class="st-note">{{ $t('stats.noCompare') }}</span>
             </td>
@@ -72,6 +77,7 @@
 <script>
 /* eslint-disable max-len, vue/max-len */
 import StatsHelp from './StatsHelp.vue';
+import StatsLab from './StatsLab.vue';
 import StatsCampaignActions from './StatsCampaignActions.vue';
 import {
   campaignSummary, campaignTeams, changeText, formatKST, fmt, pctText, teamLabel,
@@ -80,7 +86,7 @@ import { MIN } from '../stats-definitions';
 
 export default {
   name: 'StatsCampaignTable',
-  components: { StatsHelp, StatsCampaignActions },
+  components: { StatsHelp, StatsLab, StatsCampaignActions },
   props: {
     camps: { type: Array, required: true },
     all: { type: Array, required: true },
