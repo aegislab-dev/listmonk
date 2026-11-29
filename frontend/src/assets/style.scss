@@ -1961,12 +1961,15 @@ th.role-toggle-select a {
 .st table.st-table { width: 100%; border-collapse: collapse; }
 .st .st-table th, .st .st-table td { padding: 7px 12px; text-align: right; font-size: 13.5px; border-bottom: 1px solid #e5e7eb; vertical-align: middle; }
 .st .st-table th { font-size: 11.5px; color: #6b7280; font-weight: 600; background: #fafbfc; white-space: nowrap; }
-/* English headers are longer than the figure under them (LST-85). The words stay whole and wrap; the "?"
-   sits beside the wrapped words, not in the last line. Korean headers are short enough to stay one line. */
-.st .st-table.st-fit th { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.25; }
+/* English headers are longer than the figure under them (LST-85). Headers wrap at spaces only:
+   overflow-wrap: anywhere made the minimum one letter, so 「클릭률」 and "Click" broke mid-word.
+   A break before "(" is still allowed for Korean, so each word is its own nowrap run (.lab .w)
+   and a phrase with spaces (소속 팀 중앙값 대비 클릭률) may take a second line. The "?" sits beside it. */
+.st .st-table.st-fit th { white-space: normal; word-break: keep-all; overflow-wrap: normal; line-height: 1.25; }
 .st .st-th { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
 .st .st-table th:first-child .st-th { justify-content: flex-start; }
-.st .st-th .lab { min-width: min-content; }
+.st .st-th .lab { min-width: min-content; overflow-wrap: normal; }
+.st .st-th .lab .w { white-space: nowrap; }
 .st .st-table th:not(:first-child) .st-th .lab { text-align: right; }
 .st .st-th .st-help { flex: none; }
 .st .st-table th:first-child, .st .st-table td:first-child { text-align: left; }

@@ -10,15 +10,15 @@
     <table class="st-table st-fit">
       <thead>
         <tr>
-          <th><span class="st-th"><span class="lab">{{ $tc('globals.terms.campaign', 1) }}</span></span></th>
-          <th><span class="st-th"><span class="lab">{{ $t('stats.start') }}</span></span></th>
-          <th><span class="st-th"><span class="lab">{{ $t('stats.sent') }}</span></span></th>
-          <th><span class="st-th"><span class="lab">{{ $t('stats.click') }}</span><stats-help field="click" /></span></th>
-          <th><span class="st-th"><span class="lab">{{ $t('stats.open') }}</span></span></th>
-          <th><span class="st-th"><span class="lab">{{ $t('stats.bounce') }}</span></span></th>
-          <th><span class="st-th"><span class="lab">{{ $t('stats.complaint') }}</span></span></th>
-          <th><span class="st-th"><span class="lab">{{ $t('stats.vsTeam') }}</span><stats-help field="median" /></span></th>
-          <th><span class="st-th"><span class="lab">{{ $t('stats.open2') }}</span></span></th>
+          <th><span class="st-th"><stats-lab :text="$tc('globals.terms.campaign', 1)" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.start')" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.sent')" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.click')" /><stats-help field="click" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.open')" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.bounce')" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.complaint')" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.vsTeam')" /><stats-help field="median" /></span></th>
+          <th><span class="st-th"><stats-lab :text="$t('stats.open2')" /></span></th>
         </tr>
       </thead>
       <tbody>
@@ -77,6 +77,7 @@
 <script>
 /* eslint-disable max-len, vue/max-len */
 import StatsHelp from './StatsHelp.vue';
+import StatsLab from './StatsLab.vue';
 import StatsCampaignActions from './StatsCampaignActions.vue';
 import {
   campaignSummary, campaignTeams, changeText, formatKST, fmt, pctText, teamLabel,
@@ -85,7 +86,7 @@ import { MIN } from '../stats-definitions';
 
 export default {
   name: 'StatsCampaignTable',
-  components: { StatsHelp, StatsCampaignActions },
+  components: { StatsHelp, StatsLab, StatsCampaignActions },
   props: {
     camps: { type: Array, required: true },
     all: { type: Array, required: true },

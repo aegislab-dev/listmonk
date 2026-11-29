@@ -3,6 +3,33 @@
 const NOW = new Date('2026-11-25T00:05:00Z').getTime(); // 11-25 09:05 KST (Wednesday)
 const day = (n) => new Date(NOW - n * 86400000).toISOString();
 
+// Lines a block of text takes, and the words inside it that break across lines (LST-85).
+const textLines = (el) => {
+  const range = el.ownerDocument.createRange();
+  range.selectNodeContents(el);
+  return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+};
+const splitWords = (el) => {
+  const doc = el.ownerDocument;
+  const broken = [];
+  const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    const re = /\S+/g;
+    let m = re.exec(node.textContent);
+    while (m) {
+      const range = doc.createRange();
+      range.setStart(node, m.index);
+      range.setEnd(node, m.index + m[0].length);
+      const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+      if (tops.size > 1) broken.push(m[0]);
+      m = re.exec(node.textContent);
+    }
+    node = walker.nextNode();
+  }
+  return broken;
+};
+
 const camp = (o = {}) => ({
   id: 1,
   name: 'Synthetic',
@@ -147,8 +174,10 @@ describe('Statistics dashboard (fixed answers)', () => {
         expect(lines($td.find('[data-cy=campaign-subject]')[0])).to.be.greaterThan(1);
       });
       cy.get('[data-cy=camp-row-15] td').eq(1).then(($td) => expect(lines($td[0])).to.equal(1));
-      // LST-85: an English header may wrap onto two or three lines. A column crushed to one letter is still too tall.
-      cy.get('[data-cy=stats-campaigns] thead th').each(($th) => expect($th[0].getBoundingClientRect().height).to.be.lessThan(96));
+      // LST-85: an English header may wrap onto two or three lines. A word may not break in the middle.
+      cy.get('[data-cy=stats-teams] thead .lab, [data-cy=stats-campaigns] thead .lab').each(($lab) => {
+        expect(splitWords($lab[0]), $lab.text()).to.deep.equal([]);
+      });
     };
     check(false);
     // A laptop and a narrow window: one link a line, still no link broken.
@@ -706,6 +735,42 @@ describe('Statistics dashboard (fixed answers)', () => {
       const doc = $table[0].ownerDocument.documentElement;
       expect($table[0].getBoundingClientRect().right).to.be.at.most(doc.clientWidth + 1);
     });
+    cy.get('[data-cy=stats-teams] thead .lab, [data-cy=stats-campaigns] thead .lab').each(($lab) => {
+      expect(splitWords($lab[0]), $lab.text()).to.deep.equal([]);
+    });
+  });
+
+  // LST-85: Korean headers do not break inside a word. A label with no space (클릭률, 열람률(참고))
+  // stays one line. A label with spaces may wrap at those spaces so the tables still fit at 1280.
+  it('keeps Korean table headers from breaking inside a word', () => {
+    cy.intercept('GET', '/api/config', (req) => req.continue((res) => {
+      res.body.data.lang = 'ko';
+    }));
+    const long = camp({
+      id: 15,
+      name: `${'아주 긴 캠페인 이름 '.repeat(6)}끝`,
+      subject: '2팀 11월 18일 폴란드 팔로업(젤리패드+트러블패드)',
+      started_at: day(11),
+    });
+    stub({ cur: [...mine, long, ...other] });
+    const check = () => {
+      cy.get('[data-cy=stats-campaigns] thead').should('contain', '클릭률').and('contain', '열람률(참고)');
+      cy.get('[data-cy=stats-teams] thead').should('contain', '캠페인별 클릭률');
+      cy.get('[data-cy=stats-teams] thead .lab, [data-cy=stats-campaigns] thead .lab').each(($lab) => {
+        const text = $lab.text();
+        expect(splitWords($lab[0]), text).to.deep.equal([]);
+        if (!/\s/.test(text)) expect(textLines($lab[0]), text).to.equal(1);
+      });
+      cy.document().then((doc) => {
+        expect(doc.documentElement.scrollWidth).to.be.at.most(doc.documentElement.clientWidth + 1);
+      });
+    };
+    cy.viewport(1680, 900);
+    visitWithFixedClock();
+    cy.wait('@stats');
+    check();
+    cy.viewport(1280, 900);
+    check();
   });
 
   // LST-85: a weekday (and a subject-length band) with only a campaign inside the three-day window
