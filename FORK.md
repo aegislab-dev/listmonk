@@ -31,12 +31,48 @@ git push origin upstream/master:master
 ```
 
 `axm/v6.2`에서는 GitHub의 **Sync fork** 버튼을 누르지 않는다. upstream master의 v7 개발 코드를 섞게 된다.
-upstream이 `v6.2.x` 패치를 내면 그 태그를 유지 브랜치에 **merge**하고(rebase하지 않음), 이미지 태그를 `v6.2.x-axm.1`부터 다시 센다.
-마이너·메이저 변경은 해당 공식 태그에서 `axm/v6.3`·`axm/v7` 같은 새 브랜치를 만들고 포크 변경을 옮겨 검증한 뒤 기본 브랜치를 바꾼다.
-v7은 UI 전면 교체이므로 프론트 포팅이 필요하다.
+upstream 태그도 `axm/v6.2`에 merge하지 않는다. 보안 패치만 하는 기준은 아래 「보안 패치만」절이다.
 
-- upstream 보안 릴리스 확인 담당: **[사람 지정 필요]**
-- 확인 주기: **[사람 지정 필요]**
+## 보안 패치만 (LST-87)
+
+2026-11-29 이강주 결정: 이 포크는 [knadh/listmonk](https://github.com/knadh/listmonk) upstream을 따라가지 않는다. v7을 포함한 업스트림 병합·동기화·버전 업데이트를 하지 않는다. 기반은 v6.2.0 포크(`axm/v6.2`)로 두고, 고치는 것은 보안 패치뿐이다. `axm/v6.3`·`axm/v7` 같은 추종 브랜치를 만들지 않는다.
+
+### 보안 경고를 보는 주기와 방법
+
+- 주기: 매월 한 번, 그리고 운영 이미지를 게시하기 전. 그 작업을 맡은 사람이 본다. 경고를 닫는 사람(GitHub dismiss)은 이강주만 한다.
+- 보는 곳: GitHub Security의 Dependabot. 목록은 `gh api --paginate "/repos/aegislab-dev/listmonk/dependabot/alerts?state=open&per_page=100"` 로 뽑는다.
+- 경고는 고쳤다는 이유로 저장소에서 dismiss하지 않는다. 이번에 올리지 않는 사유는 그 작업의 보고서에 적고, 닫을지는 이강주가 정한다.
+- Dependabot이 연 보안 업데이트 PR도 그대로 머지하지 않는다. 아래 기준으로 같은 메이저 안의 패치인지, 우리 쓰임에 닿는지 본 뒤에 고른다.
+
+2026-11-29 저장소 설정: 취약점 알림은 켜져 있다. 보안 업데이트(취약한 의존성만 PR로 여는 automated security fixes)는 꺼져 있다(`enabled: false`). `dependabot.yml`이 없어 버전 업데이트 PR은 만들어지지 않는다. 버전 업데이트는 계속 끄고, 보안 업데이트만 켜는 변경은 이강주 확인 뒤에만 한다.
+
+확인 후 바꿀 내용(지금은 적용하지 않음):
+
+- GitHub → Settings → Code security → Dependabot → Dependabot security updates 를 Enable.
+- 같은 상태의 API: `gh api -X PUT /repos/aegislab-dev/listmonk/automated-security-fixes`.
+- Dependabot version updates는 켜지 않는다. `dependabot.yml`을 추가하지 않는다.
+
+### 의존성을 올릴 때
+
+배포 이미지에 들어가는 것부터 본다. 관리 화면 번들(`frontend`, Vite가 만든 `frontend/dist`), 이메일 편집기 번들(`frontend/email-builder`를 관리 화면 정적 파일로 복사), Go 바이너리(`go.mod`에 있고 빌드에 링크되는 모듈). `Dockerfile.axm`의 최종 단계에는 그 바이너리와 정적 파일만 있고 `node_modules`는 없다. 그다음 개발 전용(Vite, ESLint, Cypress, sass, 빌드 도구의 전달 의존성)도 빌드가 깨지지 않는 패치·마이너면 함께 올린다.
+
+- 직접 의존성은 `package.json`의 범위를 그 메이저 안에서 올린다. 메이저가 갈리는 전달 의존성(brace-expansion 1과 2, minimatch 3과 9처럼)은 한 버전으로 합치지 않고, 요청 범위가 허용하는 선만 `yarn.lock`에서 올린다. 한 버전으로 고정할 수 있는 것만 `resolutions`에 적는다.
+- 화면·요청 모양이 바뀌는 판은 올리지 않는다. 예: axios 1.21은 헤더 기본값 판정이 바뀌어 1.20.0에 고정한다. 1.21.1이 올리는 `follow-redirects`는 `resolutions`로 1.16.3에 고정한다.
+- 올린 뒤에는 관리 화면·이메일 편집기·공개 화면의 기존 시험으로 확인한다. 잠금 파일이 바뀌면 `axm check`와 `axm build --full` 1회. 전체 e2e는 PR의 CI(`axm-image`)가 한다.
+
+올리지 않고 경고를 열어 두는 경우:
+
+- 고치려면 메이저 판이 필요하다. Vue 2→3, TinyMCE 5→6/7/8, 관리 화면 Vite 5→6, Zod 3→4, minimatch 9→11, glob 10→14, esbuild를 Vite 5가 쓰는 0.21 밖으로 올리는 것.
+- 고친 버전이 없다. 공개 npm의 TinyMCE는 5.10.9가 마지막 5.x이고, 권고가 가리키는 5.11.x는 공개 레지스트리에 없다. `insane` 2.6.2, `github.com/disintegration/imaging` 1.6.2도 패치 판이 없다.
+- 우리 쓰임에서 그 경로가 없고, 고치려면 위의 메이저 판이 필요하다. 예: 관리 화면 Vite 5의 결함은 개발 서버(상당수는 Windows 전용)에만 있고 최종 이미지에는 Vite가 없다. glob 10의 AbortSignal 우회는 빌드가 신뢰할 수 없는 glob 패턴을 넘기지 않으며, 고치려면 glob 14가 필요하다. 같은 패키지의 다른 경고가 같은 메이저 안에서 고쳐지면 그 판은 올린다. axios 1.20.0은 브라우저 번들에 닿는 수정과 Node 전용 수정이 한 판에 있어 같이 올렸고, Node 전용이라는 이유만으로 1.16에 남기지 않았다.
+
+### 업스트림 보안 수정을 골라 가져올 때
+
+- upstream 커밋과 릴리스 노트에서 보안 수정만 본다. 기능, UI, 의존성 일괄 상승, v7 전환은 가져오지 않는다.
+- 가져올 수정은 우리 코드 경로에 닿아야 한다. 인증, 공개 폼, 추적 링크, 미디어, 헤더, 쿼리. 닿지 않으면 사유만 적고 넣지 않는다.
+- 고친 뒤에도 v6.2 포크의 화면·API·DB 동작이 같아야 한다. 스키마가 바뀌면 이 문서의 Go·DB 규칙을 따른다.
+- 시험은 그 수정이 닿는 Go 시험·Cypress와, 잠금 파일이 바뀌었으면 `axm build --full` 1회. 전체 e2e는 PR의 CI(`axm-image`).
+- LST-45는 업스트림 보안 수정만 골라 넣었다. LST-87은 업스트림 커밋이 아니라 의존성 패치다.
 
 ## 버전, 이미지와 릴리스
 
