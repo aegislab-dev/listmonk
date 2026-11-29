@@ -8,17 +8,33 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && npm install --global yarn@1.22.22
 
 WORKDIR /src
-COPY . .
+
+# 의존성 층은 소스가 바뀌어도 남는다(LST-86). 로컬 빌더가 이 층을 다시 쓴다.
+# GitHub Actions 층 캐시는 쓰지 않는다: 캐시가 브랜치마다 따로라 PR 끼리는 읽지 못하고,
+# 올린 층이 저장소 한도를 채운다(axm-image.yml).
+# 프론트 postinstall 이 altcha 를 static/public/static 로 복사한다.
+RUN mkdir -p /src/static/public/static
+COPY go.mod go.sum ./
+RUN go mod download
+COPY frontend/package.json frontend/yarn.lock frontend/
+COPY frontend/email-builder/package.json frontend/email-builder/yarn.lock frontend/email-builder/
 ENV CYPRESS_INSTALL_BINARY=0
 RUN cd frontend && yarn install --frozen-lockfile \
     && cd email-builder && yarn install --frozen-lockfile
+
+COPY . .
+
+# COPY 가 package.json·yarn.lock 의 시각을 앞 층의 node_modules 보다 새로 만든다.
+# 그대로 두면 make dist 가 yarn install 을 다시 돌린다. 설치는 위 층에 있다.
+RUN touch frontend/node_modules frontend/email-builder/node_modules
 
 RUN cd frontend && yarn test:unit
 
 ARG VERSION
 ARG COMMIT
+# go test ./... 는 axm-image 의 go 잡이 PR 과 릴리스 태그에서 돈다. 이미지 빌드에서 반복하지 않는다.
+# 게시되는 바이너리는 make dist 결과다.
 RUN test -n "$VERSION" && test -n "$COMMIT" \
-    && go test ./... \
     && make dist VERSION="$VERSION" LAST_COMMIT="$COMMIT" \
     && ./listmonk --version
 
