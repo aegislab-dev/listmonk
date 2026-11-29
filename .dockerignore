@@ -24,6 +24,8 @@
 frontend/dist
 frontend/email-builder/dist
 frontend/public/static/email-builder
+# yarn postinstall 이 이미지 안에서 만든다. 호스트 사본이 그 층을 덮지 않게 한다.
+static/public/static/altcha.umd.js
 docs
 # frontend's prebuild ESLint command reads this file explicitly.
 !frontend/.gitignore

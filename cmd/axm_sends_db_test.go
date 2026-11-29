@@ -36,6 +36,11 @@ import (
 
 // These tests run the real campaign manager, the real queries and the real store against
 // a disposable Postgres named by AXM_TEST_DB_URL. Each test owns a separate schema.
+// Installing schema.sql once per test was most of the cmd package's time, so the first
+// test builds a template database and the rest clone it. The clone's schema is renamed:
+// the campaign lock is an advisory lock keyed by schema name, and those locks are
+// cluster-wide, so a shared name would collide with internal/core's tests. A role that
+// cannot create databases installs the schema into the shared database instead.
 
 // sendGapSQL lists the current recipients of a regular campaign who have no send record,
 // up to the highest subscriber ID the campaign covered. FORK.md documents the same query
@@ -88,6 +93,7 @@ type sendsEnv struct {
 	q      *models.Queries
 	core   *core.Core
 	schema string
+	dsn    string // database URL with no search_path
 	store  *store
 
 	listID   int
@@ -122,6 +128,349 @@ func withSearchPath(t *testing.T, dsn, path string) string {
 	return u.String()
 }
 
+// schemaSeed is the schema inside the template database. Each test renames its copy.
+const schemaSeed = "axm_seed"
+
+// schemaTemplate is one installed schema.sql for the whole test process.
+type schemaTemplate struct {
+	name string // empty when databases cannot be created and each test installs a schema
+	err  error
+}
+
+var (
+	schemaTplOnce sync.Once
+	schemaTpl     schemaTemplate
+
+	// provisionMu serialises clones. Postgres copies a template only while nothing else
+	// is connected to it, and a second copy fails at once instead of waiting.
+	provisionMu sync.Mutex
+
+	// procToken keeps database names apart when two containers share a server and both
+	// have a small pid (each container has its own pid namespace).
+	procToken = fmt.Sprintf("%d_%d", os.Getpid(), time.Now().UnixNano())
+
+	queryMapOnce   sync.Once
+	queryMapCached goyesql.Queries
+	queryMapErr    error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	// The install child process calls os.Exit inside its test, so it never gets here.
+	// That process does not build the template. The parent drops it after the tests.
+	if name := schemaTpl.name; name != "" {
+		if dsn := os.Getenv("AXM_TEST_DB_URL"); dsn != "" {
+			if admin, err := sqlx.Connect("postgres", dsn); err == nil {
+				_, _ = admin.Exec("DROP DATABASE IF EXISTS " + pq.QuoteIdentifier(name) + " WITH (FORCE)")
+				admin.Close()
+			}
+		}
+	}
+	os.Exit(code)
+}
+
+func databaseOf(dsn string) string {
+	u, err := urlpkg.Parse(dsn)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(u.Path, "/")
+}
+
+func withDatabase(dsn, name string) (string, error) {
+	u, err := urlpkg.Parse(dsn)
+	if err != nil {
+		return "", err
+	}
+	u.Path = "/" + name
+	return u.String(), nil
+}
+
+func repoRootDir() (string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(wd), nil
+}
+
+// ensureSchemaTemplate installs schema.sql once. A later test clones that database
+// instead of running the script again.
+func ensureSchemaTemplate(dsn string) schemaTemplate {
+	schemaTplOnce.Do(func() {
+		schemaTpl = buildSchemaTemplate(dsn)
+	})
+	return schemaTpl
+}
+
+func buildSchemaTemplate(dsn string) schemaTemplate {
+	admin, err := sqlx.Connect("postgres", dsn)
+	if err != nil {
+		return schemaTemplate{err: err}
+	}
+	defer admin.Close()
+	var canCreate bool
+	if err := admin.Get(&canCreate, `SELECT rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user`); err != nil {
+		return schemaTemplate{err: err}
+	}
+	if !canCreate {
+		fmt.Fprintln(os.Stderr, "schema template: this role cannot create databases; installing schema.sql per test")
+		return schemaTemplate{}
+	}
+	name := "axm_tpl_" + procToken
+	drop := "DROP DATABASE IF EXISTS " + pq.QuoteIdentifier(name) + " WITH (FORCE)"
+	if _, err := admin.Exec(drop); err != nil {
+		return schemaTemplate{err: err}
+	}
+	if _, err := admin.Exec("CREATE DATABASE " + pq.QuoteIdentifier(name)); err != nil {
+		return schemaTemplate{err: err}
+	}
+	fail := func(err error) schemaTemplate {
+		_, _ = admin.Exec(drop)
+		return schemaTemplate{err: err}
+	}
+	tplDSN, err := withDatabase(dsn, name)
+	if err != nil {
+		return fail(err)
+	}
+	db, err := sqlx.Connect("postgres", tplDSN)
+	if err != nil {
+		return fail(err)
+	}
+	_, err = db.Exec("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public")
+	if err == nil {
+		_, err = db.Exec("CREATE SCHEMA " + pq.QuoteIdentifier(schemaSeed))
+	}
+	db.Close()
+	if err != nil {
+		return fail(err)
+	}
+	// schema.sql starts with DROP statements, so only the seed schema is on the path.
+	seedDSN, err := withSearchPathRaw(tplDSN, schemaSeed)
+	if err != nil {
+		return fail(err)
+	}
+	db, err = sqlx.Connect("postgres", seedDSN)
+	if err != nil {
+		return fail(err)
+	}
+	root, err := repoRootDir()
+	if err != nil {
+		db.Close()
+		return fail(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "schema.sql"))
+	if err != nil {
+		db.Close()
+		return fail(err)
+	}
+	_, err = db.Exec(string(raw))
+	db.Close()
+	if err != nil {
+		return fail(err)
+	}
+	// No new connection can land on the template while another test clones it.
+	if _, err := admin.Exec("ALTER DATABASE " + pq.QuoteIdentifier(name) + " WITH ALLOW_CONNECTIONS false"); err != nil {
+		return fail(err)
+	}
+	_, _ = admin.Exec(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, name)
+	return schemaTemplate{name: name}
+}
+
+// withSearchPathRaw is withSearchPath for setup that has no *testing.T yet.
+func withSearchPathRaw(dsn, path string) (string, error) {
+	if !strings.HasPrefix(dsn, "postgres") {
+		return dsn + " search_path=" + path, nil
+	}
+	u, err := urlpkg.Parse(dsn)
+	if err != nil {
+		return "", err
+	}
+	v := u.Query()
+	v.Set("search_path", path)
+	u.RawQuery = v.Encode()
+	return u.String(), nil
+}
+
+// templateBusy reports that Postgres refused to copy the template because something
+// was connected to it. Cloning is serialised in this process; this is only for a
+// connection that appears between the check and the copy.
+func templateBusy(err error) bool {
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) && string(pqErr.Code) == "55006" {
+		return true
+	}
+	return strings.Contains(err.Error(), "being accessed")
+}
+
+func createFromTemplate(admin *sqlx.DB, tpl, name string) error {
+	q := "CREATE DATABASE " + pq.QuoteIdentifier(name) + " TEMPLATE " + pq.QuoteIdentifier(tpl)
+	var err error
+	for i := 0; i < 20; i++ {
+		_, err = admin.Exec(q)
+		if err == nil {
+			// A template with connections disallowed must not hand that down to the copy.
+			_, err = admin.Exec("ALTER DATABASE " + pq.QuoteIdentifier(name) + " WITH ALLOW_CONNECTIONS true")
+			if err != nil {
+				_, _ = admin.Exec("DROP DATABASE IF EXISTS " + pq.QuoteIdentifier(name) + " WITH (FORCE)")
+			}
+			return err
+		}
+		if !templateBusy(err) {
+			return err
+		}
+		time.Sleep(time.Duration(50*(i+1)) * time.Millisecond)
+	}
+	return err
+}
+
+// provisionTestDB returns the database URL (no search_path) and the schema that holds
+// a fresh install of schema.sql.
+func provisionTestDB(adminDSN, schema string, n int64) (string, error) {
+	// One clone at a time. Parallel tests (t.Parallel) would otherwise copy the
+	// template together, and Postgres rejects every copy but the one that holds it.
+	provisionMu.Lock()
+	defer provisionMu.Unlock()
+	tpl := ensureSchemaTemplate(adminDSN)
+	if tpl.err != nil {
+		return "", tpl.err
+	}
+	if tpl.name == "" {
+		return adminDSN, installSchemaShared(adminDSN, schema)
+	}
+	dbName := fmt.Sprintf("axm_t_%s_%d", procToken, n)
+	admin, err := sqlx.Connect("postgres", adminDSN)
+	if err != nil {
+		return "", err
+	}
+	defer admin.Close()
+	if err := createFromTemplate(admin, tpl.name, dbName); err != nil {
+		return "", err
+	}
+	base, err := withDatabase(adminDSN, dbName)
+	if err != nil {
+		_, _ = admin.Exec("DROP DATABASE IF EXISTS " + pq.QuoteIdentifier(dbName) + " WITH (FORCE)")
+		return "", err
+	}
+	db, err := sqlx.Connect("postgres", base)
+	if err != nil {
+		_, _ = admin.Exec("DROP DATABASE IF EXISTS " + pq.QuoteIdentifier(dbName) + " WITH (FORCE)")
+		return "", err
+	}
+	_, err = db.Exec("ALTER SCHEMA " + pq.QuoteIdentifier(schemaSeed) + " RENAME TO " + pq.QuoteIdentifier(schema))
+	db.Close()
+	if err != nil {
+		_, _ = admin.Exec("DROP DATABASE IF EXISTS " + pq.QuoteIdentifier(dbName) + " WITH (FORCE)")
+		return "", err
+	}
+	return base, nil
+}
+
+// installSchemaShared is the path used when the role cannot create a database.
+// internal/core's DB tests set up the same database at the same time. The lock (one
+// implicit transaction for the whole string) keeps the two from creating the extension at once.
+func installSchemaShared(dsn, schema string) error {
+	db, err := sqlx.Connect("postgres", dsn)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec("SELECT pg_advisory_xact_lock(741919); CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public")
+	if err == nil {
+		_, err = db.Exec("CREATE SCHEMA " + pq.QuoteIdentifier(schema))
+	}
+	db.Close()
+	if err != nil {
+		return err
+	}
+	seedDSN, err := withSearchPathRaw(dsn, schema)
+	if err != nil {
+		return err
+	}
+	db, err = sqlx.Connect("postgres", seedDSN)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	root, err := repoRootDir()
+	if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "schema.sql"))
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(string(raw))
+	return err
+}
+
+func dropTestDB(t *testing.T, adminDSN, base, schema string) {
+	t.Helper()
+	if databaseOf(base) != databaseOf(adminDSN) {
+		admin, err := sqlx.Connect("postgres", adminDSN)
+		if err != nil {
+			t.Errorf("drop test database: %v", err)
+			return
+		}
+		defer admin.Close()
+		if _, err := admin.Exec("DROP DATABASE IF EXISTS " + pq.QuoteIdentifier(databaseOf(base)) + " WITH (FORCE)"); err != nil {
+			t.Errorf("drop test database: %v", err)
+		}
+		return
+	}
+	db, err := sqlx.Connect("postgres", adminDSN)
+	if err != nil {
+		t.Errorf("drop test schema: %v", err)
+		return
+	}
+	defer db.Close()
+	if _, err := db.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(schema) + " CASCADE"); err != nil {
+		t.Errorf("drop test schema: %v", err)
+	}
+}
+
+func loadQueryMap() (goyesql.Queries, error) {
+	queryMapOnce.Do(func() {
+		root, err := repoRootDir()
+		if err != nil {
+			queryMapErr = err
+			return
+		}
+		files, err := filepath.Glob(filepath.Join(root, "queries", "*.sql"))
+		if err != nil || len(files) == 0 {
+			queryMapErr = fmt.Errorf("no query files: %w", err)
+			return
+		}
+		merged := goyesql.Queries{}
+		for _, f := range files {
+			parsed, err := goyesql.ParseFile(f)
+			if err != nil {
+				queryMapErr = err
+				return
+			}
+			for k, v := range parsed {
+				merged[k] = v
+			}
+		}
+		queryMapCached = merged
+	})
+	if queryMapErr != nil {
+		return nil, queryMapErr
+	}
+	out := make(goyesql.Queries, len(queryMapCached))
+	for k, v := range queryMapCached {
+		cp := *v
+		if v.Tags != nil {
+			tags := make(map[string]string, len(v.Tags))
+			for tk, tv := range v.Tags {
+				tags[tk] = tv
+			}
+			cp.Tags = tags
+		}
+		out[k] = &cp
+	}
+	return out, nil
+}
+
 // newSendsEnv installs schema.sql into a new schema, prepares every query the way the
 // app does at boot, and creates one list with n reachable subscribers, one blocklisted
 // and one unsubscribed subscriber, and a running campaign on that list.
@@ -131,33 +480,17 @@ func newSendsEnv(t *testing.T, n int) *sendsEnv {
 	if dsn == "" {
 		t.Skip("AXM_TEST_DB_URL not set")
 	}
-
-	db, err := sqlx.Connect("postgres", dsn)
+	seq := schemaSeq.Add(1)
+	name := fmt.Sprintf("axm_sends_%d_%d", time.Now().UnixNano(), seq)
+	base, err := provisionTestDB(dsn, name, seq)
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := fmt.Sprintf("axm_sends_%d_%d", time.Now().UnixNano(), schemaSeq.Add(1))
-	// internal/core's DB tests set up the same database at the same time. The lock (one
-	// implicit transaction for the whole string) keeps the two from creating the extension at once.
-	db.MustExec("SELECT pg_advisory_xact_lock(741919); CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public")
-	db.MustExec("CREATE SCHEMA " + pq.QuoteIdentifier(name))
-	db.Close()
+	// Drop the database even when a later step fails. Close runs first (cleanups are LIFO).
+	t.Cleanup(func() { dropTestDB(t, dsn, base, name) })
 
-	// schema.sql starts with DROP statements, so install it with only the new schema on
-	// the search path. public is added afterwards for pgcrypto.
-	db, err = sqlx.Connect("postgres", withSearchPath(t, dsn, name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := repoRoot(t)
-	raw, err := os.ReadFile(filepath.Join(root, "schema.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.MustExec(string(raw))
-	db.Close()
-
-	db, err = sqlx.Connect("postgres", withSearchPath(t, dsn, name+",public"))
+	// public is on the path for pgcrypto. The app's objects are in name.
+	db, err := sqlx.Connect("postgres", withSearchPath(t, base, name+",public"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,24 +498,11 @@ func newSendsEnv(t *testing.T, n int) *sendsEnv {
 	// The app reads rows in sqlx's unsafe mode (initDB), which tolerates columns that
 	// a destination struct does not have.
 	db = db.Unsafe()
-	t.Cleanup(func() {
-		db.Exec("DROP SCHEMA " + pq.QuoteIdentifier(name) + " CASCADE")
-		db.Close()
-	})
+	t.Cleanup(func() { db.Close() })
 
-	qMap := goyesql.Queries{}
-	files, err := filepath.Glob(filepath.Join(root, "queries", "*.sql"))
-	if err != nil || len(files) == 0 {
-		t.Fatal("no query files", err)
-	}
-	for _, f := range files {
-		parsed, err := goyesql.ParseFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for k, v := range parsed {
-			qMap[k] = v
-		}
+	qMap, err := loadQueryMap()
+	if err != nil {
+		t.Fatal(err)
 	}
 	q := prepareQueries(qMap, db, koanf.New("."))
 
@@ -191,7 +511,7 @@ func newSendsEnv(t *testing.T, n int) *sendsEnv {
 		notifs.Initialize(notifs.Opt{}, nil, nil, log.New(io.Discard, "", 0))
 	})
 
-	e := &sendsEnv{t: t, db: db, q: q, schema: name}
+	e := &sendsEnv{t: t, db: db, q: q, schema: name, dsn: base}
 	e.core = core.New(&core.Opt{DB: db, Queries: q, Log: log.New(io.Discard, "", 0), I18n: &i18n.I18n{}}, nil)
 	e.store = e.newStore()
 
@@ -215,7 +535,7 @@ func (e *sendsEnv) newStore() *store {
 // a connection that can only see the test schema, because schema.sql starts with DROPs.
 func (e *sendsEnv) reinstall() {
 	e.t.Helper()
-	db, err := sqlx.Connect("postgres", withSearchPath(e.t, os.Getenv("AXM_TEST_DB_URL"), e.schema))
+	db, err := sqlx.Connect("postgres", withSearchPath(e.t, e.dsn, e.schema))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -1006,7 +1326,7 @@ func TestOnlyOneInstanceSendsCampaigns(t *testing.T) {
 func TestCampaignLockOutlivesConnectionLifetime(t *testing.T) {
 	e := newSendsEnv(t, 1)
 
-	db, err := sqlx.Connect("postgres", withSearchPath(t, os.Getenv("AXM_TEST_DB_URL"), e.schema+",public"))
+	db, err := sqlx.Connect("postgres", withSearchPath(t, e.dsn, e.schema+",public"))
 	if err != nil {
 		t.Fatal(err)
 	}

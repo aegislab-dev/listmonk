@@ -161,11 +161,27 @@ jobs:
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      # No layer cache (cache-from/cache-to type=gha): "COPY . ." comes before the dependency
-      # install in Dockerfile.axm, so a source change rebuilds every layer after it, and a cache
-      # written by one PR cannot be read by another. Writing it took 2-3 min of every run (9 min
-      # when uploads were slow) and filled the repository's 10 GB cache; the build itself is
-      # about 2 min. A rerun of failed jobs takes the saved image below instead.
+      # No layer cache (cache-from/cache-to type=gha). Dockerfile.axm installs dependencies
+      # before the source, so a builder that keeps layers (a local docker build) reuses the
+      # module and yarn layers when only the source changes. The Actions cache does not share
+      # those layers across pull requests: a pull request can read the default branch and its
+      # base branch, and a cache written for a pull request belongs to that pull request's
+      # merge ref, so another pull request cannot read it. Writing the layers that change
+      # every commit took 2-3 min (once 9 min) and filled the repository cache.
+      # Measured 2026-11-29 from the Actions cache API: 10,808,717,907 bytes in 130 entries.
+      # 10,019,610,896 bytes are 112 buildkit blobs, plus 10 buildkit index entries, written
+      # 2026-11-27 and 2026-11-28 and last read on 2026-11-28. Nothing here deletes them.
+      # GitHub's default removes an entry 7 days after it was last accessed. A repository can
+      # set another retention; the cache API does not show which one this repository uses.
+      # While the store is over its size limit (default 10 GB), GitHub still saves a new cache
+      # and then deletes entries from the oldest last-access date until the total fits, so the
+      # next cache write can drop these blobs before those 7 days. The only cache this workflow
+      # still writes is actions/setup-go in the go job: about 100 MB per ref (7 refs, 704 MB
+      # on this day), keyed by the Go version and go.sum. The same go.sum keeps the same key.
+      # A new pull request adds one such entry, not another copy of the image layers, so the
+      # set stays inside the limit once the buildkit blobs are gone. A rerun of failed jobs
+      # takes the saved image below instead. Go tests run in the go job, including a release
+      # tag, and are not repeated in this build.
       - name: Build packed image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
