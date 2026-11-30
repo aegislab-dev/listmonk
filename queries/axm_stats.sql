@@ -211,7 +211,7 @@ WITH t AS (
     SELECT f.campaign_id AS id, LEAST(GREATEST(FLOOR(EXTRACT(EPOCH FROM f.first_at - cs.started_at) / 3600), 0), $10::INT + 1)::INT AS b, COUNT(*) AS n
     FROM firsts f JOIN cs ON cs.id = f.campaign_id GROUP BY 1, 2
 ), per AS (
-    SELECT cs.id, h, COALESCE(SUM(b.n), 0)::FLOAT8 / NULLIF(cs.sent, 0) * 100 AS rate
+    SELECT cs.id, h, COALESCE(SUM(b.n), 0)::INT AS cnt, COALESCE(SUM(b.n), 0)::FLOAT8 / NULLIF(cs.sent, 0) * 100 AS rate
     FROM cs CROSS JOIN GENERATE_SERIES(0, $10::INT) h LEFT JOIN buckets b ON b.id = cs.id AND b.b < h
     GROUP BY cs.id, cs.sent, h
 ), pts AS (
@@ -220,7 +220,9 @@ WITH t AS (
         PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY rate) FILTER (WHERE id <> $1) AS p50,
         PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY rate) FILTER (WHERE id <> $1) AS p75,
         -- The campaign's own line stops where its time has not come yet.
-        MAX(rate) FILTER (WHERE id = $1 AND h <= (SELECT EXTRACT(EPOCH FROM NOW() - started_at) / 3600 FROM t)) AS target
+        MAX(rate) FILTER (WHERE id = $1 AND h <= (SELECT EXTRACT(EPOCH FROM NOW() - started_at) / 3600 FROM t)) AS target,
+        -- The same as people, not rounded: a bounce is told as a count.
+        MAX(cnt) FILTER (WHERE id = $1 AND h <= (SELECT EXTRACT(EPOCH FROM NOW() - started_at) / 3600 FROM t)) AS target_n
     FROM per GROUP BY h
 )
 SELECT (SELECT COUNT(*) FROM cmp)::INT AS group_n,
@@ -230,7 +232,7 @@ SELECT (SELECT COUNT(*) FROM cmp)::INT AS group_n,
     COALESCE((SELECT JSON_AGG(JSON_BUILD_OBJECT('id', x.id, 'name', x.name, 'sent', x.sent, 'started_at', x.started_at) ORDER BY x.started_at DESC)
         FROM (SELECT * FROM cmp ORDER BY started_at DESC LIMIT $11::INT) x), '[]')::JSON AS campaigns,
     COALESCE((SELECT JSON_AGG(JSON_BUILD_OBJECT('h', h, 'p25', ROUND(p25::NUMERIC, 2), 'p50', ROUND(p50::NUMERIC, 2),
-        'p75', ROUND(p75::NUMERIC, 2), 'target', ROUND(target::NUMERIC, 2)) ORDER BY h) FROM pts), '[]')::JSON AS points;
+        'p75', ROUND(p75::NUMERIC, 2), 'target', ROUND(target::NUMERIC, 2), 'target_n', target_n) ORDER BY h) FROM pts), '[]')::JSON AS points;
 
 -- name: axm-stats-flow-daily
 -- Campaign analytics (LST-88): how many people reacted (opened, clicked, bounced) for the first time on each day, a day

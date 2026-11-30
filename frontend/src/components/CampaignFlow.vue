@@ -30,17 +30,17 @@
       <div v-if="single && view === 'elapsed'" class="st-ms flow-figures" data-cy="flow-figures">
         <div class="st-m" data-cy="flow-card-day">
           <div class="l">{{ $t('stats.flow.cardDay', { rate: rateName }) }}</div>
-          <div class="v">{{ figureText(figures.day) }}</div>
+          <div class="v">{{ figureText(figures.day, 24) }}</div>
           <div class="p">{{ figureNote(figures.day) }}</div>
         </div>
         <div class="st-m" data-cy="flow-card-all">
           <div class="l">{{ $t('stats.flow.cardAll', { rate: rateName }) }}</div>
-          <div class="v">{{ figureText(figures.all) }}</div>
+          <div class="v">{{ figureText(figures.all, 72) }}</div>
           <div class="p">{{ figureNote(figures.all) }}</div>
         </div>
         <div class="st-m" data-cy="flow-card-share">
           <div class="l">{{ $t('stats.flow.cardShare') }}</div>
-          <div class="v">{{ figures.firstDay === null ? '—' : pctText(figures.firstDay, 0) }}</div>
+          <div class="v">{{ firstDayShare === null ? '—' : pctText(firstDayShare, 0) }}</div>
           <div class="p">{{ $t('stats.flow.cardShareHelp', { noun: $t('stats.flow.noun.' + metric) }) }}</div>
         </div>
       </div>
@@ -85,7 +85,7 @@
         <b-loading :active="loading" :is-full-page="false" />
         <canvas ref="canvas" />
       </div>
-      <div v-if="view === 'elapsed'" class="flow-legend">
+      <div v-if="view === 'elapsed'" class="flow-legend" :class="{ 'flow-sr': !narrow }">
         <template v-if="single">
           <span><i class="sw self" :style="{ background: selfColor }" /> {{ $t('stats.flow.self') }}</span>
           <template v-if="figures.group.kind !== 'short' && metric !== 'bounces'">
@@ -143,6 +143,8 @@ export default {
       groupSentMin: MIN.groupSent,
       bandMin: FLOW.bandMin,
       token: 0,
+      // A narrow chart has no room for the labels at the ends of the lines: the legend takes their place.
+      narrow: false,
     };
   },
 
@@ -185,6 +187,12 @@ export default {
         const text = f.state === 'small' ? this.$t('stats.flow.small', { min: MIN.campaignSent }) : this.$t(`stats.flow.${f.state}`);
         return `${this.campaigns[i].name}: ${text}`;
       }).filter(Boolean);
+    },
+
+    firstDayShare() {
+      if (!this.isCount) return this.figures.firstDay;
+      const [day, all] = [this.countAt(24), this.countAt(FLOW.hours)];
+      return day === null || !all ? null : (day / all) * 100;
     },
 
     rateName() {
@@ -232,9 +240,16 @@ export default {
       return this.$router.resolve({ name: 'campaignAnalytics', query: { id } }).href;
     },
 
-    figureText(fig) {
+    // A bounce is the exact count the server counted, never got back from a rounded share.
+    countAt(h) {
+      const p = this.flows[0] && this.flows[0].points.find((x) => x.h === h);
+      return p && p.targetN !== null && p.targetN !== undefined ? p.targetN : null;
+    },
+
+    figureText(fig, h) {
       if (!fig) return '—';
-      return this.isCount ? fmt(Math.round((fig.value * this.flows[0].sent) / 100)) : pctText(fig.value, 1);
+      if (this.isCount) return this.countAt(h) === null ? '—' : fmt(this.countAt(h));
+      return pctText(fig.value, 1);
     },
 
     figureNote(fig) {
@@ -371,9 +386,9 @@ export default {
     },
 
     elapsedConfig() {
-      // Bounces are drawn as the count (the answer is a share of the sent count).
+      // Bounces are drawn as the count the server counted.
       const xy = (f, key) => f.points.map((p) => ({
-        x: p.h, y: p[key] === null || p[key] === undefined || !this.isCount ? p[key] : Math.round((p[key] * f.sent) / 100),
+        x: p.h, y: this.isCount && key === 'target' ? p.targetN : p[key],
       }));
       const mark = (c) => (c.raw && [24, FLOW.hours].includes(c.raw.x) ? 4 : 0);
       const datasets = [];
@@ -420,6 +435,7 @@ export default {
       });
       const band = datasets.find((d) => d.key === 'p25');
       const narrow = this.$refs.canvas.parentElement.clientWidth < 560;
+      this.narrow = narrow;
       const value = (v) => (this.isCount ? fmt(v) : `${v.toFixed(1)}%`);
       return {
         type: 'line',
@@ -536,6 +552,7 @@ export default {
 .flow-box { border: 1px dashed #b8c0cc; background: #f7f8fa; border-radius: 8px; padding: 18px 20px; color: #374151; margin: 8px 0; }
 .flow-banner { background: #fff7e6; border: 1px solid #f1d49b; color: #7a4b00; border-radius: 8px; padding: 8px 12px; font-size: 13px; margin: 8px 0; }
 .flow-canvas { position: relative; height: 330px; margin-top: 8px; }
+.flow-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .flow-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: #4b5563; margin-top: 6px; }
 .flow-legend .sw { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 4px; background: #0055d4; }
 .flow-legend .sw.median { background: repeating-linear-gradient(90deg, #6b7280 0 6px, transparent 6px 10px); }

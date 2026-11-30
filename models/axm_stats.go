@@ -121,11 +121,12 @@ type StatsFlowOptions struct {
 // StatsFlowPoint is one hour of the chart, in percent of the sent count. The group's values are nil
 // when there is no group, the campaign's own when its time has not come yet.
 type StatsFlowPoint struct {
-	H      int      `json:"h"`
-	P25    *float64 `json:"p25"`
-	P50    *float64 `json:"p50"`
-	P75    *float64 `json:"p75"`
-	Target *float64 `json:"target"`
+	H       int      `json:"h"`
+	P25     *float64 `json:"p25"`
+	P50     *float64 `json:"p50"`
+	P75     *float64 `json:"p75"`
+	Target  *float64 `json:"target"`
+	TargetN *int     `json:"target_n"` // the same as a count of people, for bounces
 }
 
 // StatsFlowCampaign names a campaign of the comparison group.

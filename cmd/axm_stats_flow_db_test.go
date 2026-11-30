@@ -44,11 +44,12 @@ type flowOut struct {
 		ID int `json:"id"`
 	} `json:"group"`
 	Points []struct {
-		H      int      `json:"h"`
-		P25    *float64 `json:"p25"`
-		P50    *float64 `json:"p50"`
-		P75    *float64 `json:"p75"`
-		Target *float64 `json:"target"`
+		H       int      `json:"h"`
+		P25     *float64 `json:"p25"`
+		P50     *float64 `json:"p50"`
+		P75     *float64 `json:"p75"`
+		Target  *float64 `json:"target"`
+		TargetN *int     `json:"target_n"`
 	} `json:"points"`
 	Daily []models.StatsFlowDay `json:"daily"`
 }
@@ -154,6 +155,14 @@ func TestStatsFlowGroupAndCurve(t *testing.T) {
 		SELECT s, c.id, 'hard', 'api', c.started_at + INTERVAL '2 hours' FROM UNNEST($2::INT[]) s, campaigns c WHERE c.id=$1`, target, pq.Array(subs[:2]))
 	if _, b := get(url(target, "type=bounces")); b.GroupN != 0 || !near(b.Points[1].Target, 0) || !near(b.Points[3].Target, 0.2) {
 		t.Errorf("bounces: %+v %+v", b.GroupN, b.Points[3])
+	}
+
+	// A bounce is told as a count: exact, not got back from a rounded share (50,000 sent, 26 bounced: 0.052%).
+	big := e.flowCampaign("Big", "finished", 50000, 120, e.aList, nil, 0)
+	e.db.MustExec(`INSERT INTO bounces(subscriber_id,campaign_id,type,source,created_at)
+		SELECT s, c.id, 'hard', 'api', c.started_at + INTERVAL '2 hours' FROM UNNEST($2::INT[]) s, campaigns c WHERE c.id=$1`, big, pq.Array(subs[:26]))
+	if _, b := get(url(big, "type=bounces")); b.Points[3].TargetN == nil || *b.Points[3].TargetN != 26 || b.Points[1].TargetN == nil || *b.Points[1].TargetN != 0 {
+		t.Errorf("bounce count: %+v", b.Points[3])
 	}
 
 	// Days are Korea time days, whatever the hour the test runs at: this campaign went out at 23:50 Korea time on

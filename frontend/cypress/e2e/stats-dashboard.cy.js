@@ -1022,7 +1022,7 @@ describe('Flow chart on the campaign analytics screen (fixed answers)', () => {
     tags: [],
   });
   const points = (target = (h) => h * 0.55) => Array.from({ length: 73 }, (_, h) => ({
-    h, p25: h * 0.3, p50: h * 0.4, p75: h * 0.5, target: target(h),
+    h, p25: h * 0.3, p50: h * 0.4, p75: h * 0.5, target: target(h), target_n: target(h) === null ? null : Math.round(target(h) * 10),
   }));
   const flow = (o = {}) => ({
     data: {
