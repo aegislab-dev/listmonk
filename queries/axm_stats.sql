@@ -160,12 +160,14 @@ WHERE r.parent_id IS NULL AND r.type = 'list' AND r.axm_team_tag IS NOT NULL
 ORDER BY r.name;
 
 -- name: axm-stats-flow-target
--- Campaign analytics (LST-88): what the flow chart needs to know about its campaign. $2 = team tag prefix.
+-- Campaign analytics (LST-88): what the flow chart needs to know about its campaign. $2 = team tag prefix (the first team of the campaign is named in the answer).
 SELECT c.sent, c.status::TEXT AS status, c.started_at,
     EXISTS (SELECT 1 FROM campaign_views v WHERE v.campaign_id = c.id)
         OR EXISTS (SELECT 1 FROM link_clicks k WHERE k.campaign_id = c.id) AS tracked,
     EXISTS (SELECT 1 FROM axm_tracking_off o WHERE o.started_at <= COALESCE(c.started_at, c.created_at)
-        AND (o.ended_at IS NULL OR o.ended_at > COALESCE(c.started_at, c.created_at))) AS tracking_off
+        AND (o.ended_at IS NULL OR o.ended_at > COALESCE(c.started_at, c.created_at))) AS tracking_off,
+    COALESCE(ARRAY(SELECT DISTINCT x FROM campaign_lists cl JOIN lists l ON l.id = cl.list_id CROSS JOIN LATERAL UNNEST(l.tags) x
+        WHERE cl.campaign_id = c.id AND STARTS_WITH(x, $2) ORDER BY x), '{}')::TEXT[] AS teams
 FROM campaigns c WHERE c.id = $1;
 
 -- name: axm-stats-flow
@@ -231,13 +233,14 @@ SELECT (SELECT COUNT(*) FROM cmp)::INT AS group_n,
         'p75', ROUND(p75::NUMERIC, 2), 'target', ROUND(target::NUMERIC, 2)) ORDER BY h) FROM pts), '[]')::JSON AS points;
 
 -- name: axm-stats-flow-daily
--- Campaign analytics (LST-88): how many people opened (clicked, bounced) for the first time on each day, a day
--- being Korea time 0-24h. $1 campaign, $2 views|clicks|bounces, $3 and $4 the dates (NULL = no limit).
+-- Campaign analytics (LST-88): how many people reacted (opened, clicked, bounced) for the first time on each day, a day
+-- being Korea time 0-24h. $1 campaign, $2 views|clicks|bounces, $3 and $4 the dates (NULL = no limit). The dates
+-- limit the day of the first reaction: someone who opened before $3 is not counted again for opening after it.
 SELECT TO_CHAR((f.first_at AT TIME ZONE 'Asia/Seoul')::DATE, 'YYYY-MM-DD') AS day, COUNT(*)::INT AS count FROM (
     SELECT MIN(e.created_at) AS first_at FROM (
         SELECT subscriber_id, created_at FROM campaign_views WHERE $2 = 'views' AND campaign_id = $1
         UNION ALL SELECT subscriber_id, created_at FROM link_clicks WHERE $2 = 'clicks' AND campaign_id = $1
         UNION ALL SELECT subscriber_id, created_at FROM bounces WHERE $2 = 'bounces' AND campaign_id = $1
-    ) e WHERE ($3::TIMESTAMPTZ IS NULL OR e.created_at >= $3::TIMESTAMPTZ) AND ($4::TIMESTAMPTZ IS NULL OR e.created_at <= $4::TIMESTAMPTZ)
-    GROUP BY e.subscriber_id
-) f GROUP BY 1 ORDER BY 1;
+    ) e GROUP BY e.subscriber_id
+) f WHERE ($3::TIMESTAMPTZ IS NULL OR f.first_at >= $3::TIMESTAMPTZ) AND ($4::TIMESTAMPTZ IS NULL OR f.first_at <= $4::TIMESTAMPTZ)
+GROUP BY 1 ORDER BY 1;

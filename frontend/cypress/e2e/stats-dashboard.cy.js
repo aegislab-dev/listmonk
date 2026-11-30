@@ -1027,6 +1027,7 @@ describe('Flow chart on the campaign analytics screen (fixed answers)', () => {
   const flow = (o = {}) => ({
     data: {
       state: 'ok',
+      team: '팀:가',
       sent: 1000,
       group_n: 8,
       group_sent: 8000,
@@ -1058,6 +1059,7 @@ describe('Flow chart on the campaign analytics screen (fixed answers)', () => {
     cy.get('[data-cy=flow-card-all]').should('contain', '72-hour open rate').and('contain', '39.6%').and('contain', 'Group median 28.8%');
     cy.get('[data-cy=flow-card-share]').should('contain', '33%');
     cy.get('[data-cy=flow-group-n]').should('contain', '8 campaigns').and('contain', 'sent 900~1,200');
+    cy.get('[data-cy=flow-opt-team] option:selected').should('have.text', 'Same team · 가');
     cy.get('[data-cy=flow-canvas] canvas').should('exist');
     cy.get('.donut-container').should('not.exist');
     cy.get('[data-cy=flow-short]').should('not.exist');
@@ -1083,7 +1085,8 @@ describe('Flow chart on the campaign analytics screen (fixed answers)', () => {
     cy.get('[data-cy=flow-tab-bounces]').click();
     cy.wait('@flow').its('request.query.type').should('eq', 'bounces');
     cy.get('[data-cy=flow-group]').should('not.exist');
-    cy.get('[data-cy=flow-card-day]').should('contain', '24-hour bounce rate');
+    cy.get('[data-cy=flow-card-day]').should('contain', '24-hour bounces so far').and('contain', '132');
+    cy.get('[data-cy=flow-note]').should('contain', 'Bounces so far');
   });
 
   it('draws no baseline for a group below three campaigns or 1,000 messages, and only the middle line below five', () => {
@@ -1139,6 +1142,16 @@ describe('Flow chart on the campaign analytics screen (fixed answers)', () => {
     cy.get('[data-cy=flow-figures]').should('not.exist');
     cy.get('[data-cy=flow-view-daily]').should('be.disabled');
     cy.get('.flow-legend').should('contain', 'Flow 52').and('contain', 'Flow 53');
+    cy.get('[data-cy=flow-multi-note]').should('not.exist');
+    cy.get('[data-cy=flow-canvas] canvas').should('exist');
+  });
+
+  it('says why one of several campaigns has no line', () => {
+    open({
+      ids: [52, 53],
+      answer: (req) => (req.url.includes('/53/') ? flow({ state: 'untracked', points: [], group_n: 0 }) : flow()),
+    });
+    cy.get('[data-cy=flow-multi-note]').should('have.length', 1).and('contain', 'Flow 53').and('contain', 'no open tracking');
     cy.get('[data-cy=flow-canvas] canvas').should('exist');
   });
 

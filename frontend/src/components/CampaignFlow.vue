@@ -21,6 +21,7 @@
 
     <p v-if="view === 'daily' && !single" class="flow-banner" data-cy="flow-daily-one">{{ $t('stats.flow.dailyOne') }}</p>
     <p v-else-if="!single" class="flow-banner" data-cy="flow-multi">{{ $t('stats.flow.multi') }}</p>
+    <p v-for="note in multiNotes" :key="note" class="flow-banner" data-cy="flow-multi-note">{{ note }}</p>
 
     <div v-if="stateMessage" class="flow-box" data-cy="flow-state" :data-state="flows[0].state">{{ stateMessage }}</div>
     <p v-else-if="failed" class="flow-banner" data-cy="flow-error">{{ $t('stats.flow.error') }}</p>
@@ -47,7 +48,7 @@
       <div v-if="single && view === 'elapsed' && metric !== 'bounces'" class="flow-group" data-cy="flow-group">
         <span>{{ $t('stats.flow.group') }}</span>
         <b-select v-model="opts.team" size="is-small" data-cy="flow-opt-team">
-          <option :value="true">{{ $t('stats.flow.teamSame') }}</option>
+          <option :value="true">{{ teamLabel }}</option>
           <option :value="false">{{ $t('stats.flow.teamAll') }}</option>
         </b-select>
         <b-select v-model="opts.ratio" size="is-small" data-cy="flow-opt-ratio">
@@ -86,7 +87,7 @@
       </div>
       <div v-if="view === 'elapsed'" class="flow-legend">
         <template v-if="single">
-          <span><i class="sw self" /> {{ $t('stats.flow.self') }}</span>
+          <span><i class="sw self" :style="{ background: selfColor }" /> {{ $t('stats.flow.self') }}</span>
           <template v-if="figures.group.kind !== 'short' && metric !== 'bounces'">
             <span><i class="sw median" /> {{ $t('stats.flow.medianLine') }}</span>
             <span v-if="figures.group.kind === 'band'"><i class="sw band" /> {{ $t('stats.flow.band') }}</span>
@@ -94,7 +95,7 @@
         </template>
         <span v-for="(c, i) in campaigns" v-else :key="c.id"><i class="sw" :style="{ background: lineColor(i) }" /> {{ c.name }}</span>
       </div>
-      <p v-if="single || view === 'daily'" class="st-note mt-2" data-cy="flow-note">{{ view === 'daily' ? $t('stats.flow.dailyNote') : $t('stats.flow.note') }}</p>
+      <p v-if="single || view === 'daily'" class="st-note mt-2" data-cy="flow-note">{{ noteText }}</p>
     </template>
   </div>
 </template>
@@ -103,6 +104,7 @@
 import Chart from 'chart.js/auto';
 import { colors } from '../constants';
 import { FLOW, MIN } from '../stats-definitions';
+import { teamName } from '../teams';
 import {
   changeText, flowDays, flowFigures, fmt, pctText,
 } from '../stats';
@@ -155,6 +157,36 @@ export default {
       set(v) { this.opts.followups = !v; },
     },
 
+    // Bounces are told as a count, not as a rate: there is nothing to compare them with.
+    isCount() {
+      return this.metric === 'bounces';
+    },
+
+    teamLabel() {
+      const team = this.flows[0] && this.flows[0].team;
+      return team ? this.$t('stats.flow.teamSameNamed', { name: teamName(team) }) : this.$t('stats.flow.teamSame');
+    },
+
+    // The campaign's line is grey while there is no baseline to read it against.
+    selfColor() {
+      return this.single && !this.isCount && this.figures.group.kind === 'short' ? '#9ca3af' : this.lineColor(0);
+    },
+
+    noteText() {
+      if (this.view === 'daily') return this.$t('stats.flow.dailyNote');
+      return this.$t(this.isCount ? 'stats.flow.noteBounces' : 'stats.flow.note');
+    },
+
+    // Why a picked campaign has no line when several are picked.
+    multiNotes() {
+      if (this.single || this.view === 'daily') return [];
+      return this.flows.map((f, i) => {
+        if (f.state === 'ok') return '';
+        const text = f.state === 'small' ? this.$t('stats.flow.small', { min: MIN.campaignSent }) : this.$t(`stats.flow.${f.state}`);
+        return `${this.campaigns[i].name}: ${text}`;
+      }).filter(Boolean);
+    },
+
     rateName() {
       return this.$t(`stats.flow.rate.${this.metric}`);
     },
@@ -201,7 +233,8 @@ export default {
     },
 
     figureText(fig) {
-      return fig ? pctText(fig.value, 1) : '—';
+      if (!fig) return '—';
+      return this.isCount ? fmt(Math.round((fig.value * this.flows[0].sent) / 100)) : pctText(fig.value, 1);
     },
 
     figureNote(fig) {
@@ -267,12 +300,85 @@ export default {
       this.chart = new Chart(ctx, this.view === 'daily' ? this.dailyConfig() : this.elapsedConfig());
     },
 
+    // The labels at the end of the lines (this campaign, the group's middle value and middle half; `#id` of each
+    // campaign when several are laid over each other) and the values of the campaign at one and three days.
+    labelsPlugin(narrow) {
+      return {
+        id: 'flowLabels',
+        afterDatasetsDraw: (chart) => {
+          const { ctx, chartArea, scales } = chart;
+          const last = (d) => [...d.data].reverse().find((p) => p.y !== null && p.y !== undefined);
+          const text = (v) => (this.isCount ? fmt(v) : `${v.toFixed(1)}%`);
+          const ends = [];
+          chart.data.datasets.forEach((d, i) => {
+            if (d.key === 'p25' || chart.getDatasetMeta(i).hidden) return;
+            const p = last(d);
+            if (!p) return;
+            const name = d.key === 'band' ? null : d.short;
+            if (name) {
+              ends.push({
+                y: scales.y.getPixelForValue(p.y),
+                text: `${name} ${text(p.y)}`,
+                color: d.key === 'median' ? '#6b7280' : d.borderColor,
+                bold: d.key === 'target',
+              });
+            }
+            if (d.key === 'median') {
+              const lo = chart.data.datasets.find((x) => x.key === 'p25');
+              const hi = chart.data.datasets.find((x) => x.key === 'band');
+              if (lo && hi) {
+                const [a, b] = [last(lo), last(hi)];
+                ends.push({
+                  y: scales.y.getPixelForValue(p.y) + 1,
+                  text: `25~75% ${Math.round(a.y)}~${Math.round(b.y)}%`,
+                  color: '#9ca3af',
+                  small: true,
+                  after: true,
+                });
+              }
+            }
+          });
+          ctx.save();
+          ctx.textBaseline = 'middle';
+          if (!narrow) {
+            // Keep the labels apart: top to bottom, each at least 15px under the one before.
+            ends.sort((x, y) => x.y - y.y);
+            let floor = -Infinity;
+            ends.forEach((e) => {
+              const y = Math.max(e.y + (e.after ? 15 : 0), floor);
+              floor = y + 15;
+              ctx.font = `${e.bold ? '700' : '400'} ${e.small ? 11 : 12}px sans-serif`;
+              ctx.fillStyle = e.color;
+              ctx.textAlign = 'left';
+              ctx.fillText(e.text, chartArea.right + 10, y);
+            });
+          }
+          // The values of the campaign at one and three days, above the marks.
+          if (this.single) {
+            const target = chart.data.datasets.find((d) => d.key === 'target');
+            ctx.font = '700 12px sans-serif';
+            ctx.fillStyle = '#111827';
+            [24, FLOW.hours].forEach((h) => {
+              const p = target && target.data.find((x) => x.x === h);
+              if (!p || p.y === null || p.y === undefined) return;
+              ctx.textAlign = h === FLOW.hours ? 'right' : 'center';
+              ctx.fillText(text(p.y), scales.x.getPixelForValue(h), scales.y.getPixelForValue(p.y) - 12);
+            });
+          }
+          ctx.restore();
+        },
+      };
+    },
+
     elapsedConfig() {
-      const xy = (f, key) => f.points.map((p) => ({ x: p.h, y: p[key] }));
+      // Bounces are drawn as the count (the answer is a share of the sent count).
+      const xy = (f, key) => f.points.map((p) => ({
+        x: p.h, y: p[key] === null || p[key] === undefined || !this.isCount ? p[key] : Math.round((p[key] * f.sent) / 100),
+      }));
       const mark = (c) => (c.raw && [24, FLOW.hours].includes(c.raw.x) ? 4 : 0);
       const datasets = [];
       const { group } = this.figures;
-      if (this.single && this.metric !== 'bounces' && group.kind !== 'short') {
+      if (this.single && !this.isCount && group.kind !== 'short') {
         const f = this.flows[0];
         if (group.kind === 'band') {
           datasets.push({
@@ -283,15 +389,26 @@ export default {
           });
         }
         datasets.push({
-          key: 'median', label: this.$t('stats.flow.medianLine'), data: xy(f, 'p50'), borderColor: '#6b7280', borderWidth: 2, borderDash: [6, 5], pointRadius: 0, pointHoverRadius: 3, fill: false,
+          key: 'median',
+          short: this.$t('stats.flow.medianLine'),
+          label: this.$t('stats.flow.medianLine'),
+          data: xy(f, 'p50'),
+          borderColor: '#6b7280',
+          borderWidth: 2,
+          borderDash: [6, 5],
+          pointRadius: 0,
+          pointHoverRadius: 3,
+          fill: false,
         });
       }
       this.flows.forEach((f, i) => {
+        const color = this.single ? this.selfColor : this.lineColor(i);
         datasets.push({
           key: 'target',
+          short: this.single ? this.$t('stats.flow.self') : `#${this.campaigns[i].id}`,
           label: this.single ? this.$t('stats.flow.self') : this.campaigns[i].name,
           data: xy(f, 'target'),
-          borderColor: this.lineColor(i),
+          borderColor: color,
           backgroundColor: '#fff',
           borderWidth: 3,
           pointRadius: mark,
@@ -302,14 +419,18 @@ export default {
         });
       });
       const band = datasets.find((d) => d.key === 'p25');
+      const narrow = this.$refs.canvas.parentElement.clientWidth < 560;
+      const value = (v) => (this.isCount ? fmt(v) : `${v.toFixed(1)}%`);
       return {
         type: 'line',
         data: { datasets },
+        plugins: [this.labelsPlugin(narrow)],
         options: {
           responsive: true,
           maintainAspectRatio: false,
           interaction: { intersect: false, mode: 'index' },
           animation: false,
+          layout: { padding: { right: narrow ? 8 : 170, top: 18 } },
           plugins: {
             legend: { display: false },
             tooltip: {
@@ -325,9 +446,9 @@ export default {
                 label: (item) => {
                   if (item.dataset.key === 'band') {
                     const lo = band.data[item.dataIndex].y;
-                    return `${item.dataset.label}: ${lo.toFixed(1)}~${item.raw.y.toFixed(1)}%`;
+                    return `${item.dataset.label}: ${lo.toFixed(1)}~${value(item.raw.y)}`;
                   }
-                  return `${item.dataset.label}: ${item.raw.y === null ? '—' : item.raw.y.toFixed(this.metric === 'bounces' ? 2 : 1)}%`;
+                  return `${item.dataset.label}: ${item.raw.y === null ? '—' : value(item.raw.y)}`;
                 },
               },
             },
@@ -338,14 +459,17 @@ export default {
               min: 0,
               max: FLOW.hours,
               grid: { display: false },
+              title: {
+                display: true, text: this.$t('stats.flow.axisTitle'), color: '#9ca3af', font: { size: 11 },
+              },
               // A narrow chart keeps the day marks only: 6 and 12 hours would run into each other.
-              afterBuildTicks: (axis) => { axis.ticks = (axis.chart.width < 560 ? NARROW_TICKS : TICKS).map((value) => ({ value })); }, // eslint-disable-line no-param-reassign
+              afterBuildTicks: (axis) => { axis.ticks = (axis.chart.width < 560 ? NARROW_TICKS : TICKS).map((v) => ({ value: v })); }, // eslint-disable-line no-param-reassign
               ticks: { callback: (v) => this.tickLabel(v) },
             },
             y: {
               beginAtZero: true,
               grid: { color: '#eceff3' },
-              ticks: { callback: (v) => `${v}%` },
+              ticks: { callback: (v) => (this.isCount ? v : `${v}%`), precision: this.isCount ? 0 : undefined },
             },
           },
         },
@@ -368,7 +492,11 @@ export default {
       };
       return {
         type: 'bar',
-        data: { labels: rows.map((r) => r.day.slice(5).replace('-', '/')), datasets: [{ data: rows.map((r) => r.count), backgroundColor: colors.primary, maxBarThickness: 64 }] },
+        data: {
+          // Two lines under a bar: the day and the running share of everyone who reacted.
+          labels: rows.map((r) => [r.day.slice(5).replace('-', '/'), this.$t('stats.flow.dailyCum', { share: pctText(r.share, 0) })]),
+          datasets: [{ data: rows.map((r) => r.count), backgroundColor: colors.primary, maxBarThickness: 64 }],
+        },
         plugins: [label],
         options: {
           responsive: true,

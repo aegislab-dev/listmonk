@@ -2299,7 +2299,7 @@
     "stats.flow.viewDaily": "By day",
     "stats.flow.rate.views": "open rate",
     "stats.flow.rate.clicks": "click rate",
-    "stats.flow.rate.bounces": "bounce rate",
+    "stats.flow.rate.bounces": "bounces so far",
     "stats.flow.noun.views": "opens",
     "stats.flow.noun.clicks": "clicks",
     "stats.flow.noun.bounces": "bounces",
@@ -2341,5 +2341,9 @@
     "stats.flow.noDays": "Nobody yet.",
     "stats.flow.linksTitle": "Clicks per link",
     "stats.flow.noLinks": "No link was clicked.",
-    "stats.flow.linkLine": "{count} clicks"
+    "stats.flow.linkLine": "{count} clicks",
+    "stats.flow.teamSameNamed": "Same team · {name}",
+    "stats.flow.axisTitle": "Time since sending",
+    "stats.flow.dailyCum": "running {share}",
+    "stats.flow.noteBounces": "Bounces so far, for this campaign only: the group is for opens and clicks. Time is counted from the send, so the dates above do not change this chart."
 }

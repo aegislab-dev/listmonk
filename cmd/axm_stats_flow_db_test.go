@@ -33,6 +33,7 @@ func (e *reactionEnv) flowCampaign(name, status string, sent int, hoursAgo float
 }
 
 type flowOut struct {
+	Team      string `json:"team"`
 	State     string `json:"state"`
 	Sent      int    `json:"sent"`
 	GroupN    int    `json:"group_n"`
@@ -102,7 +103,7 @@ func TestStatsFlowGroupAndCurve(t *testing.T) {
 	near := func(got *float64, want float64) bool { return got != nil && math.Abs(*got-want) < 0.01 }
 
 	code, out := get(url(target, "type=views"))
-	if code != http.StatusOK || out.State != "ok" || out.Sent != 1000 {
+	if code != http.StatusOK || out.State != "ok" || out.Sent != 1000 || out.Team != "팀:가" {
 		t.Fatalf("flow: %d %+v", code, out)
 	}
 	if out.GroupN != 3 || out.GroupSent != 3000 || out.GroupMin != 1000 || out.GroupMax != 1000 || len(out.Group) != 3 {
@@ -155,30 +156,45 @@ func TestStatsFlowGroupAndCurve(t *testing.T) {
 		t.Errorf("bounces: %+v %+v", b.GroupN, b.Points[3])
 	}
 
-	// Days are Korea time days: the 20 openers fall on the day of the send, or the next.
-	_, daily := get(url(target, "type=views&view=daily"))
-	want := map[string]int{}
-	rows, err := e.db.Query(`SELECT TO_CHAR((c.started_at + h * INTERVAL '1 hour') AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD'), COUNT(*)
-		FROM campaigns c, (VALUES (0.5), (12)) v(h), GENERATE_SERIES(1, 10) WHERE c.id = $1 GROUP BY 1`, target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var d string
-		var n int
-		rows.Scan(&d, &n)
-		want[d] += n
-	}
-	rows.Close()
-	total := 0
-	for _, d := range daily.Daily {
-		total += d.Count
-		if want[d.Day] != d.Count {
-			t.Errorf("day %s: %d, want %d", d.Day, d.Count, want[d.Day])
+	// Days are Korea time days, whatever the hour the test runs at: this campaign went out at 23:50 Korea time on
+	// 2026-02-10 (14:50 UTC). Five people opened at 23:56 that day and three at 00:20 the next; one of the first five
+	// opened again the day after. Counted by the UTC day they would all be one day.
+	fixed := e.flowCampaign("Fixed days", "finished", 1000, 120, e.aList, nil, 0)
+	e.db.MustExec(`UPDATE campaigns SET started_at = '2026-02-10 14:50:00+00' WHERE id = $1`, fixed)
+	e.db.MustExec(`INSERT INTO campaign_views(campaign_id,subscriber_id,created_at)
+		SELECT $1, s, '2026-02-10 14:56:00+00'::TIMESTAMPTZ FROM UNNEST($2::INT[]) s`, fixed, pq.Array(subs[:5]))
+	e.db.MustExec(`INSERT INTO campaign_views(campaign_id,subscriber_id,created_at)
+		SELECT $1, s, '2026-02-10 15:20:00+00'::TIMESTAMPTZ FROM UNNEST($2::INT[]) s`, fixed, pq.Array(subs[5:8]))
+	e.db.MustExec(`INSERT INTO campaign_views(campaign_id,subscriber_id,created_at) VALUES ($1,$2,'2026-02-11 21:50:00+00')`, fixed, subs[0])
+	days := func(q string) map[string]int {
+		t.Helper()
+		_, d := get(url(fixed, "type=views&view=daily"+q))
+		got := map[string]int{}
+		for _, x := range d.Daily {
+			got[x.Day] = x.Count
 		}
+		return got
 	}
-	if total != 20 || len(daily.Daily) != len(want) {
-		t.Errorf("daily: %+v want %v", daily.Daily, want)
+	if got := days(""); len(got) != 2 || got["2026-02-10"] != 5 || got["2026-02-11"] != 3 {
+		t.Errorf("days in Korea time, a person once: %v", got)
+	}
+	// Dates limit the day of the first reaction: the one who opened before them and again after is not new.
+	if got := days("&from=2026-02-10T15:00:00Z"); len(got) != 1 || got["2026-02-11"] != 3 {
+		t.Errorf("from the 11th: %v", got)
+	}
+	if got := days("&from=2026-02-10T15:00:00Z&to=2026-02-10T15:10:00Z"); len(got) != 0 {
+		t.Errorf("nobody reacted for the first time in that gap: %v", got)
+	}
+
+	// A campaign sent while tracking was off is in nobody's group and gets no line of its own.
+	offCampaign := e.flowCampaign("Sent with tracking off", "finished", 1000, 300, e.aList, subs[:30], 0.5)
+	offTarget := e.flowCampaign("Target with tracking off", "finished", 1000, 200, e.aList, subs[:10], 0.5)
+	e.db.MustExec(`INSERT INTO axm_tracking_off(started_at, ended_at) SELECT started_at - INTERVAL '1 hour', started_at + INTERVAL '1 hour' FROM campaigns WHERE id IN ($1, $2)`, offCampaign, offTarget)
+	if _, o := get(url(target, "type=views")); o.GroupN != 3 {
+		t.Errorf("a campaign sent with tracking off is not in the group: %+v", o)
+	}
+	if _, o := get(url(offTarget, "type=views")); o.State != "untracked" || len(o.Points) != 0 {
+		t.Errorf("a campaign sent with tracking off has no line: %+v", o)
 	}
 
 	// States of the campaign itself.

@@ -146,6 +146,7 @@ type StatsFlowDay struct {
 // are the screen's (stats-definitions.js), so the group is always sent as it is.
 type StatsFlow struct {
 	State     string              `json:"state"`
+	Team      string              `json:"team"` // the first team of the campaign (a tag), "" for none
 	Sent      int                 `json:"sent"`
 	GroupN    int                 `json:"group_n"`
 	GroupSent int                 `json:"group_sent"`
@@ -158,11 +159,12 @@ type StatsFlow struct {
 
 // StatsFlowTarget is what the chart needs to know about its campaign.
 type StatsFlowTarget struct {
-	Sent        int       `db:"sent"`
-	Status      string    `db:"status"`
-	StartedAt   null.Time `db:"started_at"`
-	Tracked     bool      `db:"tracked"`
-	TrackingOff bool      `db:"tracking_off"`
+	Sent        int            `db:"sent"`
+	Status      string         `db:"status"`
+	StartedAt   null.Time      `db:"started_at"`
+	Tracked     bool           `db:"tracked"`
+	TrackingOff bool           `db:"tracking_off"`
+	Teams       pq.StringArray `db:"teams"`
 }
 
 // StatsFlowRow is the one row of the flow query; the two lists come as JSON.

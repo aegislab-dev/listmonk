@@ -140,7 +140,7 @@ func (c *Core) StatsFlow(id int, o models.StatsFlowOptions, trackingOn, daily bo
 		return models.StatsFlow{}, echo.NewHTTPError(http.StatusInternalServerError, c.i18n.T("stats.errorReading"))
 	}
 	var t models.StatsFlowTarget
-	if err := c.q.AxmStatsFlowTarget.Get(&t, id); err != nil {
+	if err := c.q.AxmStatsFlowTarget.Get(&t, id, models.TeamTagPrefix); err != nil {
 		if err == sql.ErrNoRows {
 			return models.StatsFlow{}, echo.NewHTTPError(http.StatusBadRequest, c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.campaign}"))
 		}
@@ -148,11 +148,15 @@ func (c *Core) StatsFlow(id int, o models.StatsFlowOptions, trackingOn, daily bo
 	}
 
 	out := models.StatsFlow{State: models.StatsFlowOK, Sent: t.Sent, Group: []models.StatsFlowCampaign{}, Points: []models.StatsFlowPoint{}}
+	if len(t.Teams) > 0 {
+		out.Team = t.Teams[0]
+	}
 	switch {
 	case !t.StartedAt.Valid || t.Sent == 0 || t.Status == "draft" || t.Status == "scheduled":
 		out.State = models.StatsFlowNotSent
 		return out, nil
-	case o.Type != "bounces" && (!trackingOn || !t.Tracked):
+	// A campaign sent while tracking was off is not compared, as it is not in anyone's group.
+	case o.Type != "bounces" && (!trackingOn || !t.Tracked || t.TrackingOff):
 		out.State = models.StatsFlowUntracked
 		return out, nil
 	case o.Type != "bounces" && t.Sent < models.StatsFlowMinSent:
@@ -191,6 +195,6 @@ func (c *Core) StatsFlow(id int, o models.StatsFlowOptions, trackingOn, daily bo
 		return fail(err)
 	}
 	r := d.data.(models.StatsFlow)
-	r.State, r.Sent = out.State, out.Sent
+	r.State, r.Sent, r.Team = out.State, out.Sent, out.Team
 	return r, nil
 }
