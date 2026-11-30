@@ -870,6 +870,38 @@ class CiJobsTest(unittest.TestCase):
         text = (ROOT / axm.CI_WORKFLOW).read_text()
         self.assertIsNone(re.search(r'^\s*cache-(from|to):', text, re.M))
 
+    def test_image_build_installs_dependencies_before_source_and_skips_go_test(self):
+        """LST-86: dependency layers can be reused, and go test is not run twice."""
+        text = (ROOT / 'Dockerfile.axm').read_text()
+        build = text[:text.rindex('FROM alpine')]
+        source = build.index('\nCOPY . .\n')
+        for needle in (
+            'COPY go.mod go.sum ./',
+            'RUN go mod download',
+            'COPY frontend/package.json frontend/yarn.lock frontend/',
+            'COPY frontend/email-builder/package.json frontend/email-builder/yarn.lock frontend/email-builder/',
+            'yarn install --frozen-lockfile',
+        ):
+            self.assertLess(build.index(needle), source, needle)
+        kept = '\n'.join(l for l in build.splitlines() if l.strip() and not l.lstrip().startswith('#'))
+        self.assertNotIn('go test', kept)
+        # Unit tests of the frontend, and the binary that is published, stay in the build.
+        self.assertIn('yarn test:unit', kept)
+        self.assertIn('make dist', kept)
+        # A source copy must not make make dist install dependencies again.
+        touch = build.index('RUN touch frontend/node_modules frontend/email-builder/node_modules')
+        self.assertLess(source, touch)
+        self.assertLess(touch, build.index('yarn test:unit'))
+        ignore = (ROOT / '.dockerignore').read_text()
+        self.assertIn('static/public/static/altcha.umd.js', ignore)
+        # The go job still runs the suite, on a release as well as a pull request.
+        # publish waits for that job, so a tag is not pushed when the tests fail.
+        jobs = yaml_jobs()
+        go = jobs['go']['body']
+        self.assertIn('go test ./...', go)
+        self.assertIn("needs.plan.outputs.build == 'true'", go)
+        self.assertIn('go', jobs['publish']['needs'])
+
     def test_every_job_has_a_time_limit(self):
         for name, job in yaml_jobs().items():
             self.assertRegex(job['body'], r'(?m)^    timeout-minutes: \d+$', name)
