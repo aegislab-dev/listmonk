@@ -132,3 +132,54 @@ func (a *App) GetStatsRecipients(c echo.Context) error {
 	}
 	return c.JSON(http.StatusOK, okResp{groups})
 }
+
+// GetStatsFlow returns the flow chart of one campaign (LST-88): the share of its recipients that opened, clicked
+// or bounced by N hours after the send, next to the middle value and the middle half of comparable campaigns, or
+// (view=daily) how many people did so for the first time on each day. Like the campaign analytics it asks for the
+// right to read this campaign; the comparison group is made of aggregates only, as the dashboard's are.
+func (a *App) GetStatsFlow(c echo.Context) error {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id < 1 {
+		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidID"))
+	}
+	if err := a.checkCampaignPerm(auth.PermTypeGet, id, c); err != nil {
+		return err
+	}
+
+	q := c.QueryParams()
+	o := models.StatsFlowOptions{
+		Type: q.Get("type"), SameTeam: q.Get("team") != "0", Ratio: 0.5, Months: 6,
+		Followups: q.Get("followups") == "1", Group: q.Get("group") != "0",
+	}
+	if o.Type != "views" && o.Type != "clicks" && o.Type != "bounces" {
+		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "type"))
+	}
+	if s := q.Get("ratio"); s != "" {
+		if o.Ratio, err = strconv.ParseFloat(s, 64); err != nil || o.Ratio < 0.05 || o.Ratio > 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "ratio"))
+		}
+	}
+	if s := q.Get("months"); s != "" {
+		if o.Months, err = strconv.Atoi(s); err != nil || o.Months < 1 || o.Months > 24 {
+			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "months"))
+		}
+	}
+
+	var from, to *time.Time
+	for name, dst := range map[string]**time.Time{"from": &from, "to": &to} {
+		if s := q.Get(name); s != "" {
+			t, err := time.Parse(time.RFC3339, s)
+			if err != nil {
+				return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", name))
+			}
+			*dst = &t
+		}
+	}
+
+	tracking := a.cfg.Privacy.IndividualTracking && !a.cfg.Privacy.DisableTracking
+	out, err := a.core.StatsFlow(id, o, tracking, q.Get("view") == "daily", from, to)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, okResp{out})
+}

@@ -910,6 +910,7 @@ describe('Result summary on the campaign and analytics screens (fixed answers)',
     cy.intercept('GET', '/api/campaigns/analytics/clicks*', { data: [] });
     cy.intercept('GET', '/api/campaigns/analytics/bounces*', { data: [{ campaign_id: 52, count: 4, timestamp: day(9) }] });
     cy.intercept('GET', '/api/campaigns/analytics/links*', { data: [] });
+    cy.intercept('GET', '/api/stats/campaigns/52/flow*', { data: { state: 'ok', sent: 1000, group_n: 0, group: [], points: [] } });
     visitWithFixedClock('/admin/campaigns/analytics?id=52');
     cy.get('[data-cy=result-click]').should('contain', 'Not tracked');
     cy.get('[data-cy=btn-proof-summary]').click();
@@ -935,8 +936,9 @@ describe('Result summary on the campaign and analytics screens (fixed answers)',
         finish(res);
         res.body.data.started_at = started;
       }));
-      cy.intercept('GET', '/api/campaigns/analytics/views?*', { data: [] }).as('views');
+      cy.intercept('GET', '/api/campaigns/analytics/links?*', { data: [] }).as('views');
       cy.visit(`/admin/campaigns/analytics?id=${id}`);
+      // The chart of the hours counts from the send; the dates are for the links and the daily view.
       cy.wait('@views').then(({ request }) => {
         expect(new Date(request.query.from).getTime()).to.eq(new Date(started).getTime());
       });
@@ -952,7 +954,7 @@ describe('Result summary on the campaign and analytics screens (fixed answers)',
     stub({ cur: choices });
     cy.intercept('GET', '/api/stats/campaigns*', answer(choices));
     cy.intercept({ method: 'GET', pathname: '/api/campaigns' }, { data: { results: choices } });
-    cy.intercept('GET', '/api/campaigns/analytics/views?*', { data: [] }).as('autocompleteViews');
+    cy.intercept('GET', '/api/campaigns/analytics/links?*', { data: [] }).as('autocompleteViews');
     visitWithFixedClock('/admin/campaigns/analytics');
     choices.forEach((choice, index) => {
       cy.intercept('GET', `/api/campaigns/${choice.id}`, { data: choice });
@@ -978,7 +980,7 @@ describe('Result summary on the campaign and analytics screens (fixed answers)',
     const query = `from=${Date.parse(from) / 1000}&to=${Date.parse(to) / 1000}`;
     stub({ cur: [recent] });
     cy.intercept('GET', '/api/campaigns/91', { data: { ...recent, created_at: day(3) } });
-    cy.intercept('GET', '/api/campaigns/analytics/views?*', { data: [] }).as('explicitViews');
+    cy.intercept('GET', '/api/campaigns/analytics/links?*', { data: [] }).as('explicitViews');
     visitWithFixedClock('/admin/campaigns/analytics');
     cy.get('[data-cy=from] input').should('have.attr', 'placeholder', 'Blank = campaign start');
     cy.get('[data-cy=to] input').should('have.attr', 'placeholder', 'Blank = now');
@@ -1001,6 +1003,157 @@ describe('Result summary on the campaign and analytics screens (fixed answers)',
   });
 
 
+});
+
+// LST-88: the flow chart of the campaign analytics screen and its comparison group (fixed answers).
+describe('Flow chart on the campaign analytics screen (fixed answers)', () => {
+  const flowCampaign = (id) => ({
+    id,
+    uuid: '4d9b346a-2085-4d49-9257-fca74821f256',
+    name: `Flow ${id}`,
+    status: 'finished',
+    content_type: 'richtext',
+    messenger: 'email',
+    created_at: day(12),
+    started_at: day(5),
+    sent: 1000,
+    to_send: 1000,
+    lists: [{ id: 1, name: '내 리스트' }],
+    tags: [],
+  });
+  const points = (target = (h) => h * 0.55) => Array.from({ length: 73 }, (_, h) => ({
+    h, p25: h * 0.3, p50: h * 0.4, p75: h * 0.5, target: target(h),
+  }));
+  const flow = (o = {}) => ({
+    data: {
+      state: 'ok',
+      sent: 1000,
+      group_n: 8,
+      group_sent: 8000,
+      group_sent_min: 900,
+      group_sent_max: 1200,
+      group: [{ id: 5, name: 'Older A', sent: 1000, started_at: day(30) }, { id: 6, name: 'Older B', sent: 900, started_at: day(40) }],
+      points: points(),
+      ...o,
+    },
+  });
+  const links = (n) => Array.from({ length: n }, (_, i) => ({ url: `https://example.test/link${i}`, count: 10 + i }));
+
+  // answer: what the flow API says (a function of the request, or a fixed answer).
+  const open = ({ answer = flow(), linkRows = links(2), ids = [52] } = {}) => {
+    stub();
+    ids.forEach((id) => cy.intercept('GET', `/api/campaigns/${id}`, { data: flowCampaign(id) }));
+    cy.intercept('GET', '/api/campaigns/analytics/links*', { data: linkRows }).as('links');
+    cy.intercept('GET', '/api/stats/campaigns/*/flow*', (req) => req.reply(typeof answer === 'function' ? answer(req) : answer)).as('flow');
+    visitWithFixedClock(`/admin/campaigns/analytics?${ids.map((id) => `id=${id}`).join('&')}`);
+  };
+
+  it('draws one chart with three figures and the comparison group, and no donut', () => {
+    open();
+    cy.wait('@flow').its('request.query').should('deep.include', {
+      type: 'views', team: '1', ratio: '0.5', months: '6', followups: '0',
+    });
+    cy.get('[data-cy=flow-tab-views]').should('have.class', 'is-primary');
+    cy.get('[data-cy=flow-card-day]').should('contain', '24-hour open rate').and('contain', '13.2%').and('contain', 'Group median 9.6%');
+    cy.get('[data-cy=flow-card-all]').should('contain', '72-hour open rate').and('contain', '39.6%').and('contain', 'Group median 28.8%');
+    cy.get('[data-cy=flow-card-share]').should('contain', '33%');
+    cy.get('[data-cy=flow-group-n]').should('contain', '8 campaigns').and('contain', 'sent 900~1,200');
+    cy.get('[data-cy=flow-canvas] canvas').should('exist');
+    cy.get('.donut-container').should('not.exist');
+    cy.get('[data-cy=flow-short]').should('not.exist');
+    cy.get('.flow-legend').should('contain', 'Group median').and('contain', 'Group 25–75%');
+    cy.get('[data-cy=flow-list-toggle]').click();
+    cy.get('[data-cy=flow-list]').should('contain', '#5 Older A').and('contain', 'sent 900');
+  });
+
+  it('asks again when the group or the metric changes, and has no group for bounces', () => {
+    open();
+    cy.wait('@flow');
+    cy.get('[data-cy=flow-opt-team]').select('All teams');
+    cy.wait('@flow').its('request.query.team').should('eq', '0');
+    cy.get('[data-cy=flow-opt-ratio]').select('Sent count ±30%');
+    cy.wait('@flow').its('request.query.ratio').should('eq', '0.3');
+    cy.get('[data-cy=flow-opt-months]').select('Last 12 months');
+    cy.wait('@flow').its('request.query.months').should('eq', '12');
+    cy.get('[data-cy=flow-opt-followups]').click({ force: true });
+    cy.wait('@flow').its('request.query.followups').should('eq', '1');
+    cy.get('[data-cy=flow-tab-clicks]').click();
+    cy.wait('@flow').its('request.query.type').should('eq', 'clicks');
+    cy.get('[data-cy=flow-card-day]').should('contain', '24-hour click rate');
+    cy.get('[data-cy=flow-tab-bounces]').click();
+    cy.wait('@flow').its('request.query.type').should('eq', 'bounces');
+    cy.get('[data-cy=flow-group]').should('not.exist');
+    cy.get('[data-cy=flow-card-day]').should('contain', '24-hour bounce rate');
+  });
+
+  it('draws no baseline for a group below three campaigns or 1,000 messages, and only the middle line below five', () => {
+    open({ answer: flow({ group_n: 2, group_sent: 1800 }) });
+    cy.get('[data-cy=flow-short]').should('contain', 'Not enough campaigns to compare').and('contain', '2 fit');
+    cy.get('[data-cy=flow-card-day]').should('contain', '13.2%').and('contain', 'No comparison group').and('not.contain', 'Group median');
+    cy.get('.flow-legend').should('not.contain', 'Group median');
+    cy.get('[data-cy=flow-canvas] canvas').should('exist');
+
+    open({ answer: flow({ group_n: 3, group_sent: 900 }) });
+    cy.get('[data-cy=flow-short]').should('exist');
+
+    open({ answer: flow({ group_n: 4, group_sent: 4000 }) });
+    cy.get('[data-cy=flow-line]').should('contain', 'only the middle line is drawn');
+    cy.get('.flow-legend').should('contain', 'Group median').and('not.contain', 'Group 25–75%');
+
+    open({ answer: flow({ group_n: 5, group_sent: 5000 }) });
+    cy.get('[data-cy=flow-line]').should('not.exist');
+    cy.get('.flow-legend').should('contain', 'Group 25–75%');
+  });
+
+  it('says why a campaign has no line: not tracked, not sent, too small', () => {
+    [['untracked', 'no open tracking'], ['notSent', 'no flow yet'], ['small', 'Fewer than 200 messages']].forEach(([state, text]) => {
+      open({ answer: flow({ state, points: [], group: [], group_n: 0 }) });
+      cy.get('[data-cy=flow-state]').should('have.attr', 'data-state', state).and('contain', text);
+      cy.get('[data-cy=flow-figures]').should('not.exist');
+      cy.get('[data-cy=flow-canvas]').should('not.exist');
+    });
+  });
+
+  it('shows days as bars from the picked dates and needs one campaign', () => {
+    const daily = [{ day: '2026-11-20', count: 60 }, { day: '2026-11-21', count: 30 }, { day: '2026-11-22', count: 10 }];
+    open({ answer: (req) => (req.query.view === 'daily' ? flow({ points: [], daily }) : flow()) });
+    cy.wait('@flow');
+    cy.get('[data-cy=flow-view-daily]').click();
+    cy.wait('@flow').its('request.query').then((q) => {
+      expect(q.view).to.eq('daily');
+      expect(q.type).to.eq('views');
+      expect(new Date(q.from).getTime()).to.eq(new Date(day(5)).getTime());
+    });
+    cy.get('[data-cy=flow-figures]').should('not.exist');
+    cy.get('[data-cy=flow-note]').should('contain', 'Korea time');
+    cy.get('[data-cy=flow-canvas] canvas').should('exist');
+    cy.get('[data-cy=flow-view-elapsed]').click();
+    cy.get('[data-cy=flow-figures]').should('exist');
+  });
+
+  it('lines up several campaigns without a group and turns the daily view off', () => {
+    open({ ids: [52, 53] });
+    cy.wait('@flow').its('request.query.group').should('eq', '0');
+    cy.get('[data-cy=flow-multi]').should('exist');
+    cy.get('[data-cy=flow-group]').should('not.exist');
+    cy.get('[data-cy=flow-figures]').should('not.exist');
+    cy.get('[data-cy=flow-view-daily]').should('be.disabled');
+    cy.get('.flow-legend').should('contain', 'Flow 52').and('contain', 'Flow 53');
+    cy.get('[data-cy=flow-canvas] canvas').should('exist');
+  });
+
+  it('tells one or two links in lines and draws bars from three', () => {
+    open({ linkRows: links(2) });
+    cy.get('[data-cy=links-lines] li').should('have.length', 2).first().should('contain', 'example.test/link0').and('contain', '10 clicks');
+    cy.get('[data-cy=links] canvas').should('not.exist');
+
+    open({ linkRows: links(3) });
+    cy.get('[data-cy=links] canvas').should('exist');
+    cy.get('[data-cy=links-lines]').should('not.exist');
+
+    open({ linkRows: [] });
+    cy.get('[data-cy=links-none]').should('contain', 'No link was clicked');
+  });
 });
 
 describe('Statistics against the server', () => {

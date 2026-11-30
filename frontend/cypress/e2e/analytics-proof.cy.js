@@ -48,7 +48,8 @@ const fixed = ({ privacy, camp, views = 1664, clicks = 27, bounces = 392 } = {})
   cy.intercept('GET', '/api/campaigns/analytics/views*', { data: rows(views) }).as('views');
   cy.intercept('GET', '/api/campaigns/analytics/clicks*', { data: rows(clicks) }).as('clicks');
   cy.intercept('GET', '/api/campaigns/analytics/bounces*', { data: rows(bounces) }).as('bounces');
-  cy.intercept('GET', '/api/campaigns/analytics/links*', { data: [] });
+  cy.intercept('GET', '/api/campaigns/analytics/links*', { data: [] }).as('links');
+  cy.intercept('GET', '/api/stats/campaigns/*/flow*', { data: { state: 'ok', sent: 15390, group_n: 0, group: [], points: [] } });
 };
 
 const loginAs = (user, pass, next) => {
@@ -73,8 +74,8 @@ describe('proof summary (fixed answers)', () => {
     const day = Math.floor(new Date('2026-11-18T00:00:00Z').getTime() / 1000);
     cy.visit(`/admin/campaigns/analytics?id=52&from=${day}&to=${day + 3600}`);
     cy.get('[data-cy=btn-proof-summary]').should('not.be.disabled');
-    // The screen loads its own charts for the picked dates; the summary asks again for the whole life.
-    cy.wait('@views').its('request.url').then((url) => {
+    // The screen loads its links for the picked dates; the summary asks again for the whole life.
+    cy.wait('@links').its('request.url').then((url) => {
       expect(new URL(url).searchParams.get('from')).to.eq(new Date(day * 1000).toISOString());
     });
     cy.get('[data-cy=btn-proof-summary]').click();

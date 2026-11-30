@@ -314,6 +314,7 @@
   {
    "paths": [
     "frontend/src/views/CampaignAnalytics.vue",
+    "frontend/src/components/CampaignFlow.vue",
     "frontend/src/proof-summary.js"
    ],
    "specs": [

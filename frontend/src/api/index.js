@@ -121,6 +121,8 @@ export const getDashboardCharts = () => http.get(
 // Statistics dashboard (LST-64).
 export const getStatsCampaigns = (params) => http.get('/api/stats/campaigns', { params, disableToast: true });
 export const getStatsRecipients = (params) => http.get('/api/stats/recipients', { params, disableToast: true });
+// The flow chart of one campaign and its comparison group (LST-88).
+export const getStatsFlow = (id, params) => http.get(`/api/stats/campaigns/${id}/flow`, { params, disableToast: true });
 
 // Lists.
 export const previewDynamicList = (data) => http.post('/api/lists/dynamic/preview', data, {

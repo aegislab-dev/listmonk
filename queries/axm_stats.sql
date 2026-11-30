@@ -158,3 +158,86 @@ SELECT r.name, r.axm_team_tag AS tag,
 FROM roles r
 WHERE r.parent_id IS NULL AND r.type = 'list' AND r.axm_team_tag IS NOT NULL
 ORDER BY r.name;
+
+-- name: axm-stats-flow-target
+-- Campaign analytics (LST-88): what the flow chart needs to know about its campaign. $2 = team tag prefix.
+SELECT c.sent, c.status::TEXT AS status, c.started_at,
+    EXISTS (SELECT 1 FROM campaign_views v WHERE v.campaign_id = c.id)
+        OR EXISTS (SELECT 1 FROM link_clicks k WHERE k.campaign_id = c.id) AS tracked,
+    EXISTS (SELECT 1 FROM axm_tracking_off o WHERE o.started_at <= COALESCE(c.started_at, c.created_at)
+        AND (o.ended_at IS NULL OR o.ended_at > COALESCE(c.started_at, c.created_at))) AS tracking_off
+FROM campaigns c WHERE c.id = $1;
+
+-- name: axm-stats-flow
+-- Campaign analytics (LST-88): the share of the recipients that opened (or clicked, or bounced) by N hours
+-- after the send, N = 0..72, for one campaign and for the middle value and the middle half (25-75%) of a
+-- comparison group. One row.
+-- $1 campaign, $2 views|clicks|bounces, $3 same team only, $4 size window (0.5 = +-50% of the sent count),
+-- $5 look-back in months, $6 follow-ups are in the group, $7 team tag prefix, $8 smallest sent count of a campaign
+-- in the group (and of the campaign), $9 days a campaign must be old to be in the group, $10 hours to count,
+-- $11 longest list of the group's campaigns, $12 there is a group at all (a bounce curve and a request for
+-- several campaigns have none).
+-- The group is the campaigns the statistics dashboard counts in its rates: finished, tracked, settled, email.
+WITH t AS (
+    SELECT c.id, c.sent, c.started_at,
+        COALESCE(ARRAY(SELECT DISTINCT x FROM campaign_lists cl JOIN lists l ON l.id = cl.list_id CROSS JOIN LATERAL UNNEST(l.tags) x
+            WHERE cl.campaign_id = c.id AND STARTS_WITH(x, $7)), '{}')::TEXT[] AS teams
+    FROM campaigns c WHERE c.id = $1
+), cmp AS (
+    SELECT c.id, c.name, c.sent, c.started_at FROM campaigns c CROSS JOIN t
+    CROSS JOIN LATERAL (SELECT COALESCE(ARRAY(SELECT DISTINCT x FROM campaign_lists cl JOIN lists l ON l.id = cl.list_id CROSS JOIN LATERAL UNNEST(l.tags) x
+        WHERE cl.campaign_id = c.id AND STARTS_WITH(x, $7)), '{}')::TEXT[] AS teams) ct
+    WHERE $12::BOOL AND c.type = 'regular' AND (c.messenger = 'email' OR STARTS_WITH(c.messenger, 'email-')) AND c.status = 'finished'
+        AND c.id <> t.id AND c.sent >= $8::INT AND t.sent >= $8::INT
+        AND c.sent BETWEEN t.sent * (1 - $4::FLOAT8) AND t.sent * (1 + $4::FLOAT8)
+        AND c.started_at >= NOW() - MAKE_INTERVAL(months => $5::INT) AND c.started_at <= NOW() - MAKE_INTERVAL(days => $9::INT)
+        AND ($6::BOOL OR NOT EXISTS (SELECT 1 FROM axm_campaign_followups f WHERE f.campaign_id = c.id))
+        AND (NOT $3::BOOL OR ct.teams && t.teams OR (CARDINALITY(ct.teams) = 0 AND CARDINALITY(t.teams) = 0))
+        AND (EXISTS (SELECT 1 FROM campaign_views v WHERE v.campaign_id = c.id) OR EXISTS (SELECT 1 FROM link_clicks k WHERE k.campaign_id = c.id))
+        AND NOT EXISTS (SELECT 1 FROM axm_tracking_off o WHERE o.started_at <= c.started_at AND (o.ended_at IS NULL OR o.ended_at > c.started_at))
+), cs AS (
+    SELECT id, sent, started_at FROM cmp UNION ALL SELECT id, sent, started_at FROM t
+), firsts AS (
+    -- One person counts once, at the first time: a row without a subscriber is one person, as everywhere else.
+    SELECT e.campaign_id, MIN(e.created_at) AS first_at FROM (
+        SELECT campaign_id, subscriber_id, created_at FROM campaign_views WHERE $2 = 'views' AND campaign_id IN (SELECT id FROM cs)
+        UNION ALL SELECT campaign_id, subscriber_id, created_at FROM link_clicks WHERE $2 = 'clicks' AND campaign_id IN (SELECT id FROM cs)
+        UNION ALL SELECT campaign_id, subscriber_id, created_at FROM bounces WHERE $2 = 'bounces' AND campaign_id = $1
+    ) e GROUP BY e.campaign_id, e.subscriber_id
+), buckets AS (
+    -- Count by the hour after the send first, then add up: far cheaper than counting again for every hour.
+    SELECT f.campaign_id AS id, LEAST(GREATEST(FLOOR(EXTRACT(EPOCH FROM f.first_at - cs.started_at) / 3600), 0), $10::INT + 1)::INT AS b, COUNT(*) AS n
+    FROM firsts f JOIN cs ON cs.id = f.campaign_id GROUP BY 1, 2
+), per AS (
+    SELECT cs.id, h, COALESCE(SUM(b.n), 0)::FLOAT8 / NULLIF(cs.sent, 0) * 100 AS rate
+    FROM cs CROSS JOIN GENERATE_SERIES(0, $10::INT) h LEFT JOIN buckets b ON b.id = cs.id AND b.b < h
+    GROUP BY cs.id, cs.sent, h
+), pts AS (
+    SELECT h,
+        PERCENTILE_CONT(0.25) WITHIN GROUP (ORDER BY rate) FILTER (WHERE id <> $1) AS p25,
+        PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY rate) FILTER (WHERE id <> $1) AS p50,
+        PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY rate) FILTER (WHERE id <> $1) AS p75,
+        -- The campaign's own line stops where its time has not come yet.
+        MAX(rate) FILTER (WHERE id = $1 AND h <= (SELECT EXTRACT(EPOCH FROM NOW() - started_at) / 3600 FROM t)) AS target
+    FROM per GROUP BY h
+)
+SELECT (SELECT COUNT(*) FROM cmp)::INT AS group_n,
+    COALESCE((SELECT SUM(sent) FROM cmp), 0)::INT AS group_sent,
+    COALESCE((SELECT MIN(sent) FROM cmp), 0)::INT AS group_sent_min,
+    COALESCE((SELECT MAX(sent) FROM cmp), 0)::INT AS group_sent_max,
+    COALESCE((SELECT JSON_AGG(JSON_BUILD_OBJECT('id', x.id, 'name', x.name, 'sent', x.sent, 'started_at', x.started_at) ORDER BY x.started_at DESC)
+        FROM (SELECT * FROM cmp ORDER BY started_at DESC LIMIT $11::INT) x), '[]')::JSON AS campaigns,
+    COALESCE((SELECT JSON_AGG(JSON_BUILD_OBJECT('h', h, 'p25', ROUND(p25::NUMERIC, 2), 'p50', ROUND(p50::NUMERIC, 2),
+        'p75', ROUND(p75::NUMERIC, 2), 'target', ROUND(target::NUMERIC, 2)) ORDER BY h) FROM pts), '[]')::JSON AS points;
+
+-- name: axm-stats-flow-daily
+-- Campaign analytics (LST-88): how many people opened (clicked, bounced) for the first time on each day, a day
+-- being Korea time 0-24h. $1 campaign, $2 views|clicks|bounces, $3 and $4 the dates (NULL = no limit).
+SELECT TO_CHAR((f.first_at AT TIME ZONE 'Asia/Seoul')::DATE, 'YYYY-MM-DD') AS day, COUNT(*)::INT AS count FROM (
+    SELECT MIN(e.created_at) AS first_at FROM (
+        SELECT subscriber_id, created_at FROM campaign_views WHERE $2 = 'views' AND campaign_id = $1
+        UNION ALL SELECT subscriber_id, created_at FROM link_clicks WHERE $2 = 'clicks' AND campaign_id = $1
+        UNION ALL SELECT subscriber_id, created_at FROM bounces WHERE $2 = 'bounces' AND campaign_id = $1
+    ) e WHERE ($3::TIMESTAMPTZ IS NULL OR e.created_at >= $3::TIMESTAMPTZ) AND ($4::TIMESTAMPTZ IS NULL OR e.created_at <= $4::TIMESTAMPTZ)
+    GROUP BY e.subscriber_id
+) f GROUP BY 1 ORDER BY 1;

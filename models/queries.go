@@ -166,6 +166,9 @@ type Queries struct {
 	AxmTrashPurge        *sqlx.Stmt `query:"axm-trash-purge"`
 
 	AxmStatsCampaigns       *sqlx.Stmt `query:"axm-stats-campaigns"`
+	AxmStatsFlow            *sqlx.Stmt `query:"axm-stats-flow"`
+	AxmStatsFlowDaily       *sqlx.Stmt `query:"axm-stats-flow-daily"`
+	AxmStatsFlowTarget      *sqlx.Stmt `query:"axm-stats-flow-target"`
 	AxmStatsFollowupVersion *sqlx.Stmt `query:"axm-stats-followup-version"`
 	AxmStatsOverlap         *sqlx.Stmt `query:"axm-stats-overlap"`
 	AxmStatsRecipients      *sqlx.Stmt `query:"axm-stats-recipients"`
