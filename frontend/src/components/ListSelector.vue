@@ -17,7 +17,7 @@
       label-position="on-border">
       <b-autocomplete v-model="query" :placeholder="placeholder" clearable dropdown-position="top"
         :disabled="all.length === 0 || $props.disabled" :keep-first="true" :clear-on-select="true" :open-on-focus="true"
-        :data="filteredLists" :max-height="dropdownMaxHeight" @select="selectList" field="name">
+        :data="filteredLists" :max-height="maxHeight" @select="selectList" field="name">
         <template #default="props">
           {{ props.option.name }}
           <b-tag v-if="props.option.axmFilter" size="is-small" type="is-info is-light">{{ $t('lists.dynamic.dynamic') }}</b-tag>
@@ -31,9 +31,6 @@
 import Vue from 'vue';
 import newestFirst from '../lib/list-order';
 
-// Buefy's default is 200px (about 6 lists).
-const DROPDOWN_MAX_HEIGHT = 340;
-
 export default {
   name: 'ListSelector',
 
@@ -43,6 +40,9 @@ export default {
     message: { type: String, default: '' },
     required: Boolean,
     disabled: Boolean,
+    // Buefy's default is 200px (about 5 lists). The windows that open the list upwards inside a
+    // modal pass a smaller one so the box is not cut off by the window.
+    maxHeight: { type: Number, default: 340 },
     classes: {
       type: Array,
       default: () => [],
@@ -61,7 +61,6 @@ export default {
     return {
       query: '',
       selectedItems: [],
-      dropdownMaxHeight: DROPDOWN_MAX_HEIGHT,
     };
   },
 
@@ -98,9 +97,17 @@ export default {
       // Filter lists from the global lists whose IDs are not in the user's
       // subscribed ist.
       const q = this.query.toLowerCase();
-      return newestFirst(this.$props.all.filter(
+      const found = newestFirst(this.$props.all.filter(
         (l) => (!(l.id in subIDs) && l.name.toLowerCase().indexOf(q) >= 0),
       ));
+
+      // The first match is picked by Enter (keep-first): a list named exactly as typed comes
+      // before newer lists that only contain the text.
+      if (q) {
+        const exact = found.filter((l) => l.name.toLowerCase() === q);
+        return [...exact, ...found.filter((l) => l.name.toLowerCase() !== q)];
+      }
+      return found;
     },
   },
 

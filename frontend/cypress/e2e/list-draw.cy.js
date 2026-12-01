@@ -154,8 +154,7 @@ describe('list draws and exclude lists', () => {
     cy.get('input[name=name]').type(dynName);
     cy.get('[data-cy=dynamic-base]').select('lists');
     cy.get('[data-cy=dynamic-base-lists] input').type(srcName);
-    // The drawn lists' names contain the source's name and the newest list comes first: match it whole.
-    cy.contains('[data-cy=dynamic-base-lists] .autocomplete a', new RegExp(`^\\s*${srcName}\\s*$`)).click();
+    cy.contains('[data-cy=dynamic-base-lists] .autocomplete a', srcName).click();
     cy.get('[data-cy=dynamic-exclude] input').type(exName);
     cy.contains('[data-cy=dynamic-exclude] .autocomplete a', exName).click();
     cy.get('[data-cy=dynamic-exclude] .list-tags').should('contain', exName);
