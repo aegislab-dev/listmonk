@@ -42,6 +42,16 @@
           </button>
         </div>
         <p v-for="(message, n) in validation" :key="n" class="map-global-error" role="alert" data-cy="map-validation">! {{ message }}</p>
+        <p v-if="onlyEmail" class="map-only-email" data-cy="map-only-email">{{ $t('import.mapOnlyEmail') }}</p>
+        <div v-if="recognized || extras" class="map-bulk" data-cy="map-bulk">
+          <button v-if="recognized" type="button" class="map-bulk-btn is-primary" data-cy="map-enable-recognized"
+            @click="$emit('mapping', enableRecognized(mapping))">
+            {{ $t('import.mapEnableRecognized', { count: recognized }) }}
+          </button>
+          <button v-if="extras" type="button" class="map-bulk-btn" data-cy="map-discard-all" @click="$emit('mapping', discardExtras(mapping))">
+            {{ $t('import.mapDiscardAll') }}
+          </button>
+        </div>
         <div class="map-list-head" aria-hidden="true">
           <span>{{ $t('import.mapColumn') }}</span><span>{{ $t('import.mapRole') }}</span><span>{{ $t('import.mapState') }}</span>
         </div>
@@ -140,7 +150,11 @@
           </div>
         </details>
       </template>
-      <b-message v-if="overwrite" type="is-warning" :closable="false" data-cy="map-overwrite">{{ $t('import.mapOverwrite') }}</b-message>
+      <b-message v-if="overwrite && columns.length && !extras" type="is-danger" :closable="false" role="alert" class="map-overwrite-strong"
+        data-cy="map-overwrite-strong">
+        <strong>{{ $t('import.mapOverwriteNoneTitle') }}</strong> {{ $t('import.mapOverwriteNone') }}
+      </b-message>
+      <b-message v-else-if="overwrite" type="is-warning" :closable="false" data-cy="map-overwrite">{{ $t('import.mapOverwrite') }}</b-message>
       <section v-if="summary" class="map-review" data-cy="map-summary" aria-live="polite">
         <h3 class="title is-6">{{ $t('import.mapReview') }}</h3>
         <div class="map-counts">
@@ -262,7 +276,9 @@
 </template>
 
 <script>
-import { suggestKey, isSpelledKey, standardTwin } from '../lib/csv-import';
+import {
+  suggestKey, isSpelledKey, standardTwin, enableRecognized, discardExtras, recognizedCount,
+} from '../lib/csv-import';
 import { convertValue, standardByKey, withStandardFirst } from '../lib/standard-attribs';
 
 // One source column per row; parsing and conversion run in the parent’s Worker.
@@ -323,7 +339,7 @@ export default {
           if (this.mapping.some((other) => ['attribute', 'tags'].includes(other.role) && other.key === fix)) fix = '';
         } else if (role === 'discard') {
           state = 'skipped';
-          text = this.$t('import.mapStateSkipped');
+          text = this.skippedText(this.mapping[index]);
         } else if (stats && stats.unreadable) {
           // Values that do not fit the standard item are never stored under it as they are.
           state = blank ? 'warning' : 'error';
@@ -385,6 +401,17 @@ export default {
       const count = (...states) => this.rows.filter(({ state }) => states.includes(state)).length;
       return { ok: count('ok', 'warning'), skipped: count('skipped'), error: count('error') };
     },
+    // The columns set to be saved besides the email column.
+    extras() {
+      return this.mapping.filter(({ role }) => ['name', 'attribute', 'tags'].includes(role)).length;
+    },
+    onlyEmail() {
+      return !this.extras && this.mapping.filter(({ role }) => role === 'email').length === 1 && this.mapping.length > 1;
+    },
+    // How many left-out columns the "turn on recognized columns" button would turn on.
+    recognized() {
+      return recognizedCount(this.mapping);
+    },
     excluded() {
       return ['empty', 'invalid', 'duplicate', 'malformed', 'address'].reduce((sum, key) => sum + (this.summary[key] || 0), 0);
     },
@@ -403,6 +430,15 @@ export default {
         const { blank, ...rest } = entry;
         return field === 'blank' ? { ...rest, ...(value ? { blank: true } : {}) } : { ...rest, [field]: value };
       }));
+    },
+    enableRecognized,
+    discardExtras,
+    // A left-out column says what it was recognized as, so the user knows what the button turns on.
+    skippedText({ key, hint }) {
+      if (hint === 'name') return this.$t('import.mapStateSkippedName');
+      if (hint === 'tags') return this.$t('import.mapStateSkippedTags');
+      if (hint === 'attribute' && this.standardLabel(key)) return this.$t('import.mapStateSkippedStd', { label: this.standardLabel(key) });
+      return this.$t('import.mapStateSkipped');
     },
     // The i18n label of a standard key ('' for any other key).
     standardLabel(key) {

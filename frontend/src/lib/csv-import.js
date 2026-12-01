@@ -4,7 +4,7 @@ import {
 } from './standard-attribs.js'; // eslint-disable-line import/extensions
 
 export const LIMITS = Object.freeze({ input: 10 * 1024 * 1024, rows: 50000, output: 20 * 1024 * 1024 });
-export const STORAGE_KEY = 'listmonk.axm.importMapping.v1';
+export const STORAGE_KEY = 'listmonk.axm.importMapping.v2';
 const ROLES = ['email', 'name', 'attribute', 'tags', 'discard'];
 const NEW_KEY = /^[a-z][a-z0-9_]*$/;
 
@@ -203,19 +203,23 @@ export function isSpelledKey(label, key) {
   return /[가-힣]/.test(label) && !!spelled && (key === spelled || key.startsWith(`${spelled}_`));
 }
 
-// Suggests where each column goes. A column name the standard dictionary knows gets the
-// standard key; any other column gets a key already in use that differs from its name only
-// by letter case, spaces, underscores or hyphens, before a new key is made up.
+// Suggests where each column goes. Only the email column is taken; every other column starts
+// as 'discard' so that the user opts in. A discarded column still carries the key it would be
+// saved under (the standard key for a name the standard dictionary knows; otherwise a key
+// already in use that differs from its name only by letter case, spaces, underscores or
+// hyphens, before a new key is made up) and a hint, the role the "turn on recognized columns"
+// button gives it: 'name' for a name column, 'tags' for a tag column, 'attribute' for a
+// standard item.
 export function suggestMapping(parsed, memory = { columns: {} }, { standard = [], existingKeys = [] } = {}) {
   const remembered = (column) => {
     const entry = Object.prototype.hasOwnProperty.call(memory.columns || {}, column) && memory.columns[column];
     if (!entry || !ROLES.includes(entry.role)) return null;
     // A name this screen made up earlier for a standard column (region, job_title, palrowo)
-    // gives way to the standard key. A name the user chose on purpose is kept.
+    // gives way to the standard key, the column staying on. A name the user chose on purpose is kept.
     const entryOf = standardFor(standard, column);
     const spelled = spellKey(column);
     const madeUp = standardFor(standard, entry.key) === entryOf || (spelled && (entry.key === spelled || entry.key.startsWith(`${spelled}_`)));
-    if (entry.role === 'attribute' && entryOf && entry.key !== entryOf.key && madeUp) return null;
+    if (entry.role === 'attribute' && entryOf && entry.key !== entryOf.key && madeUp) return { role: 'attribute', key: '', remake: true };
     return { role: entry.role, key: entry.key || '' };
   };
   // Names the user chose before are kept; suggested names must not collide with them or each other.
@@ -235,15 +239,53 @@ export function suggestMapping(parsed, memory = { columns: {} }, { standard = []
     used.add(key);
     return key;
   };
+  const hintOf = (column) => {
+    const label = compact(column);
+    if (FIELDS.name.includes(label)) return 'name';
+    if (KNOWN.get(label) === 'tags') return 'tags';
+    return standardFor(standard, column) ? 'attribute' : '';
+  };
   return parsed.columns.map((column, index) => {
     const known = remembered(column);
-    if (known) return known;
     const label = compact(column);
+    const skipped = (key) => ({ role: 'discard', key: hintOf(column) === 'name' ? '' : key || unique(column, index), hint: hintOf(column) });
+    if (known?.remake) return { role: 'attribute', key: unique(column, index) };
+    if (known) return known.role === 'discard' ? skipped(known.key) : known;
     const field = Object.keys(FIELDS).find((role) => FIELDS[role].includes(label));
-    if (field) return { role: field, key: '' };
+    if (field === 'email') return { role: 'email', key: '' };
+    if (field) return skipped('');
     const samples = parsed.rows.slice(0, 20).map(({ cells }) => cells[index]).filter((v) => v.trim());
     if (samples.length && samples.filter((v) => validEmail(cleanEmail(v))).length > samples.length / 2) return { role: 'email', key: '' };
-    return { role: KNOWN.get(label) === 'tags' ? 'tags' : 'attribute', key: unique(column, index) };
+    return skipped('');
+  });
+}
+
+// What "turn on recognized columns" does: a discarded column with a hint takes that role (at
+// most one name column, and none when one is already set). Unchanged entries keep their identity.
+export function enableRecognized(mapping) {
+  let named = mapping.some(({ role }) => role === 'name');
+  return mapping.map((entry) => {
+    if (entry.role !== 'discard' || !entry.hint) return entry;
+    if (entry.hint === 'name') {
+      if (named) return entry;
+      named = true;
+    }
+    const { blank, ...rest } = entry;
+    return { ...rest, role: entry.hint };
+  });
+}
+
+export function recognizedCount(mapping) {
+  const next = enableRecognized(mapping);
+  return mapping.filter((entry, index) => next[index] !== entry).length;
+}
+
+// Back to the default: everything except the email column is left out. Keys and hints stay.
+export function discardExtras(mapping) {
+  return mapping.map((entry) => {
+    if (entry.role === 'email' || entry.role === 'discard') return entry;
+    const { blank, ...rest } = entry;
+    return { ...rest, role: 'discard' };
   });
 }
 
@@ -385,13 +427,16 @@ export function readMemory(storage) {
   }
 }
 
-export function rememberMapping(storage, columns, mapping, old = readMemory(storage)) {
+// only (column indexes) limits what is remembered to the columns the user set by hand, so
+// that suggestions never come back as if they had been chosen.
+export function rememberMapping(storage, columns, mapping, old = readMemory(storage), only = null) {
   const next = safeMemory(old);
+  const chosen = mapping.filter((entry, index) => entry && (!only || only.includes(index)));
   columns.forEach((column, index) => {
     // Only column labels, roles and attribute keys are persisted, never cells.
-    if (column && mapping[index]) next.columns[column] = { role: mapping[index].role, key: mapping[index].key || '' };
+    if (column && mapping[index] && (!only || only.includes(index))) next.columns[column] = { role: mapping[index].role, key: mapping[index].key || '' };
   });
-  next.keys = [...next.keys, ...mapping.filter(({ role }) => role === 'attribute' || role === 'tags').map(({ key }) => key)];
+  next.keys = [...next.keys, ...chosen.filter(({ role }) => role === 'attribute' || role === 'tags').map(({ key }) => key)];
   const memory = safeMemory(next);
   try {
     storage.setItem(STORAGE_KEY, JSON.stringify(memory));

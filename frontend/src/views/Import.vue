@@ -1017,7 +1017,7 @@ export default Vue.extend({
       const sentCount = mapped ? this.csv.summary.imported : null;
       if (mapped && !this.csv.headerHint) {
         try {
-          rememberMapping(window.localStorage, this.csv.columns, this.csv.mapping);
+          rememberMapping(window.localStorage, this.csv.columns, this.csv.mapping, undefined, this.csv.touched);
         } catch (_) { /* Remembering assignments is optional. */ }
       }
       this.isProcessing = true;
