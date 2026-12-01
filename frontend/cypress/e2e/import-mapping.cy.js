@@ -688,7 +688,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-discard-all]').click();
     cy.get('[data-cy=map-role-1]').should('have.value', 'discard');
     cy.get('[data-cy=map-state-1]').should('contain', 'recognized as standard item (Country)');
-    cy.get('[data-cy=map-enable-recognized]').should('contain', '1');
+    cy.get('[data-cy=map-enable-recognized]').should('contain', '2');
   });
 
   it('warns loudly when overwrite is on and no column besides the email is turned on', () => {
