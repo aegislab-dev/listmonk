@@ -16,6 +16,22 @@ export const MIN = {
   recipientGroup: 30,
 };
 
+// The flow chart of the campaign analytics screen (LST-88): it runs from the send to `hours` later; the
+// middle half of the comparison group is drawn from `bandMin` campaigns on (fewer: the middle line only, and
+// fewer than MIN.groupCampaigns: no baseline); a link list is drawn as bars from `linkBarMin` links on.
+// The comparison group itself is chosen by the server (models.StatsFlow*) with the same smallest campaign
+// (MIN.campaignSent) and the same age (SETTLE_DAYS) as every other rate here.
+export const FLOW = {
+  hours: 72,
+  bandMin: 5,
+  linkBarMin: 3,
+  ratios: [0.3, 0.5],
+  months: [3, 6, 12],
+  defaults: {
+    team: true, ratio: 0.5, months: 6, followups: false,
+  },
+};
+
 // A campaign younger than this is "집계 중": opens and clicks are still coming in.
 export const SETTLE_DAYS = 3;
 

@@ -1,6 +1,9 @@
 package core
 
 import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -126,4 +129,72 @@ func (c *Core) StatsRecipients(from, to time.Time, by string, tracking bool) ([]
 		return nil, err
 	}
 	return d.data.([]models.StatsRecipientGroup), nil
+}
+
+// StatsFlow answers the campaign analytics flow chart (LST-88). Like the other statistics it is cached for a few
+// minutes: it counts the opens of the whole comparison group. daily is the days of the campaign's own events
+// (from, to: the picked dates, nil for none) instead of the hours.
+func (c *Core) StatsFlow(id int, o models.StatsFlowOptions, trackingOn, daily bool, from, to *time.Time) (models.StatsFlow, error) {
+	fail := func(err error) (models.StatsFlow, error) {
+		c.log.Printf("error reading the campaign flow: %v", err)
+		return models.StatsFlow{}, echo.NewHTTPError(http.StatusInternalServerError, c.i18n.T("stats.errorReading"))
+	}
+	var t models.StatsFlowTarget
+	if err := c.q.AxmStatsFlowTarget.Get(&t, id, models.TeamTagPrefix); err != nil {
+		if err == sql.ErrNoRows {
+			return models.StatsFlow{}, echo.NewHTTPError(http.StatusBadRequest, c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.campaign}"))
+		}
+		return fail(err)
+	}
+
+	out := models.StatsFlow{State: models.StatsFlowOK, Sent: t.Sent, Group: []models.StatsFlowCampaign{}, Points: []models.StatsFlowPoint{}}
+	if len(t.Teams) > 0 {
+		out.Team = t.Teams[0]
+	}
+	switch {
+	case !t.StartedAt.Valid || t.Sent == 0 || t.Status == "draft" || t.Status == "scheduled":
+		out.State = models.StatsFlowNotSent
+		return out, nil
+	// A campaign sent while tracking was off is not compared, as it is not in anyone's group.
+	case o.Type != "bounces" && (!trackingOn || !t.Tracked || t.TrackingOff):
+		out.State = models.StatsFlowUntracked
+		return out, nil
+	case o.Type != "bounces" && t.Sent < models.StatsFlowMinSent:
+		out.State = models.StatsFlowSmall
+		return out, nil
+	}
+
+	if daily {
+		days := []models.StatsFlowDay{}
+		if err := c.q.AxmStatsFlowDaily.Select(&days, id, o.Type, from, to); err != nil {
+			return fail(err)
+		}
+		out.Daily = days
+		return out, nil
+	}
+
+	group := o.Group && o.Type != "bounces"
+	key := fmt.Sprintf("f|%d|%s|%t|%g|%d|%t|%t", id, o.Type, o.SameTeam, o.Ratio, o.Months, o.Followups, group)
+	d, err := statsCached(key, func() (any, error) {
+		var row models.StatsFlowRow
+		if err := c.q.AxmStatsFlow.Get(&row, id, o.Type, o.SameTeam, o.Ratio, o.Months, o.Followups,
+			models.TeamTagPrefix, models.StatsFlowMinSent, models.StatsFlowSettleDays, models.StatsFlowHours, models.StatsFlowListMax, group); err != nil {
+			return nil, err
+		}
+		res := models.StatsFlow{GroupN: row.GroupN, GroupSent: row.GroupSent, GroupMin: row.GroupMin, GroupMax: row.GroupMax,
+			Group: []models.StatsFlowCampaign{}, Points: []models.StatsFlowPoint{}}
+		if err := json.Unmarshal(row.Campaigns, &res.Group); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(row.Points, &res.Points); err != nil {
+			return nil, err
+		}
+		return res, nil
+	})
+	if err != nil {
+		return fail(err)
+	}
+	r := d.data.(models.StatsFlow)
+	r.State, r.Sent, r.Team = out.State, out.Sent, out.Team
+	return r, nil
 }

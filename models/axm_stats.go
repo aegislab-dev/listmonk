@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/lib/pq"
 	null "gopkg.in/volatiletech/null.v6"
@@ -89,3 +90,90 @@ const (
 	StatsNoTeamKey       = "__none__"
 	StatsSourceTagPrefix = "출처:"
 )
+
+// Campaign analytics flow chart (LST-88): the share of the recipients that opened, clicked or bounced by N hours
+// after the send, for one campaign and for a group of comparable campaigns.
+const (
+	StatsFlowHours      = 72  // the chart runs from the send to this many hours later (the three days a result needs to settle)
+	StatsFlowMinSent    = 200 // the same smallest campaign as the dashboard's rates (MIN.campaignSent in stats-definitions.js)
+	StatsFlowSettleDays = 3   // the same age a campaign needs to count (SETTLE_DAYS)
+	StatsFlowListMax    = 50  // campaigns of the group named in the answer
+)
+
+// Flow chart states of the campaign itself.
+const (
+	StatsFlowOK        = "ok"
+	StatsFlowNotSent   = "notSent"   // a draft or a scheduled campaign: nothing to draw yet
+	StatsFlowSmall     = "small"     // fewer sends than a rate needs
+	StatsFlowUntracked = "untracked" // opens and clicks are not recorded for it
+)
+
+// StatsFlowOptions is what a request chooses of the comparison group.
+type StatsFlowOptions struct {
+	Type      string // views, clicks or bounces
+	SameTeam  bool
+	Ratio     float64 // size window: 0.5 = +-50% of the campaign's sent count
+	Months    int
+	Followups bool
+	Group     bool // false: the campaign's own line only
+}
+
+// StatsFlowPoint is one hour of the chart, in percent of the sent count. The group's values are nil
+// when there is no group, the campaign's own when its time has not come yet.
+type StatsFlowPoint struct {
+	H       int      `json:"h"`
+	P25     *float64 `json:"p25"`
+	P50     *float64 `json:"p50"`
+	P75     *float64 `json:"p75"`
+	Target  *float64 `json:"target"`
+	TargetN *int     `json:"target_n"` // the same as a count of people, for bounces
+}
+
+// StatsFlowCampaign names a campaign of the comparison group.
+type StatsFlowCampaign struct {
+	ID        int       `json:"id"`
+	Name      string    `json:"name"`
+	Sent      int       `json:"sent"`
+	StartedAt time.Time `json:"started_at"`
+}
+
+// StatsFlowDay is the number of people whose first open (click, bounce) fell on a day (Korea time).
+type StatsFlowDay struct {
+	Day   string `db:"day" json:"day"`
+	Count int    `db:"count" json:"count"`
+}
+
+// StatsFlow is the answer of the flow chart. The thresholds that decide whether the group is big enough
+// are the screen's (stats-definitions.js), so the group is always sent as it is.
+type StatsFlow struct {
+	State     string              `json:"state"`
+	Team      string              `json:"team"` // the first team of the campaign (a tag), "" for none
+	Sent      int                 `json:"sent"`
+	GroupN    int                 `json:"group_n"`
+	GroupSent int                 `json:"group_sent"`
+	GroupMin  int                 `json:"group_sent_min"`
+	GroupMax  int                 `json:"group_sent_max"`
+	Group     []StatsFlowCampaign `json:"group"`
+	Points    []StatsFlowPoint    `json:"points"`
+	Daily     []StatsFlowDay      `json:"daily,omitempty"`
+}
+
+// StatsFlowTarget is what the chart needs to know about its campaign.
+type StatsFlowTarget struct {
+	Sent        int            `db:"sent"`
+	Status      string         `db:"status"`
+	StartedAt   null.Time      `db:"started_at"`
+	Tracked     bool           `db:"tracked"`
+	TrackingOff bool           `db:"tracking_off"`
+	Teams       pq.StringArray `db:"teams"`
+}
+
+// StatsFlowRow is the one row of the flow query; the two lists come as JSON.
+type StatsFlowRow struct {
+	GroupN    int             `db:"group_n"`
+	GroupSent int             `db:"group_sent"`
+	GroupMin  int             `db:"group_sent_min"`
+	GroupMax  int             `db:"group_sent_max"`
+	Campaigns json.RawMessage `db:"campaigns"`
+	Points    json.RawMessage `db:"points"`
+}

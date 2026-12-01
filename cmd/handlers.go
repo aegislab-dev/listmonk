@@ -108,6 +108,7 @@ func initHTTPHandlers(e *echo.Echo, a *App) {
 		a.dashboardRoutes(g, pm)
 
 		g.GET("/api/stats/campaigns", pm(a.GetStatsCampaigns, "campaigns:get_analytics"))
+		g.GET("/api/stats/campaigns/:id/flow", pm(a.GetStatsFlow, "campaigns:get_analytics"))
 		g.GET("/api/stats/recipients", pm(a.GetStatsRecipients, "campaigns:get_analytics"))
 
 		g.GET("/api/sender-addresses", pm(a.ListSenderAddresses, auth.PermCampaignsManage, auth.PermCampaignsManageAll))

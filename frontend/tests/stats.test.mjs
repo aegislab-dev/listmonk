@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {
   aggregate, change, changeText, classify, formatKST, groupBy, lengthBandOf, listGroups, medianOf,
   overlapRows, recipientRows, teamMedian, teamRows, weekdayOf, clickRate, bounceOver, complaintOver, campaignSummary, followupPairs, NO_TEAM_KEY,
-  sparkBars, SPARK_MAX,
+  sparkBars, SPARK_MAX, flowGroup, flowFigures, flowDays, linksAsBars,
 } from '../src/stats.js';
 import { readFileSync } from 'node:fs';
-import { DEFINITIONS, MIN, helpParts } from '../src/stats-definitions.js';
+import { DEFINITIONS, MIN, FLOW, helpParts } from '../src/stats-definitions.js';
 
 const en = JSON.parse(readFileSync(new URL('../../i18n/en.json', import.meta.url)));
 const t = (key, params = {}) => (en[key] || key).replace(/\{(\w+)\}/g, (_, k) => params[k]);
@@ -429,4 +429,67 @@ test('follow-up history includes recently finished sends while results are colle
   const active = { ...fresh, status: 'running' };
   const unsent = { ...fresh, sent: 0 };
   assert.deepEqual(followupPairs([fresh, active, unsent]).map((pair) => pair.followup), [fresh]);
+});
+
+// LST-88: the flow chart of the campaign analytics screen.
+const flow = (o = {}) => ({
+  state: 'ok',
+  sent: 1000,
+  groupN: 8,
+  groupSent: 8000,
+  points: [
+    { h: 0, p25: 0, p50: 0, p75: 0, target: 0 },
+    { h: 24, p25: 20, p50: 25, p75: 28, target: 31.9 },
+    { h: 72, p25: 25, p50: 30, p75: 33, target: 36.9 },
+  ],
+  ...o,
+});
+
+test('the comparison group is drawn only from the same three campaigns and 1,000 messages as a team median', () => {
+  assert.deepEqual(flowGroup(flow({ groupN: MIN.groupCampaigns - 1 })), { kind: 'short', n: MIN.groupCampaigns - 1 });
+  assert.equal(flowGroup(flow({ groupN: 3, groupSent: MIN.groupSent - 1 })).kind, 'short');
+  assert.equal(flowGroup(flow({ groupN: 3, groupSent: MIN.groupSent })).kind, 'line');
+  assert.equal(flowGroup(flow({ groupN: FLOW.bandMin - 1 })).kind, 'line');
+  assert.equal(flowGroup(flow({ groupN: FLOW.bandMin })).kind, 'band');
+  assert.equal(flowGroup({ state: 'ok' }).kind, 'short');
+});
+
+test('the figures above the chart compare the campaign with the middle of the group at 24 and 72 hours', () => {
+  const f = flowFigures(flow(), 'open');
+  assert.equal(f.day.value, 31.9);
+  assert.equal(f.day.median, 25);
+  assert.equal(f.day.cmp.dir, 'up');
+  assert.equal(f.day.cmp.good, true);
+  assert.equal(f.all.median, 30);
+  assert.ok(Math.abs(f.firstDay - (31.9 / 36.9) * 100) < 1e-9);
+  // Within the dashboard's width for an open rate (1.0 point) the two are "similar".
+  const near = flowFigures(flow({ points: [{ h: 24, p50: 31, target: 31.5 }, { h: 72, p50: 36, target: 36.4 }] }), 'open');
+  assert.equal(near.day.cmp.dir, 'same');
+});
+
+test('a group that is too small leaves the middle value out and the figures say so', () => {
+  const f = flowFigures(flow({ groupN: 2, groupSent: 2000 }), 'open');
+  assert.equal(f.group.kind, 'short');
+  assert.equal(f.day.median, null);
+  assert.equal(f.day.cmp, null);
+  assert.equal(f.day.value, 31.9);
+});
+
+test('the campaign\'s own line stops where its time has not come yet', () => {
+  const f = flowFigures(flow({ points: [{ h: 24, p50: 25, target: 12 }, { h: 72, p50: 30, target: null }] }), 'open');
+  assert.equal(f.all, null);
+  assert.equal(f.firstDay, null);
+});
+
+test('daily bars carry the running share of everyone who reacted', () => {
+  const rows = flowDays([{ day: '2026-11-25', count: 60 }, { day: '2026-11-26', count: 30 }, { day: '2026-11-27', count: 10 }]);
+  assert.deepEqual(rows.map((r) => r.share), [60, 90, 100]);
+  assert.deepEqual(flowDays([]), []);
+  assert.equal(flowDays([{ day: '2026-11-25', count: 0 }])[0].share, null);
+});
+
+test('links are told in lines up to two and drawn as bars from three', () => {
+  assert.equal(linksAsBars([]), false);
+  assert.equal(linksAsBars([{}, {}]), false);
+  assert.equal(linksAsBars([{}, {}, {}]), true);
 });

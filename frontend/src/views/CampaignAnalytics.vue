@@ -115,20 +115,22 @@
       </div>
     </div>
     <section v-if="form.campaigns.length" class="charts mt-5">
-      <div class="chart" v-for="(v, k) in charts" :key="k">
-        <div class="columns">
-          <div class="column is-9">
-            <b-loading v-if="v.loading" :active="v.loading" :is-full-page="false" />
-            <h4>
-              {{ v.name }}
-              <span v-if="v.type !== 'bar'" class="has-text-grey-light">({{ $utils.niceNumber(counts[k]) }})</span>
-            </h4>
-            <chart :type="v.type" v-if="!v.loading" :data="v.data" :on-click="v.onClick" />
-          </div>
-          <div class="column is-2 donut-container">
-            <chart type="donut" v-if="!v.loading" :data="v.donutData" />
-          </div>
-        </div>
+      <campaign-flow :campaigns="form.campaigns" :from="form.from" :to="form.to" />
+
+      <!-- LST-88: a few links are told in a line each, a long list is drawn as bars. -->
+      <div class="chart links-block" data-cy="links">
+        <b-loading v-if="charts.links.loading" :active="charts.links.loading" :is-full-page="false" />
+        <h4>{{ $t('stats.flow.linksTitle') }}</h4>
+        <template v-if="!charts.links.loading">
+          <chart v-if="linksAsBars(linkRows)" type="bar" :data="charts.links.data" :on-click="charts.links.onClick" />
+          <ul v-else-if="linkRows.length" class="link-lines" data-cy="links-lines">
+            <li v-for="l in linkRows" :key="l.url">
+              <a :href="l.url" target="_blank" rel="noopener noreferrer">{{ l.url }}</a>
+              <span class="has-text-grey"> — {{ $t('stats.flow.linkLine', { count: n(l.count) }) }}</span>
+            </li>
+          </ul>
+          <p v-else class="has-text-grey" data-cy="links-none">{{ $t('stats.flow.noLinks') }}</p>
+        </template>
       </div>
     </section>
   </section>
@@ -141,19 +143,19 @@ import { mapState } from 'vuex';
 import { colors } from '../constants';
 import reactionStatuses, { isFollowupSourceCandidate, loadReactionPreset } from '../campaign-reaction-list';
 import CampaignReactionList from '../components/CampaignReactionList.vue';
+import CampaignFlow from '../components/CampaignFlow.vue';
 import Chart from '../components/Chart.vue';
 import CampaignResultSummary from '../components/CampaignResultSummary.vue';
 import {
-  classify, clickRate, fmt, pct, pctText,
+  classify, clickRate, fmt, linksAsBars, pct, pctText,
 } from '../stats';
 import { buildProofSummaryV1, teamsOfCampaign, trackingStateFor } from '../proof-summary';
 
-const chartColorRed = '#ee7d5b';
 const chartColors = [
   colors.primary,
   '#FFB50D',
   '#41AC9C',
-  chartColorRed,
+  '#ee7d5b',
   '#7FC7BC',
   '#3a82d6',
   '#688ED9',
@@ -162,6 +164,7 @@ const chartColors = [
 
 export default Vue.extend({
   components: {
+    CampaignFlow,
     Chart,
     CampaignResultSummary,
     CampaignReactionList,
@@ -175,43 +178,10 @@ export default Vue.extend({
       reactionCampaign: null,
       reactionCheck: null,
 
-      // Data for each view.
-      counts: {
-        views: 0,
-        clicks: 0,
-        bounces: 0,
-        links: 0,
-      },
+      // The links of the picked campaigns: a few are told in lines, many are drawn as bars.
       urls: [],
+      linkRows: [],
       charts: {
-        views: {
-          name: this.$t('campaigns.views'),
-          type: 'line',
-          data: null,
-          fn: this.$api.getCampaignViewCounts,
-          chartFn: this.makeCharts,
-          loading: false,
-        },
-
-        clicks: {
-          name: this.$t('campaigns.clicks'),
-          type: 'line',
-          data: null,
-          fn: this.$api.getCampaignClickCounts,
-          chartFn: this.makeCharts,
-          loading: false,
-        },
-
-        bounces: {
-          name: this.$t('globals.terms.bounces'),
-          type: 'line',
-          data: null,
-          fn: this.$api.getCampaignBounceCounts,
-          chartFn: this.makeCharts,
-          donutColor: chartColorRed,
-          loading: false,
-        },
-
         links: {
           name: this.$t('analytics.links'),
           type: 'bar',
@@ -242,6 +212,7 @@ export default Vue.extend({
     },
 
     n: fmt,
+    linksAsBars,
     classify,
     clickRate,
     pct,
@@ -273,6 +244,8 @@ export default Vue.extend({
     },
 
     makeLinksChart(typ, camps, data) {
+      this.urls = [];
+      this.linkRows = data.map((l) => ({ url: l.url, count: l.count }));
       const labels = data.map((l) => {
         try {
           this.urls.push(l.url);
@@ -296,48 +269,6 @@ export default Vue.extend({
       };
 
       return { points: out, donut: null };
-    },
-
-    makeCharts(typ, campaigns, data) {
-      // Make a campaign id => camp lookup map to group incoming
-      // data by campaigns.
-      const camps = campaigns.reduce((obj, c) => {
-        const out = { ...obj };
-        out[c.id] = c;
-        return out;
-      }, {});
-      const campIDs = Object.keys(camps);
-      // datasets[] array for line chart.
-      const lines = campIDs.map((id, n) => {
-        const cId = parseInt(id, 10);
-        const points = data.filter((item) => item.campaignId === cId);
-
-        return {
-          label: camps[id].name,
-          data: points.map((item) => ({ x: this.formatDateTime(item.timestamp), y: item.count })),
-          borderColor: chartColors[n % chartColors.length],
-          borderWidth: 2,
-          pointHoverBorderWidth: 5,
-          pointBorderWidth: 0.5,
-        };
-      });
-
-      // Donut.
-      const labels = [];
-      const points = campIDs.map((id) => {
-        labels.push(camps[id].name);
-        const cId = parseInt(id, 10);
-        const sum = data.reduce((a, item) => (item.campaignId === cId ? a + item.count : a), 0);
-        return sum;
-      });
-
-      const donut = {
-        labels,
-        datasets: [{
-          data: points, backgroundColor: chartColors, borderWidth: 6,
-        }],
-      };
-      return { points: { datasets: lines }, donut };
     },
 
     analyticsQuery(ids) {
@@ -390,12 +321,8 @@ export default Vue.extend({
         from: this.form.from,
         to: this.form.to,
       }).then((data) => {
-        // Set the total count.
-        this.counts[typ] = data.reduce((sum, d) => sum + d.count, 0);
-
-        const { points, donut } = this.charts[typ].chartFn(typ, camps, data);
+        const { points } = this.charts[typ].chartFn(typ, camps, data);
         this.charts[typ].data = points;
-        this.charts[typ].donutData = donut;
         this.charts[typ].loading = false;
       });
     },
@@ -611,7 +538,6 @@ export default Vue.extend({
           // Fetch count for each analytics type (views, counts, bounces);
           Object.keys(this.charts).forEach((k) => {
             this.charts[k].data = null;
-            this.charts[k].donutData = null;
 
             // Fetch views, clicks, bounces for every campaign.
             this.getData(k, this.form.campaigns);

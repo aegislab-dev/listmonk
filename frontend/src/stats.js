@@ -2,7 +2,7 @@
 // /api/stats/campaigns: rates, what counts in a rate, teams, comparisons and the groups of
 // the "for the next send" cards. No Vue, no browser state: tests/stats.test.mjs pins them.
 import {
-  MIN, SETTLE_DAYS, BASELINE, NEUTRAL,
+  MIN, SETTLE_DAYS, BASELINE, NEUTRAL, FLOW,
 } from './stats-definitions.js'; // eslint-disable-line import/extensions
 import { trackingStateFor } from './proof-summary.js'; // eslint-disable-line import/extensions
 import { teamName } from './teams.js'; // eslint-disable-line import/extensions
@@ -378,3 +378,48 @@ export function campaignSummary(c, camps, now = new Date()) {
     small,
   };
 }
+
+// Flow chart of one campaign (LST-88). `flow` is the answer of /api/stats/campaigns/:id/flow. What is drawn
+// of the comparison group: nothing when it is too small to be a baseline (the same three campaigns and
+// 1,000 messages as a team), the middle line from three campaigns, the middle half too from five.
+export function flowGroup(flow) {
+  const n = flow.groupN || 0;
+  if (n < MIN.groupCampaigns || (flow.groupSent || 0) < MIN.groupSent) return { kind: 'short', n };
+  return { kind: n >= FLOW.bandMin ? 'band' : 'line', n };
+}
+
+// A point of the chart at an hour, or null.
+export const flowAt = (flow, h) => (flow.points || []).find((p) => p.h === h) || null;
+
+// The three figures above the chart: the campaign's rate at 24 and 72 hours with the group's middle value
+// and the difference (the dashboard's "similar" width for the kind), and the share of the 72 hours' people
+// who came in the first day. `kind` is the NEUTRAL key of the metric ('open', 'click', 'bounce').
+export function flowFigures(flow, kind) {
+  const group = flowGroup(flow);
+  const at = (h) => {
+    const p = flowAt(flow, h);
+    if (!p || p.target === null || p.target === undefined) return null;
+    const median = group.kind === 'short' || p.p50 === null || p.p50 === undefined ? null : p.p50;
+    return {
+      value: p.target, median, cmp: median === null ? null : change(p.target - median, kind),
+    };
+  };
+  const day = at(24);
+  const all = at(FLOW.hours);
+  return {
+    group, day, all, firstDay: day && all && all.value > 0 ? (day.value / all.value) * 100 : null,
+  };
+}
+
+// Daily bars (people who opened for the first time that day) with the running share of the total.
+export function flowDays(days) {
+  const total = days.reduce((sum, d) => sum + d.count, 0);
+  let run = 0;
+  return days.map((d) => {
+    run += d.count;
+    return { ...d, total: run, share: total > 0 ? (run / total) * 100 : null };
+  });
+}
+
+// How a campaign's links are shown: as lines up to LINK_BAR_MIN - 1 links, as a bar chart from there on.
+export const linksAsBars = (links) => links.length >= FLOW.linkBarMin;
