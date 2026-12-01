@@ -12,7 +12,7 @@
       </b-field>
 
       <div data-cy="clone-lists">
-        <list-selector v-model="selected" :selected="selected" :all="allLists"
+        <list-selector v-model="selected" :selected="selected" :all="allLists" :max-height="200"
           :label="$t('campaigns.clone.lists')" :placeholder="$t('campaigns.clone.listPlaceholder')" />
       </div>
       <p class="help" data-cy="clone-lists-help">

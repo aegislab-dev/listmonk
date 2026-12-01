@@ -263,4 +263,38 @@ describe('Clone window: the copy picks its own lists', () => {
       expect(lists.map((l) => l.id)).to.deep.equal([listA]);
     });
   });
+
+  it('lists the newest list first in the campaign page picker, taller than the default', () => {
+    cy.loginAndVisit('/admin/campaigns/new');
+    cy.get('.list-selector input').click();
+    cy.get('.list-selector .autocomplete a.dropdown-item').first().should('contain', listName('New'));
+    cy.get('.list-selector .autocomplete .dropdown-content').should('have.css', 'max-height', '340px');
+  });
+
+  it('reads the lists again when the campaign page opens from inside the app', () => {
+    const name = `Clone fresh ${stamp}`;
+    cy.loginAndVisit('/admin/campaigns');
+    cy.request('POST', '/api/lists', {
+      name, type: 'private', optin: 'single', no_team: true,
+    });
+    cy.intercept('GET', '/api/lists?*minimal=true*').as('lists');
+    cy.get('[data-cy=btn-new]').click();
+    cy.wait('@lists');
+    cy.get('.list-selector input').click();
+    cy.get('.list-selector .autocomplete a.dropdown-item').first().should('contain', name);
+  });
+
+  it('picks the list named as typed on Enter, not a newer list that contains the name', () => {
+    const name = `Clone exact ${stamp}`;
+    cy.request('POST', '/api/lists', {
+      name, type: 'private', optin: 'single', no_team: true,
+    });
+    cy.request('POST', '/api/lists', {
+      name: `${name} copy`, type: 'private', optin: 'single', no_team: true,
+    });
+    cy.loginAndVisit('/admin/campaigns/new');
+    cy.get('.list-selector input').type(`${name}{enter}`);
+    cy.get('.list-selector .list-tags .tag.list').should('have.length', 1)
+      .invoke('text').then((text) => expect(text.trim()).to.equal(name));
+  });
 });

@@ -7,12 +7,12 @@
         <option value="lists">{{ $t('lists.dynamic.baseLists') }}</option>
       </b-select>
     </b-field>
-    <list-selector v-if="form.base.type === 'lists'" data-cy="dynamic-base-lists" :label="$t('lists.dynamic.baseLists')"
+    <list-selector v-if="form.base.type === 'lists'" data-cy="dynamic-base-lists" :max-height="200" :label="$t('lists.dynamic.baseLists')"
       :placeholder="$t('lists.dynamic.selectBase')" :all="ordinaryLists" :selected="selectedBase"
       @input="setBase" />
     <div class="dynamic-exclude" data-cy="dynamic-exclude">
       <list-selector :label="$t('lists.dynamic.excludeLists')" :placeholder="$t('lists.dynamic.selectExclude')"
-        :message="$t('lists.dynamic.excludeHelp')" :all="ordinaryLists" :selected="selectedExclude" @input="setExclude" />
+        :message="$t('lists.dynamic.excludeHelp')" :max-height="200" :all="ordinaryLists" :selected="selectedExclude" @input="setExclude" />
       <div v-if="canMakeExclude" class="exclude-links">
         <b-button size="is-small" data-cy="exclude-new" @click="openNew('create')">{{ $t('lists.dynamic.excludeNew') }}</b-button>
         <b-button v-if="$can('subscribers:import')" size="is-small" data-cy="exclude-import" @click="importClick">
