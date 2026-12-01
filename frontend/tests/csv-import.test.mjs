@@ -6,16 +6,24 @@ import {
   LIMITS, STORAGE_KEY, checkInputSize, cleanEmail, validEmail, suggestKey, isSpelledKey, romanize,
   parseCSV, suggestMapping, validateMapping, convertCSV, readMemory, rememberMapping,
   inspectOriginalCSV, inspectCSVHeader, standardTwin, unresolvedValues,
-  addressExcludedRows, addressClasses, excludedRowsCSV,
+  addressExcludedRows, addressClasses, excludedRowsCSV, enableRecognized, recognizedCount, discardExtras,
 } from '../src/lib/csv-import.js';
 
 // The dictionary the server sends in /api/config, read from the file the server embeds.
 const STANDARD = JSON.parse(readFileSync(new URL('../../internal/core/axm_standard_attribs.json', import.meta.url), 'utf8'));
 const suggest = (parsed, memory, existingKeys = []) => suggestMapping(parsed, memory, { standard: STANDARD, existingKeys });
 
+// Every column but the email one starts out left out (LST-92). Most tests care about what the
+// columns become once the user has turned them on: all of them, except memo columns.
+const turnOn = (parsed, mapping) => mapping.map((entry, index) => {
+  if (entry.role !== 'discard' || /^(메모|비고)$/.test(parsed.columns[index])) return entry;
+  return { role: entry.hint || 'attribute', key: entry.hint === 'name' ? '' : entry.key };
+});
+const suggestOn = (parsed, memory, existingKeys = []) => turnOn(parsed, suggest(parsed, memory, existingKeys));
+
 const converted = (text, mapping, keys) => {
   const parsed = parseCSV(text);
-  return convertCSV(parsed, mapping || suggest(parsed), keys, STANDARD);
+  return convertCSV(parsed, mapping || suggestOn(parsed), keys, STANDARD);
 };
 const unpack = (result) => Papa.parse(new TextDecoder().decode(result.bytes), { header: true }).data;
 
@@ -33,7 +41,7 @@ for (const delimiter of [';', '\t', '|']) {
   test(`detect ${JSON.stringify(delimiter)} and always output comma CSV`, () => {
     const parsed = parseCSV(`email${delimiter}name\na@example.invalid${delimiter}가상`);
     assert.equal(parsed.delimiter, delimiter);
-    assert.equal(unpack(convertCSV(parsed, suggestMapping(parsed)))[0].name, '가상');
+    assert.equal(unpack(convertCSV(parsed, turnOn(parsed, suggestMapping(parsed))))[0].name, '가상');
   });
 }
 
@@ -47,9 +55,79 @@ test('duplicate and blank header labels use separate column indexes', () => {
 test('suggestions use memory, known labels, email samples, then a name made from the label', () => {
   const parsed = parseCSV('회사명,성함,주소,Customer ID,새로운열,비고,관심사\n가상,가상,a@example.invalid,00123,문자열,버림,AI');
   assert.deepEqual(suggestMapping(parsed, { columns: { 회사명: { role: 'attribute', key: 'legacy' } } }), [
-    { role: 'attribute', key: 'legacy' }, { role: 'name', key: '' }, { role: 'email', key: '' },
-    { role: 'attribute', key: 'customer_id' }, { role: 'attribute', key: 'saerounyeol' }, { role: 'discard', key: '' }, { role: 'tags', key: 'tags' },
+    { role: 'attribute', key: 'legacy' }, { role: 'discard', key: '', hint: 'name' }, { role: 'email', key: '' },
+    { role: 'discard', key: 'customer_id', hint: '' }, { role: 'discard', key: 'saerounyeol', hint: '' }, { role: 'discard', key: 'bigo', hint: '' },
+    { role: 'discard', key: 'tags', hint: 'tags' },
   ]);
+});
+
+test('only the email column is on by default; a left-out column keeps the key it gets when turned on', () => {
+  const parsed = parseCSV('이메일,성함,country,Followers,회사명,관심사,Memo2\na@example.invalid,가상,US,10K,예시,AI,x');
+  const mapping = suggest(parsed);
+  assert.deepEqual(mapping.map(({ role }) => role), ['email', 'discard', 'discard', 'discard', 'discard', 'discard', 'discard']);
+  assert.deepEqual(mapping.map(({ key }) => key), ['', '', 'country', 'follower', 'company', 'tags', 'memo2']);
+  assert.deepEqual(mapping.map(({ hint }) => hint), [undefined, 'name', 'attribute', 'attribute', 'attribute', 'tags', '']);
+  // Nothing is saved but the email: the upload has no name and no attributes.
+  const [row] = unpack(convertCSV(parsed, mapping, [], STANDARD));
+  assert.deepEqual([row.email, row.name, row.attributes], ['a@example.invalid', '', '']);
+  // Turning a column on fills its key at once, and the mapping is valid.
+  const one = mapping.map((entry, n) => (n === 3 ? { ...entry, role: 'attribute' } : entry));
+  assert.deepEqual(validateMapping(one), []);
+  assert.deepEqual(JSON.parse(unpack(convertCSV(parsed, one, [], STANDARD))[0].attributes), { follower: 10000 });
+  // A column the user turned off before is still recognized, with the key kept in memory.
+  const again = suggest(parsed, { columns: { country: { role: 'discard', key: '' } } });
+  assert.deepEqual(again[2], { role: 'discard', key: 'country', hint: 'attribute' });
+});
+
+test('turning on recognized columns takes the hinted roles, and resetting leaves only the email', () => {
+  const parsed = parseCSV('이메일,이름,성함,country,회사명,새로운열\na@example.invalid,가상,다른,US,예시,x');
+  const mapping = suggest(parsed);
+  assert.equal(recognizedCount(mapping), 3);
+  const on = enableRecognized(mapping);
+  // One name column only; the unrecognized column stays out.
+  assert.deepEqual(on.map(({ role }) => role), ['email', 'name', 'discard', 'attribute', 'attribute', 'discard']);
+  assert.deepEqual(validateMapping(on), []);
+  assert.equal(on[0], mapping[0]);
+  assert.equal(recognizedCount(on), 0);
+  // A name column the user set by hand is not joined by a second one.
+  const named = mapping.map((entry, n) => (n === 5 ? { ...entry, role: 'name' } : entry));
+  assert.deepEqual(enableRecognized(named).map(({ role }) => role), ['email', 'discard', 'discard', 'attribute', 'attribute', 'name']);
+  const off = discardExtras(on);
+  assert.deepEqual(off.map(({ role }) => role), ['email', 'discard', 'discard', 'discard', 'discard', 'discard']);
+  assert.deepEqual(off.map(({ key }) => key), on.map(({ key }) => key));
+  assert.deepEqual(off.map(({ hint }) => hint), mapping.map(({ hint }) => hint));
+  assert.equal(recognizedCount(off), 3);
+  // The agreement to blank unreadable values does not outlive the column being on.
+  assert.equal(discardExtras([{ role: 'attribute', key: 'country', blank: true }])[0].blank, undefined);
+});
+
+test('a column that comes back on from the memory keeps its hint, so a reset can turn it on again', () => {
+  const parsed = parseCSV('이메일,이름,국가,회사명,새로운열\na@example.invalid,가상,US,예시,x');
+  const memory = { columns: {
+    이름: { role: 'name', key: '' }, 국가: { role: 'attribute', key: 'country' }, 새로운열: { role: 'attribute', key: 'custom' },
+  } };
+  const mapping = suggest(parsed, memory);
+  assert.deepEqual(mapping.map(({ role }) => role), ['email', 'name', 'attribute', 'discard', 'attribute']);
+  assert.deepEqual(mapping.map(({ hint }) => hint), [undefined, 'name', 'attribute', 'attribute', undefined]);
+  const off = discardExtras(mapping);
+  assert.equal(recognizedCount(off), 3);
+  assert.deepEqual(enableRecognized(off).map(({ role }) => role), ['email', 'name', 'attribute', 'attribute', 'discard']);
+});
+
+test('remembering keeps to the columns the user set, in a storage key that holds no old defaults', () => {
+  assert.match(STORAGE_KEY, /\.v2$/);
+  let saved;
+  const storage = { getItem: () => saved, setItem: (_, value) => { saved = value; } };
+  const parsed = parseCSV('이메일,국가,회사명\na@example.invalid,US,예시');
+  const mapping = suggest(parsed);
+  rememberMapping(storage, parsed.columns, mapping.map((entry, n) => (n === 1 ? { ...entry, role: 'attribute' } : entry)), undefined, [1]);
+  assert.deepEqual({ ...readMemory(storage).columns }, { 국가: { role: 'attribute', key: 'country' } });
+  assert.deepEqual(readMemory(storage).keys, ['country']);
+  assert.deepEqual(suggest(parsed, readMemory(storage)).map(({ role }) => role), ['email', 'attribute', 'discard']);
+  // A v1 record (every column remembered as attribute) is never read.
+  const old = { getItem: (key) => (key === 'listmonk.axm.importMapping.v1' ? JSON.stringify({ columns: { 회사명: { role: 'attribute', key: 'company' } }, keys: ['company'] }) : null) };
+  assert.deepEqual({ ...readMemory(old).columns }, {});
+  assert.deepEqual(readMemory(old).keys, []);
 });
 
 test('every email dictionary header suggests email without relying on sample values', () => {
@@ -78,14 +156,15 @@ test('attribute names are made from labels: known terms, spelled-out Hangul and 
   const parsed = parseCSV('이메일,가입 경로,관심 분야,고객 등급,관심 태그,비고,Signup Path\na@example.invalid,박람회,AI,VIP,"AI, 개발",메모,web');
   const mapping = suggestMapping(parsed);
   assert.deepEqual(mapping, [
-    { role: 'email', key: '' }, { role: 'attribute', key: 'gaip_gyeongro' }, { role: 'attribute', key: 'gwansim_bunya' },
-    { role: 'attribute', key: 'customer_grade' }, { role: 'tags', key: 'tags' }, { role: 'discard', key: '' }, { role: 'attribute', key: 'signup_path' },
+    { role: 'email', key: '' }, { role: 'discard', key: 'gaip_gyeongro', hint: '' }, { role: 'discard', key: 'gwansim_bunya', hint: '' },
+    { role: 'discard', key: 'customer_grade', hint: '' }, { role: 'discard', key: 'tags', hint: 'tags' }, { role: 'discard', key: 'bigo', hint: '' },
+    { role: 'discard', key: 'signup_path', hint: '' },
   ]);
-  assert.deepEqual(validateMapping(mapping), []);
+  assert.deepEqual(validateMapping(turnOn(parsed, mapping)), []);
   // Suggested names never collide: a taken name is spelled out, then numbered.
   const twins = parseCSV('email,전화번호,휴대폰,직책,직급,회사,회사,메모2,메모2\na@example.invalid,1,2,3,4,5,6,7,8');
   assert.deepEqual(suggest(twins).map(({ key }) => key), ['', 'phone', 'hyudaepon', 'title', 'jikgeup', 'company', 'hoesa', 'memo2', 'memo2_2']);
-  assert.deepEqual(validateMapping(suggest(twins)), []);
+  assert.deepEqual(validateMapping(suggestOn(twins)), []);
   assert.equal(isSpelledKey('휴대폰', 'hyudaepon'), true);
   assert.equal(isSpelledKey('메모2', 'memo2_2'), true);
   assert.deepEqual(suggestMapping(twins, { columns: { 휴대폰: { role: 'attribute', key: 'phone' } } }).map(({ key }) => key).slice(1, 3), ['jeonhwabeonho', 'phone']);
@@ -132,7 +211,7 @@ test('email cleaning, validation, first duplicate wins, logical source rows and 
   assert.equal(cleanEmail('\ufeff\u00a0< AB\u200b@EXAMPLE.INVALID >\u2060'), 'ab@example.invalid');
   for (const email of ['a@localhost', 'a@@example.invalid', '@example.invalid', 'a@.invalid', 'a@example.', 'a b@example.invalid', 'a\x01@example.invalid']) assert.equal(validEmail(email), false, email);
   const parsed = parseCSV('email,name\n AB@EXAMPLE.INVALID ,"first\nname"\nab@example.invalid,second\n,b\nbad@localhost,b\n\nc@example.invalid,C');
-  const result = convertCSV(parsed, suggestMapping(parsed));
+  const result = convertCSV(parsed, suggestOn(parsed));
   assert.deepEqual(result.summary, {
     imported: 2, cleaned: 1, empty: 1, invalid: 1, duplicate: 1, malformed: 0, address: 0,
   });
@@ -208,7 +287,7 @@ test('optional storage persists only column labels and mappings, sanitizes and c
   let saved;
   const storage = { getItem: () => saved, setItem: (key, value) => { assert.equal(key, STORAGE_KEY); saved = value; } };
   const parsed = parseCSV('이메일,이름,회사\nprivate@example.invalid,가상 이름,비밀 값');
-  rememberMapping(storage, parsed.columns, suggest(parsed));
+  rememberMapping(storage, parsed.columns, suggestOn(parsed));
   assert.equal(saved.includes('private@example.invalid'), false);
   assert.equal(saved.includes('가상 이름'), false);
   assert.equal(saved.includes('비밀 값'), false);
@@ -237,7 +316,8 @@ test('column names the standard dictionary knows get the standard key', () => {
   Object.entries(names).forEach(([key, labels]) => labels.forEach((label) => {
     assert.equal(suggestKey(label, STANDARD), key, label);
     const parsed = parseCSV(`email,${label}\na@example.invalid,x`);
-    assert.deepEqual(suggest(parsed)[1], { role: 'attribute', key }, label);
+    assert.deepEqual(suggest(parsed)[1], { role: 'discard', key, hint: 'attribute' }, label);
+    assert.deepEqual(suggestOn(parsed)[1], { role: 'attribute', key }, label);
   }));
   // Names with another meaning are not collected.
   for (const label of ['소재지', '주소', '도시', 'city', 'address', '구독자 수', '평균 조회수', '참여율', '광고주명', '부서', 'department', '업태', '발송 메일 주소', '제품명', '경로']) {
@@ -267,7 +347,7 @@ test('a name already in use wins over a made-up one, a standard key wins over bo
   const twice = parseCSV('email,Plan,plan\na@example.invalid,a,b');
   assert.deepEqual(suggest(twice, undefined, ['plan', 'Plan']).map(({ key }) => key), ['', 'Plan', 'plan']);
   assert.deepEqual(suggest(twice, undefined, ['plan']).map(({ key }) => key), ['', 'plan', 'plan_2']);
-  assert.deepEqual(validateMapping(suggest(parsed, undefined, existing), existing), []);
+  assert.deepEqual(validateMapping(suggestOn(parsed, undefined, existing), existing), []);
 });
 
 test('remembered made-up names of standard columns give way; names chosen on purpose stay', () => {
@@ -281,10 +361,11 @@ test('remembered made-up names of standard columns give way; names chosen on pur
     업종: { role: 'attribute', key: 'sector_kr' },
     Followers: { role: 'attribute', key: 'followers' },
   } };
+  const hint = 'attribute';
   assert.deepEqual(suggest(parsed, memory), [
-    { role: 'email', key: '' }, { role: 'attribute', key: 'country' }, { role: 'attribute', key: 'follower' },
-    { role: 'attribute', key: 'company' }, { role: 'discard', key: '' }, { role: 'attribute', key: 'title' },
-    { role: 'attribute', key: 'sector_kr' }, { role: 'attribute', key: 'followers' },
+    { role: 'email', key: '' }, { role: 'attribute', key: 'country', hint }, { role: 'attribute', key: 'follower', hint },
+    { role: 'attribute', key: 'company', hint }, { role: 'discard', key: 'title', hint }, { role: 'attribute', key: 'jikgeup', hint },
+    { role: 'attribute', key: 'sector_kr', hint }, { role: 'attribute', key: 'followers', hint },
   ]);
 });
 
@@ -299,7 +380,7 @@ test('values of country and follower columns are stored in the standard format',
     'f@example.invalid,,52300,,x',
     'bad,서울,약 1만,,x',
   ].join('\n'));
-  const result = convertCSV(parsed, suggest(parsed), [], STANDARD);
+  const result = convertCSV(parsed, suggestOn(parsed), [], STANDARD);
   assert.deepEqual(unpack(result).map((row) => (row.attributes ? JSON.parse(row.attributes) : null)), [
     { country: 'US', follower: 14900, company: '(주)예시' }, { country: 'US', follower: 10000 }, { country: 'PH', follower: 1200000 },
     { country: 'GB', follower: 10000 }, { follower: 3500 }, { follower: 52300 },
@@ -313,14 +394,14 @@ test('values of country and follower columns are stored in the standard format',
   ]);
   assert.deepEqual(result.values[0].conversions, [{ from: 'United States', to: 'US' }, { from: '미국', to: 'US' }, { from: 'uk', to: 'GB' }]);
   assert.deepEqual(result.preview[0].changed, { country: 'United States', follower: '14,900' });
-  assert.deepEqual(unresolvedValues(result.values, suggest(parsed)), []);
+  assert.deepEqual(unresolvedValues(result.values, suggestOn(parsed)), []);
   // The same columns under other names are stored as written.
-  const plain = suggest(parsed).map((entry) => ({ ...entry, key: { country: 'area', follower: 'fans' }[entry.key] || entry.key }));
+  const plain = suggestOn(parsed).map((entry) => ({ ...entry, key: { country: 'area', follower: 'fans' }[entry.key] || entry.key }));
   const kept = convertCSV(parsed, plain, [], STANDARD);
   assert.deepEqual(JSON.parse(unpack(kept)[1].attributes), { area: '미국', fans: '10K' });
   assert.deepEqual(kept.values, []);
   // A tags column is never converted, whatever its name.
-  const tagged = suggest(parsed).map((entry) => (entry.key === 'country' ? { role: 'tags', key: 'country' } : entry));
+  const tagged = suggestOn(parsed).map((entry) => (entry.key === 'country' ? { role: 'tags', key: 'country' } : entry));
   assert.deepEqual(JSON.parse(unpack(convertCSV(parsed, tagged, [], STANDARD))[0].attributes).country, ['United States']);
 });
 
@@ -329,7 +410,7 @@ test('values that cannot be read are reported, never stored, and block the uploa
     'email,지역,팔로워',
     ...['서울,100', '경기,약 2만', '부산,12.500', '서울,10K+', 'KR,-5', '대전,7', '인천,8', '광주,9'].map((cells, n) => `p${n}@example.invalid,${cells}`),
   ].join('\n'));
-  const mapping = suggest(parsed);
+  const mapping = suggestOn(parsed);
   const result = convertCSV(parsed, mapping, [], STANDARD);
   const [country, follower] = result.values;
   assert.equal(country.unreadable, 7);
@@ -355,7 +436,7 @@ test('values that cannot be read are reported, never stored, and block the uploa
 test('the preview adds rows with a value left out when the first five have none', () => {
   const rows = Array.from({ length: 12 }, (_, n) => `p${n}@example.invalid,${[6, 8, 9, 10].includes(n) ? '서울' : 'US'}`);
   const parsed = parseCSV(['email,국가', ...rows].join('\n'));
-  const result = convertCSV(parsed, suggest(parsed), [], STANDARD);
+  const result = convertCSV(parsed, suggestOn(parsed), [], STANDARD);
   assert.deepEqual(result.preview.map(({ row }) => row), [2, 3, 4, 5, 6, 8, 10, 11]);
   assert.deepEqual(result.preview.map(({ dropped }) => dropped.length), [0, 0, 0, 0, 0, 1, 1, 1]);
 });
@@ -372,7 +453,7 @@ test('the headers of the advertiser sheets map as the B2B preset expects', () =>
   };
   Object.entries(sheets).forEach(([sheet, cols]) => {
     const parsed = parseCSV(`${cols.map(([h]) => h).join(',')}\n${cols.map(() => 'x').join(',')}`);
-    const got = suggest(parsed).map(({ role, key }) => (role === 'attribute' ? key : (role === 'email' || role === 'name' || role === 'discard' ? role : key)));
+    const got = suggestOn(parsed).map(({ role, key }) => (role === 'attribute' ? key : (role === 'email' || role === 'name' || role === 'discard' ? role : key)));
     const want = cols.map(([, key]) => key);
     // Spelled-out names (romanized) are only checked for being valid new keys.
     got.forEach((key, i) => {
@@ -380,13 +461,13 @@ test('the headers of the advertiser sheets map as the B2B preset expects', () =>
       else assert.match(key, /^[a-z][a-z0-9_]*$/, `${sheet}: ${cols[i][0]}`);
     });
     // The Remember copy has no e-mail column: it cannot be imported until one is added.
-    assert.deepEqual(validateMapping(suggest(parsed)), sheet === '리멤버 사본' ? [{ type: 'emailColumns' }] : [], sheet);
+    assert.deepEqual(validateMapping(suggestOn(parsed)), sheet === '리멤버 사본' ? [{ type: 'emailColumns' }] : [], sheet);
   });
 });
 
 test('rows the address check leaves out are counted, kept out of the upload and still listed for the check', () => {
   const parsed = parseCSV('email,name\na@example.invalid,A\nbad,B\nb@example.invalid,C\na@example.invalid,D\nc@example.invalid,E');
-  const mapping = suggest(parsed);
+  const mapping = suggestOn(parsed);
   const all = convertCSV(parsed, mapping, [], STANDARD);
   assert.deepEqual(all.checkEmails, ['a@example.invalid', 'b@example.invalid', 'c@example.invalid']);
   assert.deepEqual(all.checkRows, [2, 4, 6]);

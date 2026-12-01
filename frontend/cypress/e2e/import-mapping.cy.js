@@ -1,6 +1,6 @@
 // All data is synthetic. These tests use an already running disposable server;
 // never call resetDB (its legacy helper kills processes and installs a new DB).
-const storageKey = 'listmonk.axm.importMapping.v1';
+const storageKey = 'listmonk.axm.importMapping.v2';
 const submit = () => cy.get('button[type=submit]');
 const fileInput = () => cy.get('input[type=file]');
 let listId;
@@ -19,8 +19,35 @@ function ready(count) {
 }
 function setKey(index, value) {
   cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
-  cy.get(`[data-cy=map-key-${index}]`).clear();
-  cy.get(`[data-cy=map-key-${index}]`).focus().type(value);
+  // Forced: a conversion started by the step before may still take the focus off the input.
+  cy.get(`[data-cy=map-key-${index}]`).clear({ force: true });
+  cy.get(`[data-cy=map-key-${index}]`).focus().type(value, { force: true });
+}
+function settled() {
+  cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+}
+// A change starts a new conversion and the screen is re-rendered, which takes the focus off the
+// list. The next select would then not be focused when Cypress checks it and fail as "disabled",
+// so a select that follows another change is forced (its change events still fire).
+function pick(index, role) {
+  cy.get(`[data-cy=map-role-${index}]`).select(role, { force: true });
+  settled();
+}
+// Only the email column starts on (LST-92). This turns the other columns on the way the old
+// default did: the recognized ones as suggested, the rest as attributes. skip lists the columns
+// to leave out (memo columns).
+function turnOnAll(skip = []) {
+  settled();
+  cy.get('body').then(($body) => {
+    if ($body.find('[data-cy=map-enable-recognized]').length) cy.get('[data-cy=map-enable-recognized]').click();
+    settled();
+  });
+  cy.get('[data-cy=map-list] .map-row').each(($row, index) => {
+    const select = $row.find('select');
+    if (skip.includes(index) || select.val() !== 'discard') return;
+    cy.wrap(select).select('attribute', { force: true });
+    settled();
+  });
 }
 function importRows(count, mapped = true) {
   if (mapped) ready(count);
@@ -78,6 +105,10 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-panel]').should('contain', 'CP949').and('contain', '똠 가상 하나');
     cy.get('[data-cy=map-list] .map-row').should('have.length', 6);
     cy.get('[data-cy=map-mode-raw] input').should('be.disabled');
+    // Only the email column is on until the user turns the others on.
+    cy.get('[data-cy=map-count-ok]').should('contain', '1');
+    cy.get('[data-cy=map-key-4]').should('not.exist');
+    turnOnAll([5]);
     // A known Korean label gets its attribute name without any input.
     cy.get('[data-cy=map-key-4]').should('have.value', 'member_no');
     ready(2);
@@ -114,6 +145,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
 
   it('converts UTF-8 BOM to a comma CSV with the exact existing multipart API contract', () => {
     chooseFile('import-map-utf8-bom.csv');
+    turnOnAll([5]);
     setKey(4, 'member_code');
     cy.intercept('POST', '/api/import/subscribers', (req) => {
       const body = typeof req.body === 'string' ? req.body : new TextDecoder().decode(req.body);
@@ -132,6 +164,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
 
   it('allows existing non-English/hyphen keys, and gracefully handles denied sample reads', () => {
     chooseFile('import-map-utf8-bom.csv');
+    turnOnAll([5]);
     setKey(4, 'company-name');
     ready(2);
     cy.get('[data-cy=map-key-4]').clear();
@@ -153,6 +186,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.intercept('GET', '/api/subscribers?*list_id=*', { statusCode: 403, body: { message: 'synthetic denied sample' } });
     cy.contains('.tags .tag', 'import-map-utf8-bom.csv').find('.delete').click();
     chooseFile('import-map-utf8-bom.csv');
+    turnOnAll([5]);
     setKey(4, 'new_key');
     ready(2);
     cy.get('.toast').should('not.exist');
@@ -179,6 +213,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.intercept('GET', '/api/subscribers?*list_id=*').as('deniedSample');
     inlineFile(`이메일,이름,추가 정보\nlimited-${listId}@example.invalid,가상 권한,00123`);
     cy.wait('@deniedSample').its('response.statusCode').should('eq', 403);
+    turnOnAll();
     setKey(2, 'custom_key');
     importRows(1);
     cy.loginAndVisit('/admin/subscribers/import');
@@ -218,6 +253,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
       submit().should('be.disabled');
     }
     inlineFile('이메일,이름\nquote-good-a@example.invalid,"first\nsecond"\nquote-good-b@example.invalid,"He said ""yes"""');
+    turnOnAll();
     ready(2);
     importRows(2);
     subscriber('quote-good-b@example.invalid').its('name').should('eq', 'He said "yes"');
@@ -225,7 +261,8 @@ describe('CSV column mapping with the real Worker and import API', () => {
 
   it('names attributes from the labels and fixes a mistyped name in its own row', () => {
     inlineFile('이메일,이름,회사명,관심 태그,메모,추가 정보\nletter@example.invalid,가상,회사,AI,메모,00123');
-    // Nothing to fix after choosing the file: unknown Hangul labels are spelled out.
+    turnOnAll([4]);
+    // Nothing to fix after turning the columns on: unknown Hangul labels are spelled out.
     ready(1);
     cy.get('[data-cy=map-key-5]').should('have.value', 'chuga_jeongbo');
     cy.get('[data-cy=map-state-5]').should('contain', 'automatic name');
@@ -423,6 +460,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
   it('keeps the UI and preview bounded for 50,000 rows, then imports them all', () => {
     const text = `이메일,이름,회사명\n${Array.from({ length: 50000 }, (_, i) => `bulk-${i}@example.invalid,가상 ${i},00123`).join('\n')}`;
     inlineFile(text);
+    turnOnAll();
     ready(50000);
     cy.get('[data-cy=map-list] .map-row').should('have.length', 3);
     cy.get('[data-cy=map-row-0] .map-sample').should('have.length', 3);
@@ -447,6 +485,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
       `std-g-${listId}@example.invalid,가상 일곱,Philippines/UAE,12.500,,,`,
     ].join('\n'));
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+    turnOnAll();
     ['country', 'follower', 'company', 'title', 'industry'].forEach((key, n) => {
       cy.get(`[data-cy=map-key-${n + 2}]`).should('have.value', key);
       cy.get(`[data-cy=map-std-${n + 2}]`).should('contain', 'Standard');
@@ -506,6 +545,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
   it('keeps a column of Korean regions out of country until it gets another name', () => {
     inlineFile(`이메일,지역\nkr-a-${listId}@example.invalid,서울\nkr-b-${listId}@example.invalid,경기`);
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+    turnOnAll();
     cy.get('[data-cy=map-key-1]').should('have.value', 'country');
     cy.get('[data-cy=map-state-1]').should('contain', '2 values are not a country').and('contain', 'save the column under another name');
     cy.get('[data-cy=map-row-1] .map-sample.is-unreadable').should('have.length', 2);
@@ -544,6 +584,10 @@ describe('CSV column mapping with the real Worker and import API', () => {
     inlineFile('이메일,TikTokerURL,성별,지역,팔로워,업종,Followers\nlate@example.invalid,u,여,US,100,뷰티,5');
     cy.get('[data-cy=map-list] .map-row').should('have.length', 7);
     cy.wait('@lateKeys');
+    // The suggestion with the names in use reaches the columns that are still left out; the
+    // columns turned on after that take its keys.
+    cy.wait(500);
+    turnOnAll();
     cy.get('[data-cy=map-key-1]').should('have.value', 'tiktokerurl');
     cy.get('[data-cy=map-key-2]').should('have.value', '성별');
     // region is in use too, but the standard name comes first; the remembered made-up names give way.
@@ -570,6 +614,97 @@ describe('CSV column mapping with the real Worker and import API', () => {
       expect([...$items].slice(0, 5).map((el) => el.textContent)).to.deep.eq(['country', 'follower', 'company', 'title', 'industry']);
     });
     cy.get('[data-cy=map-row-6] .dropdown-item').first().should('contain', 'Country').and('contain', 'Standard');
+  });
+
+  it('starts with only the email on, keeps the suggested names ready, and turns recognized columns on in one click', () => {
+    inlineFile(`이메일,성함,지역,팔로워,회사명,새로운열\nstarter-${listId}@example.invalid,가상 이름,US,10K,가상 상사,x`);
+    cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+    cy.get('[data-cy=map-role-0]').should('have.value', 'email');
+    [1, 2, 3, 4, 5].forEach((n) => cy.get(`[data-cy=map-role-${n}]`).should('have.value', 'discard').and('be.visible'));
+    cy.get('[data-cy=map-count-ok]').should('contain', '1');
+    cy.get('[data-cy=map-count-skipped]').should('contain', '5');
+    cy.get('[data-cy=map-only-email]').should('be.visible');
+    cy.get('[data-cy=map-state-2]').should('contain', 'recognized as standard item (Country)');
+    cy.get('[data-cy=map-state-1]').should('contain', 'Not imported').and('not.contain', 'recognized');
+    cy.get('[data-cy=map-state-5]').should('not.contain', 'recognized');
+    cy.get('[data-cy=map-discard-all]').should('be.visible');
+    // Turning one column on fills its name at once, from the standard dictionary.
+    pick(2, 'attribute');
+    cy.get('[data-cy=map-key-2]').should('have.value', 'country');
+    cy.get('[data-cy=map-only-email]').should('not.exist');
+    cy.get('[data-cy=map-enable-recognized]').should('contain', '3');
+    cy.get('[data-cy=map-enable-recognized]').click();
+    // The button is gone once nothing is left to turn on; the focus moves to the reset button.
+    cy.focused().should('have.attr', 'data-cy', 'map-discard-all');
+    settled();
+    cy.get('[data-cy=map-role-1]').should('have.value', 'name');
+    cy.get('[data-cy=map-key-3]').should('have.value', 'follower');
+    cy.get('[data-cy=map-key-4]').should('have.value', 'company');
+    cy.get('[data-cy=map-role-5]').should('have.value', 'discard');
+    cy.get('[data-cy=map-enable-recognized]').should('not.exist');
+    cy.get('[data-cy=map-count-ok]').should('contain', '5');
+    ready(1);
+    // Back to the default in one click; the names stay for the next time a column is turned on.
+    cy.get('[data-cy=map-discard-all]').click();
+    settled();
+    [1, 2, 3, 4, 5].forEach((n) => cy.get(`[data-cy=map-role-${n}]`).should('have.value', 'discard'));
+    cy.get('[data-cy=map-count-ok]').should('contain', '1');
+    cy.get('[data-cy=map-enable-recognized]').should('contain', '4');
+    pick(4, 'attribute');
+    cy.get('[data-cy=map-key-4]').should('have.value', 'company');
+    // Only the email is saved: the subscriber has no name and no attributes.
+    cy.get('[data-cy=map-discard-all]').click();
+    settled();
+    importRows(1);
+    subscriber(`starter-${listId}@example.invalid`).then((sub) => {
+      expect(sub.name).to.not.eq('가상 이름');
+      expect(sub.attribs || {}).to.deep.eq({});
+    });
+  });
+
+  it('remembers only the columns the user set, and ignores what an older version stored', () => {
+    cy.window().then((win) => win.localStorage.setItem('listmonk.axm.importMapping.v1', JSON.stringify({
+      columns: { 지역: { role: 'attribute', key: 'country' }, 회사명: { role: 'attribute', key: 'company' } },
+      keys: ['country', 'company'],
+    })));
+    inlineFile(`이메일,지역,회사명\nmemory-${listId}@example.invalid,US,가상 상사`);
+    cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+    cy.get('[data-cy=map-role-1]').should('have.value', 'discard');
+    cy.get('[data-cy=map-role-2]').should('have.value', 'discard');
+    pick(1, 'attribute');
+    importRows(1);
+    cy.window().then((win) => {
+      const columns = JSON.parse(win.localStorage.getItem(storageKey)).columns;
+      expect(columns['지역']).to.deep.eq({ role: 'attribute', key: 'country' });
+      expect(columns).not.to.have.property('회사명');
+      expect(columns).not.to.have.property('이메일');
+    });
+    cy.get('[data-cy=import-done]').click();
+    inlineFile(`이메일,지역,회사명\nmemory-2-${listId}@example.invalid,US,가상 상사`);
+    cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+    cy.get('[data-cy=map-role-1]').should('have.value', 'attribute');
+    cy.get('[data-cy=map-role-2]').should('have.value', 'discard');
+    // A column that came back on from the memory is still recognized after a reset.
+    cy.get('[data-cy=map-discard-all]').click();
+    cy.get('[data-cy=map-role-1]').should('have.value', 'discard');
+    cy.get('[data-cy=map-state-1]').should('contain', 'recognized as standard item (Country)');
+    cy.get('[data-cy=map-enable-recognized]').should('contain', '2');
+  });
+
+  it('warns loudly when overwrite is on and no column besides the email is turned on', () => {
+    cy.get('[data-cy=overwrite-user-info]').click();
+    inlineFile(`이메일,회사명\noverwrite-warn-${listId}@example.invalid,가상 상사`);
+    cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+    cy.get('[data-cy=map-overwrite-strong]').should('be.visible').and('contain', 'Only the email is imported');
+    cy.get('[data-cy=map-overwrite]').should('not.exist');
+    pick(1, 'attribute');
+    cy.get('[data-cy=map-overwrite-strong]').should('not.exist');
+    cy.get('[data-cy=map-overwrite]').should('be.visible');
+    pick(1, 'discard');
+    cy.get('[data-cy=map-overwrite-strong]').should('be.visible');
+    cy.get('[data-cy=overwrite-user-info]').click();
+    cy.get('[data-cy=map-overwrite-strong]').should('not.exist');
+    cy.get('[data-cy=map-overwrite]').should('not.exist');
   });
 
   it('still sends an explicitly chosen original CSV and reports the server header failure', () => {
