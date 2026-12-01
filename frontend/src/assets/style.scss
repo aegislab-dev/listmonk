@@ -1229,6 +1229,12 @@ section.import {
     .map-chip.is-error { border-color: #f0b9a6; background: #fff5f2; color: #b03919; font-weight: 600; cursor: pointer; }
     .map-chip.is-error:hover, .map-chip.is-error:focus-visible { background: #ffe3d9; }
     .map-global-error { color: #b03919; font-size: .85rem; font-weight: 500; margin-bottom: 8px; }
+    .map-only-email { margin: 0 0 8px; padding: 6px 12px; border-left: 4px solid $info; background: #eef4ff; font-size: .85rem; }
+    .map-bulk { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+    .map-bulk-btn { border: 1px solid $grey-light; border-radius: 4px; background: $white; padding: 3px 12px; font: inherit; font-size: .85rem; cursor: pointer; }
+    .map-bulk-btn.is-primary { border-color: $primary; color: $primary; font-weight: 600; }
+    .map-bulk-btn:hover, .map-bulk-btn:focus-visible { background: $white-bis; }
+    .map-overwrite-strong { border-left: 4px solid #b42318; font-size: .9rem; }
     .map-list-head, .map-row { display: grid; grid-template-columns: minmax(0, 1fr) 360px 230px; column-gap: 16px; align-items: center; }
     .map-list-head { padding: 8px 12px; background: $white-bis; border: 1px solid $grey-lighter; border-radius: 4px 4px 0 0; font-size: .75rem; font-weight: 600; color: $grey; }
     .map-list { border: 1px solid $grey-lighter; border-top: 0; border-radius: 0 0 4px 4px; }
