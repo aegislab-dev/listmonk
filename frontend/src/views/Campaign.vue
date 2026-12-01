@@ -1414,6 +1414,10 @@ export default Vue.extend({
     this.chooseFrom(this.defaultFrom());
     const initialFrom = this.form.fromEmail;
 
+    // Read the lists again: one made in another tab or just before opening
+    // this page is not in the store loaded at app start.
+    this.$api.getLists({ minimal: true, per_page: 'all', status: 'active' }).catch(() => {});
+
     const cfgReady = this.$api.getServerConfig();
     cfgReady.then(() => {
       if (!this.isNew || this.senderPolicyEnabled) return;

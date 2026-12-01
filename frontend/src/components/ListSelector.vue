@@ -17,7 +17,7 @@
       label-position="on-border">
       <b-autocomplete v-model="query" :placeholder="placeholder" clearable dropdown-position="top"
         :disabled="all.length === 0 || $props.disabled" :keep-first="true" :clear-on-select="true" :open-on-focus="true"
-        :data="filteredLists" @select="selectList" field="name">
+        :data="filteredLists" :max-height="dropdownMaxHeight" @select="selectList" field="name">
         <template #default="props">
           {{ props.option.name }}
           <b-tag v-if="props.option.axmFilter" size="is-small" type="is-info is-light">{{ $t('lists.dynamic.dynamic') }}</b-tag>
@@ -29,6 +29,10 @@
 
 <script>
 import Vue from 'vue';
+import newestFirst from '../lib/list-order';
+
+// Buefy's default is 200px (about 6 lists).
+const DROPDOWN_MAX_HEIGHT = 340;
 
 export default {
   name: 'ListSelector',
@@ -57,6 +61,7 @@ export default {
     return {
       query: '',
       selectedItems: [],
+      dropdownMaxHeight: DROPDOWN_MAX_HEIGHT,
     };
   },
 
@@ -93,9 +98,9 @@ export default {
       // Filter lists from the global lists whose IDs are not in the user's
       // subscribed ist.
       const q = this.query.toLowerCase();
-      return this.$props.all.filter(
+      return newestFirst(this.$props.all.filter(
         (l) => (!(l.id in subIDs) && l.name.toLowerCase().indexOf(q) >= 0),
-      );
+      ));
     },
   },
 

@@ -263,4 +263,11 @@ describe('Clone window: the copy picks its own lists', () => {
       expect(lists.map((l) => l.id)).to.deep.equal([listA]);
     });
   });
+
+  it('lists the newest list first in the campaign page picker, taller than the default', () => {
+    cy.loginAndVisit('/admin/campaigns/new');
+    cy.get('.list-selector input').click();
+    cy.get('.list-selector .autocomplete a.dropdown-item').first().should('contain', listName('New'));
+    cy.get('.list-selector .autocomplete .dropdown-content').should('have.css', 'max-height', '340px');
+  });
 });

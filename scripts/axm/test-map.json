@@ -187,7 +187,8 @@
     "campaign-scheduled-edit.cy.js",
     "import-campaign-flow.cy.js",
     "stats-dashboard.cy.js",
-    "visual-text-format.cy.js"
+    "visual-text-format.cy.js",
+    "campaign-clone-lists.cy.js"
    ]
   },
   {
@@ -388,6 +389,7 @@
     "frontend/src/views/Lists.vue",
     "frontend/src/views/ListForm.vue",
     "frontend/src/components/ListSelector.vue",
+    "frontend/src/lib/list-order.js",
     "cmd/lists.go",
     "internal/core/lists.go"
    ],
