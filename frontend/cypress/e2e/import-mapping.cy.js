@@ -22,18 +22,30 @@ function setKey(index, value) {
   cy.get(`[data-cy=map-key-${index}]`).clear();
   cy.get(`[data-cy=map-key-${index}]`).focus().type(value);
 }
+function settled() {
+  cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+}
+// A change starts a new conversion and the screen is re-rendered, which takes the focus off the
+// list. The next select would then not be focused when Cypress checks it and fail as "disabled",
+// so a select that follows another change is forced (its change events still fire).
+function pick(index, role) {
+  cy.get(`[data-cy=map-role-${index}]`).select(role, { force: true });
+  settled();
+}
 // Only the email column starts on (LST-92). This turns the other columns on the way the old
 // default did: the recognized ones as suggested, the rest as attributes. skip lists the columns
 // to leave out (memo columns).
 function turnOnAll(skip = []) {
-  cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+  settled();
   cy.get('body').then(($body) => {
     if ($body.find('[data-cy=map-enable-recognized]').length) cy.get('[data-cy=map-enable-recognized]').click();
+    settled();
   });
   cy.get('[data-cy=map-list] .map-row').each(($row, index) => {
     const select = $row.find('select');
     if (skip.includes(index) || select.val() !== 'discard') return;
-    cy.wrap(select).select('attribute');
+    cy.wrap(select).select('attribute', { force: true });
+    settled();
   });
 }
 function importRows(count, mapped = true) {
@@ -616,11 +628,12 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-state-5]').should('not.contain', 'recognized');
     cy.get('[data-cy=map-discard-all]').should('not.exist');
     // Turning one column on fills its name at once, from the standard dictionary.
-    cy.get('[data-cy=map-role-2]').select('attribute');
+    pick(2, 'attribute');
     cy.get('[data-cy=map-key-2]').should('have.value', 'country');
     cy.get('[data-cy=map-only-email]').should('not.exist');
     cy.get('[data-cy=map-enable-recognized]').should('contain', '3');
     cy.get('[data-cy=map-enable-recognized]').click();
+    settled();
     cy.get('[data-cy=map-role-1]').should('have.value', 'name');
     cy.get('[data-cy=map-key-3]').should('have.value', 'follower');
     cy.get('[data-cy=map-key-4]').should('have.value', 'company');
@@ -630,13 +643,15 @@ describe('CSV column mapping with the real Worker and import API', () => {
     ready(1);
     // Back to the default in one click; the names stay for the next time a column is turned on.
     cy.get('[data-cy=map-discard-all]').click();
+    settled();
     [1, 2, 3, 4, 5].forEach((n) => cy.get(`[data-cy=map-role-${n}]`).should('have.value', 'discard'));
     cy.get('[data-cy=map-count-ok]').should('contain', '1');
     cy.get('[data-cy=map-enable-recognized]').should('contain', '4');
-    cy.get('[data-cy=map-role-4]').select('attribute');
+    pick(4, 'attribute');
     cy.get('[data-cy=map-key-4]').should('have.value', 'company');
     // Only the email is saved: the subscriber has no name and no attributes.
     cy.get('[data-cy=map-discard-all]').click();
+    settled();
     importRows(1);
     subscriber(`starter-${listId}@example.invalid`).then((sub) => {
       expect(sub.name).to.not.eq('가상 이름');
@@ -653,7 +668,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     cy.get('[data-cy=map-role-1]').should('have.value', 'discard');
     cy.get('[data-cy=map-role-2]').should('have.value', 'discard');
-    cy.get('[data-cy=map-role-1]').select('attribute');
+    pick(1, 'attribute');
     importRows(1);
     cy.window().then((win) => {
       const columns = JSON.parse(win.localStorage.getItem(storageKey)).columns;
@@ -674,10 +689,10 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     cy.get('[data-cy=map-overwrite-strong]').should('be.visible').and('contain', 'Only the email is imported');
     cy.get('[data-cy=map-overwrite]').should('not.exist');
-    cy.get('[data-cy=map-role-1]').select('attribute');
+    pick(1, 'attribute');
     cy.get('[data-cy=map-overwrite-strong]').should('not.exist');
     cy.get('[data-cy=map-overwrite]').should('be.visible');
-    cy.get('[data-cy=map-role-1]').select('discard');
+    pick(1, 'discard');
     cy.get('[data-cy=map-overwrite-strong]').should('be.visible');
     cy.get('[data-cy=overwrite-user-info]').click();
     cy.get('[data-cy=map-overwrite-strong]').should('not.exist');
