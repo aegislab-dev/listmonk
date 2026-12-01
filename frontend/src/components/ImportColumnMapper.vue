@@ -43,12 +43,11 @@
         </div>
         <p v-for="(message, n) in validation" :key="n" class="map-global-error" role="alert" data-cy="map-validation">! {{ message }}</p>
         <p v-if="onlyEmail" class="map-only-email" data-cy="map-only-email">{{ $t('import.mapOnlyEmail') }}</p>
-        <div v-if="recognized || extras" class="map-bulk" data-cy="map-bulk">
-          <button v-if="recognized" type="button" class="map-bulk-btn is-primary" data-cy="map-enable-recognized"
-            @click="$emit('mapping', enableRecognized(mapping))">
+        <div class="map-bulk" data-cy="map-bulk">
+          <button v-if="recognized" type="button" class="map-bulk-btn is-primary" data-cy="map-enable-recognized" @click="enable">
             {{ $t('import.mapEnableRecognized', { count: recognized }) }}
           </button>
-          <button v-if="extras" type="button" class="map-bulk-btn" data-cy="map-discard-all" @click="$emit('mapping', discardExtras(mapping))">
+          <button ref="discardAll" type="button" class="map-bulk-btn" data-cy="map-discard-all" @click="$emit('mapping', discardExtras(mapping))">
             {{ $t('import.mapDiscardAll') }}
           </button>
         </div>
@@ -431,12 +430,14 @@ export default {
         return field === 'blank' ? { ...rest, ...(value ? { blank: true } : {}) } : { ...rest, [field]: value };
       }));
     },
-    enableRecognized,
     discardExtras,
+    // The button goes away once nothing is left to turn on: keep the focus in the bulk row.
+    enable() {
+      this.$emit('mapping', enableRecognized(this.mapping));
+      this.$nextTick(() => this.$refs.discardAll && this.$refs.discardAll.focus());
+    },
     // A left-out column says what it was recognized as, so the user knows what the button turns on.
     skippedText({ key, hint }) {
-      if (hint === 'name') return this.$t('import.mapStateSkippedName');
-      if (hint === 'tags') return this.$t('import.mapStateSkippedTags');
       if (hint === 'attribute' && this.standardLabel(key)) return this.$t('import.mapStateSkippedStd', { label: this.standardLabel(key) });
       return this.$t('import.mapStateSkipped');
     },

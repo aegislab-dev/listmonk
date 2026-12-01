@@ -249,8 +249,10 @@ export function suggestMapping(parsed, memory = { columns: {} }, { standard = []
     const known = remembered(column);
     const label = compact(column);
     const skipped = (key) => ({ role: 'discard', key: hintOf(column) === 'name' ? '' : key || unique(column, index), hint: hintOf(column) });
-    if (known?.remake) return { role: 'attribute', key: unique(column, index) };
-    if (known) return known.role === 'discard' ? skipped(known.key) : known;
+    // A column the user turned on keeps its hint, so that resetting it brings the button back.
+    const hinted = (entry) => (hintOf(column) ? { ...entry, hint: hintOf(column) } : entry);
+    if (known?.remake) return hinted({ role: 'attribute', key: unique(column, index) });
+    if (known) return known.role === 'discard' ? skipped(known.key) : hinted(known);
     const field = Object.keys(FIELDS).find((role) => FIELDS[role].includes(label));
     if (field === 'email') return { role: 'email', key: '' };
     if (field) return skipped('');

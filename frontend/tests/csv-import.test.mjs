@@ -101,6 +101,19 @@ test('turning on recognized columns takes the hinted roles, and resetting leaves
   assert.equal(discardExtras([{ role: 'attribute', key: 'country', blank: true }])[0].blank, undefined);
 });
 
+test('a column that comes back on from the memory keeps its hint, so a reset can turn it on again', () => {
+  const parsed = parseCSV('이메일,이름,국가,회사명,새로운열\na@example.invalid,가상,US,예시,x');
+  const memory = { columns: {
+    이름: { role: 'name', key: '' }, 국가: { role: 'attribute', key: 'country' }, 새로운열: { role: 'attribute', key: 'custom' },
+  } };
+  const mapping = suggest(parsed, memory);
+  assert.deepEqual(mapping.map(({ role }) => role), ['email', 'name', 'attribute', 'discard', 'attribute']);
+  assert.deepEqual(mapping.map(({ hint }) => hint), [undefined, 'name', 'attribute', 'attribute', undefined]);
+  const off = discardExtras(mapping);
+  assert.equal(recognizedCount(off), 3);
+  assert.deepEqual(enableRecognized(off).map(({ role }) => role), ['email', 'name', 'attribute', 'attribute', 'discard']);
+});
+
 test('remembering keeps to the columns the user set, in a storage key that holds no old defaults', () => {
   assert.match(STORAGE_KEY, /\.v2$/);
   let saved;
@@ -348,10 +361,11 @@ test('remembered made-up names of standard columns give way; names chosen on pur
     업종: { role: 'attribute', key: 'sector_kr' },
     Followers: { role: 'attribute', key: 'followers' },
   } };
+  const hint = 'attribute';
   assert.deepEqual(suggest(parsed, memory), [
-    { role: 'email', key: '' }, { role: 'attribute', key: 'country' }, { role: 'attribute', key: 'follower' },
-    { role: 'attribute', key: 'company' }, { role: 'discard', key: 'title', hint: 'attribute' }, { role: 'attribute', key: 'jikgeup' },
-    { role: 'attribute', key: 'sector_kr' }, { role: 'attribute', key: 'followers' },
+    { role: 'email', key: '' }, { role: 'attribute', key: 'country', hint }, { role: 'attribute', key: 'follower', hint },
+    { role: 'attribute', key: 'company', hint }, { role: 'discard', key: 'title', hint }, { role: 'attribute', key: 'jikgeup', hint },
+    { role: 'attribute', key: 'sector_kr', hint }, { role: 'attribute', key: 'followers', hint },
   ]);
 });
 

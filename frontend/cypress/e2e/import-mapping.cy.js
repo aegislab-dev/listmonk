@@ -19,8 +19,9 @@ function ready(count) {
 }
 function setKey(index, value) {
   cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
-  cy.get(`[data-cy=map-key-${index}]`).clear();
-  cy.get(`[data-cy=map-key-${index}]`).focus().type(value);
+  // Forced: a conversion started by the step before may still take the focus off the input.
+  cy.get(`[data-cy=map-key-${index}]`).clear({ force: true });
+  cy.get(`[data-cy=map-key-${index}]`).focus().type(value, { force: true });
 }
 function settled() {
   cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
@@ -624,15 +625,17 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-count-skipped]').should('contain', '5');
     cy.get('[data-cy=map-only-email]').should('be.visible');
     cy.get('[data-cy=map-state-2]').should('contain', 'recognized as standard item (Country)');
-    cy.get('[data-cy=map-state-1]').should('contain', 'recognized as the name column');
+    cy.get('[data-cy=map-state-1]').should('contain', 'Not imported').and('not.contain', 'recognized');
     cy.get('[data-cy=map-state-5]').should('not.contain', 'recognized');
-    cy.get('[data-cy=map-discard-all]').should('not.exist');
+    cy.get('[data-cy=map-discard-all]').should('be.visible');
     // Turning one column on fills its name at once, from the standard dictionary.
     pick(2, 'attribute');
     cy.get('[data-cy=map-key-2]').should('have.value', 'country');
     cy.get('[data-cy=map-only-email]').should('not.exist');
     cy.get('[data-cy=map-enable-recognized]').should('contain', '3');
     cy.get('[data-cy=map-enable-recognized]').click();
+    // The button is gone once nothing is left to turn on; the focus moves to the reset button.
+    cy.focused().should('have.attr', 'data-cy', 'map-discard-all');
     settled();
     cy.get('[data-cy=map-role-1]').should('have.value', 'name');
     cy.get('[data-cy=map-key-3]').should('have.value', 'follower');
@@ -681,6 +684,11 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     cy.get('[data-cy=map-role-1]').should('have.value', 'attribute');
     cy.get('[data-cy=map-role-2]').should('have.value', 'discard');
+    // A column that came back on from the memory is still recognized after a reset.
+    cy.get('[data-cy=map-discard-all]').click();
+    cy.get('[data-cy=map-role-1]').should('have.value', 'discard');
+    cy.get('[data-cy=map-state-1]').should('contain', 'recognized as standard item (Country)');
+    cy.get('[data-cy=map-enable-recognized]').should('contain', '1');
   });
 
   it('warns loudly when overwrite is on and no column besides the email is turned on', () => {
