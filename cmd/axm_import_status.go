@@ -102,14 +102,17 @@ type importAuditDetail struct {
 	Lists                       []json.RawMessage `json:"lists"`
 	OverwriteUserinfo           bool              `json:"overwrite_userinfo"`
 	OverwriteSubscriptionStatus bool              `json:"overwrite_subscription_status"`
-	Status                      string            `json:"status"`
-	Imported                    int               `json:"imported"`
-	Total                       int               `json:"total"`
-	Reason                      string            `json:"reason"`
+	// ImportID is the number of the import the row belongs to (0 on rows written before LST-97).
+	ImportID int    `json:"import_id"`
+	Status   string `json:"status"`
+	Imported int    `json:"imported"`
+	Total    int    `json:"total"`
+	Reason   string `json:"reason"`
 }
 
 // lastImportFromAudit builds "last" from the audit rows of the import actions, newest first:
-// the newest import.start and the stop and end rows written after it.
+// the newest import.start and the stop and end rows written after it that carry its import
+// number (rows with no number, from before LST-97, are taken as they come).
 func lastImportFromAudit(rows []models.AuditEntry, running bool, bootedAt time.Time) *importStatusLast {
 	var start *models.AuditEntry
 	for i := range rows {
@@ -123,6 +126,7 @@ func lastImportFromAudit(rows []models.AuditEntry, running bool, bootedAt time.T
 	}
 	var d importAuditDetail
 	json.Unmarshal(start.Detail, &d)
+	startID := d.ImportID
 	last := &importStatusLast{Start: importStatusStart{
 		AuditID: start.ID, At: start.CreatedAt.UTC(), Username: start.Username, Mode: d.Mode, Lists: len(d.Lists),
 		OverwriteUserinfo: d.OverwriteUserinfo, OverwriteSubscriptionStatus: d.OverwriteSubscriptionStatus,
@@ -135,6 +139,12 @@ func lastImportFromAudit(rows []models.AuditEntry, running bool, bootedAt time.T
 		}
 		var rd importAuditDetail
 		json.Unmarshal(r.Detail, &rd)
+		// A stop or end row is written late when the import before it was slow to end (its
+		// views are refreshed first, or the process was cut off): by number, it is still not
+		// the end of this import.
+		if startID != 0 && rd.ImportID != 0 && rd.ImportID != startID {
+			continue
+		}
 		switch {
 		case r.Action == auditImportStop && last.Stop == nil:
 			last.Stop = &importStatusStop{AuditID: r.ID, At: r.CreatedAt.UTC(), Imported: rd.Imported, Total: rd.Total}

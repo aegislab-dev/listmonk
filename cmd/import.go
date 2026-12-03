@@ -107,7 +107,7 @@ func (a *App) ImportSubscribers(c echo.Context) error {
 	}
 	// Answer for the accepted upload even if the worker finishes before the response is sent.
 	started := a.importer.GetStats()
-	a.importStarted(c, opt)
+	a.importStarted(c, opt, started.AxmImportID)
 	go sess.Start()
 
 	if strings.HasSuffix(strings.ToLower(file.Filename), ".csv") {
@@ -203,7 +203,7 @@ func (a *App) StopImportSubscribers(c echo.Context) error {
 	st, changed := a.importer.StopImport(id)
 	if changed && st.Status == subimporter.StatusStopping {
 		a.audit(c, auditImportStop, auditTarget{Type: auditTargetImport}, auditNoCount, map[string]any{
-			"imported": st.Imported, "total": st.Total,
+			"imported": st.Imported, "total": st.Total, "import_id": st.AxmImportID,
 		})
 	}
 	return c.JSON(http.StatusOK, okResp{st})

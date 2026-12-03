@@ -20,14 +20,16 @@ type importActor struct {
 
 // importStarted writes the import.start row and remembers who started the import.
 // The file name is not stored; the list names and the options are.
-func (a *App) importStarted(c echo.Context, opt subimporter.SessionOpt) {
+func (a *App) importStarted(c echo.Context, opt subimporter.SessionOpt, id int) {
 	u := auth.GetUser(c)
 	a.importMu.Lock()
 	a.importBy = importActor{user: u, ok: true}
 	a.importMu.Unlock()
 
 	a.audit(c, auditImportStart, auditTarget{Type: auditTargetImport}, auditNoCount, map[string]any{
-		"mode": opt.Mode, "subscription_status": opt.SubStatus,
+		// import_id ties the stop and end rows to this import, however late they are written (LST-97).
+		"import_id": id,
+		"mode":      opt.Mode, "subscription_status": opt.SubStatus,
 		"lists":                         a.listRefs(opt.ListIDs),
 		"overwrite_userinfo":            opt.Overwrite || opt.OverwriteUserInfo,
 		"overwrite_subscription_status": opt.Overwrite || opt.OverwriteSubStatus,
@@ -55,7 +57,7 @@ func (a *App) auditImportFinish(data any) {
 	if err := json.Unmarshal(b, &st); err != nil {
 		return
 	}
-	detail := map[string]any{"status": strings.ToLower(st.Status), "total": st.Total}
+	detail := map[string]any{"status": strings.ToLower(st.Status), "total": st.Total, "import_id": st.AxmImportID}
 	if len(st.AxmRejected) > 0 {
 		// Counts only: the refused addresses are not written to the audit log.
 		detail["rejected"] = st.AxmRejected
@@ -93,7 +95,7 @@ func (a *App) auditImportEnd(id, imported int, detail map[string]any) {
 // it (the ZIP could not be opened, the CSV could not be read). reason is a fixed word: no file
 // name, path or error text goes into the log.
 func (a *App) auditImportFailed(id int, st subimporter.Status, reason string) {
-	a.auditImportEnd(id, st.Imported, map[string]any{"status": subimporter.StatusFailed, "total": st.Total, "reason": reason})
+	a.auditImportEnd(id, st.Imported, map[string]any{"status": subimporter.StatusFailed, "total": st.Total, "reason": reason, "import_id": id})
 }
 
 // loadImportCSV reads the CSV of an import. When it fails, the importer only marks the import
@@ -119,7 +121,7 @@ func (a *App) auditImportInterrupted() {
 	if st.Status != subimporter.StatusImporting && st.Status != subimporter.StatusStopping {
 		return
 	}
-	a.auditImportEnd(st.AxmImportID, st.Imported, map[string]any{"status": "interrupted", "total": st.Total, "reason": "shutdown"})
+	a.auditImportEnd(st.AxmImportID, st.Imported, map[string]any{"status": "interrupted", "total": st.Total, "reason": "shutdown", "import_id": st.AxmImportID})
 }
 
 // auditImportInterruptedWithin is auditImportInterrupted with a limit: the shutdown has a few

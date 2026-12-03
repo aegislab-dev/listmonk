@@ -78,6 +78,30 @@ func TestLastImportFromAudit(t *testing.T) {
 		t.Fatalf("last import: %+v", got)
 	}
 
+	// An end row written late, after the start of the next import, is not the end of that one.
+	late := []models.AuditEntry{
+		importAuditRow(23, auditImportFinish, t0.Add(4*time.Minute), 9, `{"status":"finished","total":9,"import_id":1}`),
+		importAuditRow(22, auditImportStart, t0.Add(3*time.Minute), -1, `{"mode":"subscribe","lists":[],"import_id":2}`),
+		importAuditRow(21, auditImportStart, t0, -1, `{"mode":"subscribe","lists":[],"import_id":1}`),
+	}
+	got = lastImportFromAudit(late, true, t0.Add(-time.Hour))
+	if got == nil || got.Start.AuditID != 22 || got.Finish != nil || got.Outcome != "running" {
+		t.Fatalf("a late end row of the import before: %+v", got)
+	}
+	got = lastImportFromAudit(late, false, boot)
+	if got.Outcome != "no_end_row" || !got.StartedBeforeBoot {
+		t.Fatalf("a cut-off import after a late end row: %+v", got)
+	}
+	// Its own end row, late or not, is its end; a stop row of another import is not its stop.
+	late = append([]models.AuditEntry{
+		importAuditRow(25, auditImportFinish, t0.Add(6*time.Minute), 5, `{"status":"stopped","total":9,"import_id":2}`),
+		importAuditRow(24, auditImportStop, t0.Add(5*time.Minute), -1, `{"imported":1,"total":9,"import_id":1}`),
+	}, late...)
+	got = lastImportFromAudit(late, false, boot)
+	if got.Outcome != "stopped" || got.Finish.AuditID != 25 || got.Stop != nil {
+		t.Fatalf("its own end row: %+v", got)
+	}
+
 	// A start with no later row: no end row, from before this process.
 	got = lastImportFromAudit(rows[2:], false, boot)
 	if got == nil || got.Outcome != "no_end_row" || !got.StartedBeforeBoot || got.Stop != nil || got.Finish != nil || got.Start.AuditID != 12 {

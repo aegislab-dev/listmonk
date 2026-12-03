@@ -2008,6 +2008,7 @@
     "audit.value.extract": "unpacking the ZIP",
     "audit.value.load": "reading the CSV",
     "audit.detail.reason": "Reason",
+    "audit.detail.import_id": "Import number",
     "audit.detail.by": "How",
     "audit.detail.counted": "Count",
     "audit.detail.skipped_shared": "Left out (also on other teams' lists)",

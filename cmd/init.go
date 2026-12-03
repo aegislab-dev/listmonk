@@ -722,13 +722,15 @@ func initImporter(q *models.Queries, db *sqlx.DB, core *core.Core, i *i18n.I18n,
 			// Hook for triggering admin notifications and refreshing stats materialized
 			// views after a successful import.
 			PostCB: func(subject string, data any) error {
-				// Refresh cached subscriber counts and stats.
-				core.RefreshMatViews(true)
-
-				// Write the end of the import to the audit log (AXM).
+				// Write the end of the import to the audit log first (AXM, LST-97): refreshing
+				// the views can take long, and until the end row is there the status API sees
+				// an import that ended in memory with no end.
 				if importAuditHook != nil {
 					importAuditHook(data)
 				}
+
+				// Refresh cached subscriber counts and stats.
+				core.RefreshMatViews(true)
 
 				// Send admin notification.
 				notifs.NotifySystem(subject, notifs.TplImport, data, nil)

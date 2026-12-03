@@ -2014,6 +2014,7 @@
     "audit.value.extract": "ZIP 풀기 단계",
     "audit.value.load": "CSV 읽기 단계",
     "audit.detail.reason": "사유",
+    "audit.detail.import_id": "가져오기 번호",
     "audit.detail.by": "방식",
     "audit.detail.counted": "건수 기준",
     "audit.detail.skipped_shared": "다른 팀 리스트에도 있어 제외한 수",

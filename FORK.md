@@ -1748,13 +1748,15 @@ last                            감사 기록(axm_audit_log)에서 읽은 마지
   finish  {audit_id, at, status, imported, total, reason} 또는 null   (끝 행)
 audit_error                     감사 기록을 못 읽었을 때만 `audit_query_failed`(이때 last 는 null, current 는 채워진다. 호출은 200)
 ```
-`outcome` 은 이 순서로 정한다: ① 끝 행(`import.finish`)이 있으면 그 `status`. ② 끝 행이 없고 이 프로세스가 가져오기를 돌리는 중이며 시작이 `booted_at` 이후면 `running`. ③ 그 밖은 `no_end_row` — `started_before_boot=true`이면 「이 프로세스가 뜨기 전에 시작됐고 끝 기록이 없다 = 재시작·종료로 끊겼을 가능성」, `false`이면 「이 프로세스에서 시작됐는데 끝 기록도 진행 상태도 없다(이상)」. `last`는 가장 최근 `import.start` 행과 그 뒤(id 가 더 큰) `import.stop`·`import.finish` 행이다. 감사 시각은 DB 시계, `booted_at` 은 앱 시계다.
+`outcome` 은 이 순서로 정한다: ① 끝 행(`import.finish`)이 있으면 그 `status`. ② 끝 행이 없고 이 프로세스가 가져오기를 돌리는 중이며 시작이 `booted_at` 이후면 `running`. ③ 그 밖은 `no_end_row` — `started_before_boot=true`이면 「이 프로세스가 뜨기 전에 시작됐고 끝 기록이 없다 = 재시작·종료로 끊겼을 가능성」, `false`이면 「이 프로세스에서 시작됐는데 끝 기록도 진행 상태도 없다」 — 메모리 상태가 `finished`인데 끝 행이 아직 안 쓰인 아주 짧은 순간(끝 행은 통계 뷰 갱신보다 먼저 쓴다)이거나 이상이다. 몇 초 뒤 다시 읽어 같으면 이상으로 본다. `last`는 가장 최근 `import.start` 행과 그 뒤(id 가 더 큰) 중 **같은 가져오기 번호(`detail.import_id`)를 가진** `import.stop`·`import.finish` 행이다. start·stop·finish 행 모두 `import_id`를 담는다(이 변경 전 행은 번호가 없어 순서로만 짝짓는다). 앞 가져오기의 끝 행이 늦게 쓰여 다음 가져오기의 시작 행 뒤에 오더라도 다음 가져오기의 끝으로 읽지 않는다. 감사 시각은 DB 시계, `booted_at` 은 앱 시계다.
 
 ### 끝 행 구멍 메우기
 끝 행(`import.finish`)은 예전에 importer 의 `PostCB`에서만 썼다. 그래서 ZIP 풀기·CSV 열기·읽기 실패(importer 는 `failed`로만 바꾸고 `PostCB`를 부르지 않는다)와 가져오기 도중 앱이 내려가는 경우에 끝 행이 없었다. 지금은:
 - ZIP 풀기 실패 → `{status: failed, total: 0, reason: extract}`, CSV 열기·읽기 실패(`cmd/import.go`의 `loadImportCSV`) → `{status: failed, reason: load}`. 사유는 고정 단어이고 경로·파일 이름·오류 원문을 넣지 않는다.
 - 앱 종료·설정 저장에 따른 재적재(`closeApp`)에서 가져오기가 `importing`·`stopping`이면 `{status: interrupted, reason: shutdown}` 한 행. `mgr.Close()` 뒤 `db.Close()` 앞에서 쓰고 2초 시한을 둔다(8초 종료 창을 잡아먹지 않게). 가져오기 고루틴을 멈추거나 기다리지는 않는다. `imported`는 종료 시점까지 확정(커밋)된 수이고 그때 열려 있던 배치는 들어 있지 않다.
 - **한 가져오기에 끝 행은 한 번만** 쓴다(`App.importEndedID`). importer 의 `PostCB`·위 두 경로가 모두 `auditImportEnd`를 거치고, 가져오기 번호가 같으면 두 번째는 쓰지 않는다. `PostCB`로 가는 `importStatusTpl`에 `AxmImportID`를 더했다(메일 템플릿은 안 쓴다).
+- PostCB 는 끝 행을 **통계 뷰 갱신(`RefreshMatViews`)보다 먼저** 쓴다. 뷰 갱신이 오래 걸려도 끝 행이 그동안 비지 않게 하려는 것이다.
+- 끝 행을 쓰는 시점의 행위자는 그때의 `importBy`(가장 나중에 가져오기를 시작한 사용자)다. 늦게 쓰인 끝 행은 다음 가져오기를 시작한 사용자 이름으로 남을 수 있다(upstream 이전부터 있던 한계, 이 변경에서 고치지 않았다).
 - 새 감사 action 은 없다(`import.finish`의 status 값이 `interrupted`로 늘었다). 감사 화면의 「가져오기」 영역 필터에 그대로 잡히고, 라벨은 i18n `audit.value.interrupted`(en·ko)·`audit.detail.reason` 등을 추가했다(`stopped`·`failed`도 라벨이 없어 영어로 보이던 것을 함께 채웠다).
 
 ### 한계

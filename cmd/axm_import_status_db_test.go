@@ -364,3 +364,70 @@ func TestImportStatusNoEndRowAndAuditError(t *testing.T) {
 		t.Fatalf("an unreadable audit log: %+v", st)
 	}
 }
+
+// The end row of an import is written late (here: held back by the callback) while the next
+// import has started. The status of the next import is not taken from it, in memory or after a
+// restart, and the late row carries its own import number.
+func TestImportStatusLateEndRowBelongsToItsImport(t *testing.T) {
+	e := newImportStatusEnv(t)
+	viewer := e.userWith("viewer", "subscribers:import_status")
+	hold, held := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.a.importer = subimporter.New(subimporter.Options{
+		UpsertStmt:         e.q.UpsertSubscriber.Stmt,
+		BlocklistStmt:      e.q.UpsertBlocklistSubscriber.Stmt,
+		UpdateListDateStmt: e.q.UpdateListsDate.Stmt,
+		PostCB: func(_ string, data any) error {
+			once.Do(func() { close(held); <-hold }) // the first import's end waits
+			e.a.auditImportFinish(data)
+			return nil
+		},
+	}, e.db.DB, e.a.i18n)
+	t.Cleanup(func() {
+		select {
+		case <-hold:
+		default:
+			close(hold)
+		}
+	})
+
+	admin := e.as(e.superAdmin)
+	if code := e.upload(admin, "a.csv", "email,name\nlate-a@example.org,A\n"); code != 200 {
+		t.Fatalf("first import: %d", code)
+	}
+	idA := e.a.importer.GetStats().AxmImportID
+	<-held
+	waitFor(t, "the first import to end in memory", func() bool { return e.a.importer.GetStats().Status == subimporter.StatusFinished })
+
+	// Memory says finished and there is no end row yet: the odd-looking state is brief.
+	st, _ := e.importStatus(viewer)
+	if st.Current.Status != "finished" || st.Last == nil || st.Last.Outcome != "no_end_row" || st.Last.Finish != nil {
+		t.Fatalf("an end that is not written yet: %+v / %+v", st.Current, st.Last)
+	}
+
+	// The second import starts before the first one's end row is written.
+	started, release := e.blockGate()
+	if code := e.upload(admin, "b.csv", bigCSV("late")); code != 200 {
+		t.Fatalf("second import: %d", code)
+	}
+	e.waitGate(started)
+	close(hold)
+	e.waitEnded(1)
+	time.Sleep(100 * time.Millisecond)
+	if rows := e.finishRows(); len(rows) != 1 || !strings.Contains(string(rows[0].Detail), `"import_id": `+itoa(idA)) {
+		t.Fatalf("the late end row: %+v", rows)
+	}
+	st, _ = e.importStatus(viewer)
+	if !st.Current.Running || st.Last == nil || st.Last.Outcome != "running" || st.Last.Finish != nil {
+		t.Fatalf("the second import took the end of the first: %+v / %+v", st.Current, st.Last)
+	}
+
+	// After a restart (a new process that boots after the start): no end row, started before boot.
+	e.a.importer = subimporter.New(subimporter.Options{}, e.db.DB, e.a.i18n)
+	e.a.bootedAt = time.Now().UTC().Add(time.Minute)
+	st, _ = e.importStatus(viewer)
+	if st.Last.Outcome != "no_end_row" || !st.Last.StartedBeforeBoot || st.Last.Finish != nil {
+		t.Fatalf("after a restart: %+v", st.Last)
+	}
+	release()
+}
