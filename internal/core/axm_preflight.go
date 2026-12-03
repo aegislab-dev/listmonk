@@ -193,6 +193,10 @@ func (c *Core) checkStatusAudience(tx *sqlx.Tx, cm models.Campaign, status strin
 			return echo.NewHTTPError(http.StatusBadRequest, c.i18n.T("campaigns.recheck.zero"))
 		}
 	}
+	if len(lists) > 0 {
+		// AXM (LST-96): every list it sent to is deleted: say so (the same cause as below).
+		return echo.NewHTTPError(http.StatusBadRequest, c.i18n.T("campaigns.listsGone"))
+	}
 	return echo.NewHTTPError(http.StatusBadRequest, c.i18n.T("campaigns.recheck.noLists"))
 }
 
@@ -210,6 +214,12 @@ func (c *Core) checkListedAudience(tx *sqlx.Tx, id int) error {
 	}
 	switch {
 	case !aud.HasLists:
+		// AXM (LST-96): list rows that point at no list are lists that were deleted: name the
+		// cause, as the person has to choose lists again.
+		var hadLists bool
+		if err := tx.Get(&hadLists, `SELECT EXISTS (SELECT 1 FROM campaign_lists WHERE campaign_id = $1)`, id); err == nil && hadLists {
+			return echo.NewHTTPError(http.StatusBadRequest, c.i18n.T("campaigns.listsGone"))
+		}
 		return echo.NewHTTPError(http.StatusBadRequest, c.i18n.T("campaigns.start.noLists"))
 	case !aud.HasRecipients:
 		return echo.NewHTTPError(http.StatusBadRequest, c.i18n.T("campaigns.start.zero"))

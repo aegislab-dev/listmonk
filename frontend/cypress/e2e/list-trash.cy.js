@@ -9,10 +9,15 @@ let subId;
 let recipientId;
 
 // Earlier specs can fill the first page. Search for the lists owned by this spec.
+// The page's own first load of the lists is waited for before the search is typed: a late answer
+// to it would replace the searched rows with the unsearched first page (a CI flake, LST-96).
 function openFixtureLists() {
+  cy.intercept('GET', '/api/lists?*').as('listsLoad');
   cy.visit('/admin/lists');
+  cy.wait('@listsLoad');
   cy.get('[data-cy=query]').type(`${stamp}`);
   cy.get('[data-cy=btn-query]').click();
+  cy.wait('@listsLoad');
 }
 
 describe('list trash', () => {
