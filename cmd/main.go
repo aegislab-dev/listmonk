@@ -65,6 +65,12 @@ type App struct {
 	// Who started the import that runs now (see axm_import_audit.go).
 	importMu sync.Mutex
 	importBy importActor
+	// importEndedID is the number of the last import whose end row was written to the audit
+	// log, so that an import gets one end row however it ends (LST-97).
+	importEndedID int
+	// bootedAt is when this process started. The importer's memory starts with it, so an
+	// import that began before it is one this process knows nothing about (LST-97).
+	bootedAt time.Time
 	// The lists the current or last import subscribes people to (nil for a blocklist
 	// import), after the permission filter. The import screen checks their addresses.
 	// importListsMu is held while an import session is created and while the status is
@@ -297,6 +303,7 @@ func main() {
 		messengers: msgrs,
 		emailMsgr:  emailMsgr,
 		importer:   importer,
+		bootedAt:   time.Now().UTC(),
 		addrCheck:  initAddrCheck(),
 		addrGate:   ko.String("app.axm_address_gate"),
 		auth:       auth,
@@ -361,6 +368,10 @@ func main() {
 
 			// Close the campaign manager.
 			mgr.Close()
+
+			// An import that is still running ends here with the process: say so in the
+			// audit log while the DB is open (LST-97).
+			app.auditImportInterruptedWithin(2 * time.Second)
 
 			// Close the DB pool.
 			db.Close()

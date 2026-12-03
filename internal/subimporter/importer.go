@@ -175,7 +175,12 @@ type Status struct {
 	AxmExcluded int `json:"axm_excluded"`
 	// AxmImportID is the number of this import; the rejected rows are asked for by it.
 	AxmImportID int `json:"axm_import_id"`
-	logBuf      *importLog
+	// StartedAt is when this import began and FinishedAt when it ended (finished, stopped or
+	// failed); nil while it has not. Both are kept in memory only, so a restart clears them
+	// (the audit log keeps the start and the end, see FORK.md LST-97).
+	StartedAt  *time.Time `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at"`
+	logBuf     *importLog
 }
 
 type importLog struct {
@@ -250,6 +255,9 @@ type importStatusTpl struct {
 	AxmRejected map[string]int
 	// AxmWarned: rows imported with a warning, by reason (LST-56).
 	AxmWarned map[string]int
+	// AxmImportID is the number of the import this is the end of: the audit log writes one end
+	// row for each number (LST-97).
+	AxmImportID int
 }
 
 var (
@@ -314,9 +322,11 @@ func (im *Importer) NewSession(opt SessionOpt) (*Session, error) {
 	// Each CSV reader can consume stop signals for its own session only.
 	stop, logBuf := make(chan bool, 1), &importLog{}
 	im.stop = stop
+	started := time.Now().UTC()
 	im.status = Status{Status: StatusImporting,
 		Name:        opt.Filename,
 		AxmRejected: map[string]int{},
+		StartedAt:   &started,
 		logBuf:      logBuf}
 	im.rejected = nil
 	im.importSeq++
@@ -463,7 +473,21 @@ func (im *Importer) GetLogsForImport(id int) []byte {
 func (im *Importer) setStatus(status string) {
 	im.Lock()
 	im.status.Status = status
+	im.markEndedLocked()
 	im.Unlock()
+}
+
+// markEndedLocked notes the time the import ended, once, when its status is an end status.
+// The caller holds the lock. The time is replaced, never changed in place, so a snapshot that
+// shares the pointer stays as it was.
+func (im *Importer) markEndedLocked() {
+	switch im.status.Status {
+	case StatusFinished, StatusStopped, StatusFailed:
+		if im.status.FinishedAt == nil {
+			now := time.Now().UTC()
+			im.status.FinishedAt = &now
+		}
+	}
 }
 
 // getStatus get's the Importer's status.
@@ -496,6 +520,7 @@ func (im *Importer) sendNotif(s Status) error {
 
 			AxmRejected: s.AxmRejected,
 			AxmWarned:   s.AxmWarned,
+			AxmImportID: s.AxmImportID,
 		}
 		subject = fmt.Sprintf("%s: %s import", cases.Title(language.Und).String(s.Status), s.Name)
 	)
@@ -516,6 +541,7 @@ func (s *Session) finish(status string) {
 	}
 	s.log.Printf("import %s", status)
 	im.status.Status = status
+	im.markEndedLocked()
 	result := im.statusSnapshotLocked()
 	im.Unlock()
 	im.sendNotif(result)

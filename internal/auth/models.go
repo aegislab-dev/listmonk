@@ -74,6 +74,9 @@ const (
 	PermSettingsMaintain      = "settings:maintain"
 )
 
+// PermSubscribersImportStatus reads the status of the imports and nothing else of them (LST-97).
+const PermSubscribersImportStatus = "subscribers:import_status"
+
 // Base holds common fields shared across models.
 type Base struct {
 	ID        int       `db:"id" json:"id"`

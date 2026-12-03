@@ -59,6 +59,7 @@
     "frontend/src/lib/standard-attribs.js",
     "frontend/src/lib/countries.js",
     "cmd/import.go",
+    "cmd/axm_import_status*.go",
     "internal/subimporter/**",
     "internal/core/axm_standard_attribs.json",
     "frontend/src/components/ImportUsedLists.vue"
