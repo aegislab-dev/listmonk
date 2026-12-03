@@ -250,3 +250,23 @@ INSERT INTO subscriber_lists (subscriber_id, list_id, status)
 -- all of its lists.
 SELECT EXISTS (SELECT 1 FROM campaign_lists WHERE campaign_id = $1 AND list_id = ANY($2::INT[]))
     AND NOT EXISTS (SELECT 1 FROM campaign_lists WHERE campaign_id = $1 AND list_id IS NOT NULL AND NOT (list_id = ANY($2::INT[])));
+
+-- name: axm-campaign-gone-lists
+-- LST-96: a campaign whose receiving lists are all deleted (it has list rows and none of them
+-- points at a list any more): gone is TRUE. Then axm-campaign-lists-within is always FALSE, so
+-- it says nothing about whose campaign this is. own is TRUE when every deleted list was a list
+-- of one of the list roles in $2 (the user's team): the list trash keeps the list role rows the
+-- list had (axm_deleted_lists.roles) and the campaign link rows it was on (campaign_links). A
+-- list that is not in the trash any more (purged, or deleted before the trash) is nobody's:
+-- only a user with the *_all rights reaches such a campaign. A campaign with a live list is
+-- judged by axm-campaign-lists-within as before.
+SELECT g.gone, (g.gone AND NOT EXISTS (
+    SELECT 1 FROM campaign_lists cl WHERE cl.campaign_id = $1 AND NOT EXISTS (
+        SELECT 1 FROM axm_deleted_lists d, JSONB_ARRAY_ELEMENTS(d.roles) r
+        WHERE d.campaign_links @> ARRAY[cl.id::INT]
+            AND (r->>'parent_id')::INT = ANY($2::INT[])
+            AND EXISTS (SELECT 1 FROM JSONB_ARRAY_ELEMENTS_TEXT(r->'permissions') p WHERE p IN ('list:get', 'list:manage'))
+    )
+)) AS own
+FROM (SELECT EXISTS (SELECT 1 FROM campaign_lists WHERE campaign_id = $1)
+        AND NOT EXISTS (SELECT 1 FROM campaign_lists WHERE campaign_id = $1 AND list_id IS NOT NULL) AS gone) g;

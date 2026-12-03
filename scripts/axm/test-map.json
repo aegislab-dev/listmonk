@@ -498,7 +498,8 @@
     "queries/axm_teams.sql"
    ],
    "specs": [
-    "list-teams.cy.js"
+    "list-teams.cy.js",
+    "campaign-delete-guard.cy.js"
    ]
   },
   {

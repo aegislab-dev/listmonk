@@ -498,6 +498,8 @@
     "campaigns.recheck.noLists": "Not saved — the campaign has no list to send to. Choose a list, or unschedule it and then save.",
     "campaigns.recheck.zero": "Not saved — the lists have nobody to send to (0 recipients). Change the lists, or unschedule it and then save.",
     "campaigns.recheck.passed": "\"{name}\" saved · checks passed · {n} people · sends {month}/{day} at {time}",
+    "campaigns.listsGone": "All of the campaign's lists were deleted. Choose the lists again.",
+    "campaigns.listsGone.denied": "All of this campaign's lists were deleted. Only the team of the deleted lists can change or delete it. Ask an administrator.",
     "campaigns.start.noLists": "Not started — the campaign has no list to send to. Choose a list, then start it again.",
     "campaigns.start.zero": "Not started — the lists have nobody to send to (0 recipients). Change the lists or add subscribers, then start it again.",
     "campaigns.onlyScheduledAsDraft": "Only scheduled campaigns can be saved as drafts.",

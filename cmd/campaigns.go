@@ -424,6 +424,15 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 			*o.RecentRule = models.RecentRule{}
 		}
 	}
+	// AXM (LST-96): the form of a campaign whose lists were all deleted sends the deleted ones back
+	// as a list with no ID (null) and chooses no other. Say what is wrong, not "invalid list IDs".
+	if !hasListID(o.ListIDs) {
+		if gone, _, err := a.core.CampaignGoneLists(id, nil); err != nil {
+			return err
+		} else if gone {
+			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("campaigns.listsGone"))
+		}
+	}
 	listIDs, err := campaignWriteListIDs(user, o.ListIDs) // AXM (LST-68)
 	if err != nil {
 		return err
@@ -604,7 +613,7 @@ func (a *App) DeleteCampaign(c echo.Context) error {
 	}
 
 	// Delete the campaign from the DB.
-	camps, err := a.core.DeleteCampaignsGuarded([]int{id}, "", false, true, nil)
+	camps, err := a.core.DeleteCampaignsGuarded([]int{id}, "", false, true, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -661,7 +670,7 @@ func (a *App) DeleteCampaigns(c echo.Context) error {
 	}
 
 	// Delete the campaigns from the DB.
-	camps, err := a.core.DeleteCampaignsGuarded(ids, query, true, hasAllPerm, permittedLists)
+	camps, err := a.core.DeleteCampaignsGuarded(ids, query, true, hasAllPerm, permittedLists, userListRoleIDs(user))
 	if err != nil {
 		return err
 	}
@@ -1150,6 +1159,21 @@ func (a *App) checkCampaignPermMode(types auth.PermType, id int, c echo.Context,
 		if ok, err := has(id, permittedListIDs); err != nil {
 			return err
 		} else if !ok {
+			// AXM (LST-96): a campaign whose lists are all deleted has no list of the user's, so the
+			// answer above is always no. It is the user's when each deleted list was a list of
+			// the user's own team (the list trash knows); for anybody else the answer says why.
+			if strict {
+				gone, own, err := a.core.CampaignGoneLists(id, userListRoleIDs(user))
+				if err != nil {
+					return err
+				}
+				if gone && own {
+					return nil
+				}
+				if gone {
+					return echo.NewHTTPError(http.StatusForbidden, a.i18n.T("campaigns.listsGone.denied"))
+				}
+			}
 			return echo.NewHTTPError(http.StatusForbidden,
 				a.i18n.Ts("globals.messages.permissionDenied", "name", perm))
 		}

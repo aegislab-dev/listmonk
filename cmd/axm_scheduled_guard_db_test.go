@@ -83,7 +83,7 @@ func TestStatusRefusesNobodyToSendTo(t *testing.T) {
 	// A list that was deleted: the campaign keeps its row with no list.
 	gone := e.pfCampaign("regular", "draft", withOne)
 	e.db.MustExec(`UPDATE campaign_lists SET list_id=NULL WHERE campaign_id=$1`, gone)
-	if code, msg := e.statusErr(gone, `{"status":"running"}`); code != http.StatusBadRequest || !strings.Contains(msg, "noLists") {
+	if code, msg := e.statusErr(gone, `{"status":"running"}`); code != http.StatusBadRequest || !strings.Contains(msg, "listsGone") { // LST-96: the cause is named
 		t.Fatalf("deleted list: HTTP %d %q", code, msg)
 	}
 

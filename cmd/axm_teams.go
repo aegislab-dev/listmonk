@@ -321,6 +321,25 @@ func campaignWriteLists(user auth.User) (bool, []int) {
 	return false, own
 }
 
+// userListRoleIDs is the list role of the user (their team), as a list for the queries that
+// compare it with what the list trash kept (LST-96).
+func userListRoleIDs(user auth.User) []int {
+	if user.ListRoleID == nil || *user.ListRoleID <= 0 {
+		return []int{}
+	}
+	return []int{*user.ListRoleID}
+}
+
+// hasListID tells whether ids holds a real list ID (a null in a request reads as 0).
+func hasListID(ids []int) bool {
+	for _, id := range ids {
+		if id > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // campaignWriteListIDs is FilterListsByPerm(Get|Manage) for the lists a campaign is saved with.
 // For a user with lists:get_all (and no lists:manage_all) the lists must all be their own: a
 // list outside them is refused (403) instead of being left out, so that a campaign is never

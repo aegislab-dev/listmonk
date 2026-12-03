@@ -189,12 +189,12 @@ func TestBulkRefusalOfOneCampaignUsesTheBulkText(t *testing.T) {
 	e := newAuditEnv(t)
 	id := e.campaignWith("finished", 0, 14)
 	e.withRecords(id)
-	_, err := e.core.DeleteCampaignsGuarded([]int{id}, "", true, true, nil)
+	_, err := e.core.DeleteCampaignsGuarded([]int{id}, "", true, true, nil, nil)
 	he, ok := err.(*echo.HTTPError)
 	if !ok || he.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(he.Message), "campaigns.axmDeleteBlockedMany") {
 		t.Fatalf("bulk of one: %#v", err)
 	}
-	_, err = e.core.DeleteCampaignsGuarded([]int{id}, "", false, true, nil)
+	_, err = e.core.DeleteCampaignsGuarded([]int{id}, "", false, true, nil, nil)
 	he, ok = err.(*echo.HTTPError)
 	if !ok || !strings.Contains(fmt.Sprint(he.Message), "campaigns.axmDeleteSent") {
 		t.Fatalf("single: %#v", err)
@@ -208,7 +208,7 @@ func TestBulkRefusalIsOne409(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		ids = append(ids, e.campaignWith("paused", 5, 0))
 	}
-	_, err := e.core.DeleteCampaignsGuarded(ids, "", true, true, nil)
+	_, err := e.core.DeleteCampaignsGuarded(ids, "", true, true, nil, nil)
 	he, ok := err.(*echo.HTTPError)
 	if !ok || he.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(he.Message), "campaigns.axmDeleteBlockedMany") {
 		t.Fatalf("refusal: %#v", err)
@@ -224,7 +224,7 @@ func TestDeleteGuardRespectsListPermission(t *testing.T) {
 	e.db.MustExec(`UPDATE campaign_lists SET list_id = $2 WHERE campaign_id = $1`, mine, e.aList)
 	e.db.MustExec(`UPDATE campaign_lists SET list_id = $2 WHERE campaign_id = $1`, foreign, e.bList)
 
-	got, err := e.core.DeleteCampaignsGuarded([]int{mine, foreign}, "", true, false, []int{e.aList})
+	got, err := e.core.DeleteCampaignsGuarded([]int{mine, foreign}, "", true, false, []int{e.aList}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestDeleteAuditRecordsStatusAndCounts(t *testing.T) {
 func TestGuardedDeleteReturnsValuesAtDeletion(t *testing.T) {
 	e := newAuditEnv(t)
 	id := e.campaignWith("draft", 0, -1)
-	got, err := e.core.DeleteCampaignsGuarded([]int{id}, "", false, true, nil)
+	got, err := e.core.DeleteCampaignsGuarded([]int{id}, "", false, true, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
