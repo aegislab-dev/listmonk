@@ -330,6 +330,16 @@ func userListRoleIDs(user auth.User) []int {
 	return []int{*user.ListRoleID}
 }
 
+// hasListID tells whether ids holds a real list ID (a null in a request reads as 0).
+func hasListID(ids []int) bool {
+	for _, id := range ids {
+		if id > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // campaignWriteListIDs is FilterListsByPerm(Get|Manage) for the lists a campaign is saved with.
 // For a user with lists:get_all (and no lists:manage_all) the lists must all be their own: a
 // list outside them is refused (403) instead of being left out, so that a campaign is never

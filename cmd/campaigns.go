@@ -424,6 +424,15 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 			*o.RecentRule = models.RecentRule{}
 		}
 	}
+	// AXM (LST-96): the form of a campaign whose lists were all deleted sends the deleted ones back
+	// as a list with no ID (null) and chooses no other. Say what is wrong, not "invalid list IDs".
+	if !hasListID(o.ListIDs) {
+		if gone, _, err := a.core.CampaignGoneLists(id, nil); err != nil {
+			return err
+		} else if gone {
+			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("campaigns.listsGone"))
+		}
+	}
 	listIDs, err := campaignWriteListIDs(user, o.ListIDs) // AXM (LST-68)
 	if err != nil {
 		return err

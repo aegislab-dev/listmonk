@@ -1091,6 +1091,24 @@ func TestCampaignWithAllListsDeletedStaysWithItsTeam(t *testing.T) {
 		t.Fatalf("a member without a reading right: %d", code)
 	}
 
+	// The form sends the deleted list back as a null and chooses no other: saving says why, and
+	// does so for the member and the admin alike (the screen saves before it starts or schedules).
+	for _, u := range []int{e.ua, e.superAdmin} {
+		for _, body := range []string{`{"lists":[null]}`, `{"lists":[]}`} {
+			var msg string
+			h := func(ctx echo.Context) error {
+				err := e.a.UpdateCampaign(ctx)
+				if he, ok := err.(*echo.HTTPError); ok {
+					msg = fmt.Sprint(he.Message)
+				}
+				return err
+			}
+			if code, _ := e.call(h, e.as(u), "PUT", "/x", itoa(campA), body); code != http.StatusBadRequest || !strings.Contains(msg, "campaigns.listsGone") || strings.Contains(msg, "denied") {
+				t.Fatalf("user %d saves %s: %d %q", u, body, code, msg)
+			}
+		}
+	}
+
 	// The delete by IDs reaches the same campaigns.
 	team1 := []int{e.team1}
 	got, err := e.core.DeleteCampaignsGuarded([]int{campA, campB, campMixed, campBoth}, "", true, false, nil, team1)
