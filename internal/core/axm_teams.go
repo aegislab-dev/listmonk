@@ -156,6 +156,25 @@ func (c *Core) CampaignListsWithin(id int, listIDs []int) (bool, error) {
 	return ok, nil
 }
 
+// CampaignGoneLists reads the case that CampaignListsWithin cannot judge (LST-96): gone is true
+// when every receiving list of the campaign is deleted; own is true when each of those lists
+// was a list of one of the list roles (the user's team) by what the list trash kept.
+func (c *Core) CampaignGoneLists(id int, listRoleIDs []int) (gone, own bool, err error) {
+	if listRoleIDs == nil {
+		listRoleIDs = []int{}
+	}
+	var r struct {
+		Gone bool `db:"gone"`
+		Own  bool `db:"own"`
+	}
+	if err := c.q.AxmCampaignGoneLists.Get(&r, id, pq.Array(listRoleIDs)); err != nil {
+		c.log.Printf("error checking campaign lists: %v", err)
+		return false, false, echo.NewHTTPError(http.StatusInternalServerError,
+			c.i18n.Ts("globals.messages.errorFetching", "name", "{globals.terms.campaign}", "error", pqErrMsg(err)))
+	}
+	return r.Gone, r.Own, nil
+}
+
 // teamNameMax keeps the tag ("팀:" + name) within the 100 characters of roles.axm_team_tag.
 const teamNameMax = 90
 

@@ -952,7 +952,7 @@ func TestListsGetAllDoesNotManageOtherTeamsCampaigns(t *testing.T) {
 		}
 	}
 	// The delete by IDs, by query and "all" has the same reach.
-	deleted, err := e.core.DeleteCampaignsGuarded([]int{mixed, campA, campB}, "", true, false, []int{e.aList, e.bothList})
+	deleted, err := e.core.DeleteCampaignsGuarded([]int{mixed, campA, campB}, "", true, false, []int{e.aList, e.bothList}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1015,6 +1015,125 @@ func TestListsGetAllDoesNotManageOtherTeamsCampaigns(t *testing.T) {
 	}
 	if all, _ := campaignWriteLists(e.as(both)); !all {
 		t.Fatal("lists:manage_all writes everywhere")
+	}
+}
+
+// LST-96: a campaign whose receiving lists are all deleted has no list of the member's, so the
+// strict write rule (axm-campaign-lists-within) refused its own team's members everything
+// (AXIOM #155). It is the member's when each deleted list was a list of the member's own team
+// (the list trash kept the list role rows), and nobody else's.
+func TestCampaignWithAllListsDeletedStaysWithItsTeam(t *testing.T) {
+	e := newAuditEnv(t)
+	camp := func(name string, lists ...int) int {
+		var id int
+		e.get(&id, `INSERT INTO campaigns(uuid,name,subject,from_email,body,messenger,send_at) VALUES(gen_random_uuid(),$1,'S','test@example.invalid','b','email',NOW() + INTERVAL '1 day') RETURNING id`, name)
+		for _, l := range lists {
+			e.db.MustExec(`INSERT INTO campaign_lists(campaign_id,list_id,list_name) SELECT $1, id, name FROM lists WHERE id = $2`, id, l)
+		}
+		return id
+	}
+	manage := func(user, c int) (int, string) {
+		var msg string
+		h := func(ctx echo.Context) error {
+			err := e.a.checkCampaignPerm(auth.PermTypeManage, getID(ctx), ctx)
+			if he, ok := err.(*echo.HTTPError); ok {
+				msg = fmt.Sprint(he.Message)
+			}
+			return err
+		}
+		code, _ := e.call(h, e.as(user), "PUT", "/x", itoa(c), "")
+		return code, msg
+	}
+	campA, campB, campMixed, campBoth := camp("A", e.aList), camp("B", e.bList), camp("A and B", e.aList, e.bList), camp("Both", e.bothList)
+	campLive := camp("A and Plain", e.aList, e.plainList)
+	for _, l := range []int{e.aList, e.bList, e.bothList} { // plainList stays: campLive has a live list
+		if code, _ := e.trash(l, e.superAdmin); code != 200 {
+			t.Fatalf("trash list %d: %d", l, code)
+		}
+	}
+
+	// The own team's member keeps the campaign; another team's member does not; a campaign of
+	// two teams' lists is neither's; a list that both teams owned is both's.
+	for _, c := range []struct {
+		name         string
+		id           int
+		ua, ub, plain int
+	}{
+		{"team 1", campA, 200, 403, 200}, // plain: a list role that had the list by hand
+		{"team 2", campB, 403, 200, 403},
+		{"both teams' lists", campMixed, 403, 403, 403},
+		{"a list of both teams", campBoth, 200, 200, 403},
+	} {
+		for who, want := range map[string]struct{ u, code int }{"ua": {e.ua, c.ua}, "ub": {e.ub, c.ub}, "plain": {e.plain, c.plain}} {
+			if code, _ := manage(want.u, c.id); code != want.code {
+				t.Fatalf("%s, %s: %d, want %d", c.name, who, code, want.code)
+			}
+		}
+	}
+	// The refusal says why, not "permission denied".
+	if _, msg := manage(e.ub, campA); !strings.Contains(msg, "listsGone.denied") {
+		t.Fatalf("the refusal: %q", msg)
+	}
+	// A refusal for a campaign that still has a list stays the permission message.
+	if _, msg := manage(e.ub, campLive); strings.Contains(msg, "listsGone") {
+		t.Fatalf("a campaign with a live list: %q", msg)
+	}
+	// The blanket rights are as before.
+	if code, _ := manage(e.superAdmin, campA); code != 200 {
+		t.Fatalf("super admin: %d", code)
+	}
+	// Reading is not changed by this.
+	if code := func() int {
+		h := func(ctx echo.Context) error { return e.a.checkCampaignPerm(auth.PermTypeGet, getID(ctx), ctx) }
+		code, _ := e.call(h, e.as(e.ub), "GET", "/x", itoa(campA), "")
+		return code
+	}(); code != http.StatusForbidden {
+		t.Fatalf("a member without a reading right: %d", code)
+	}
+
+	// The delete by IDs reaches the same campaigns.
+	team1 := []int{e.team1}
+	got, err := e.core.DeleteCampaignsGuarded([]int{campA, campB, campMixed, campBoth}, "", true, false, nil, team1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, d := range got {
+		ids = append(ids, itoa(d.ID))
+	}
+	if !sameSet(ids, []string{itoa(campA), itoa(campBoth)}) {
+		t.Fatalf("team 1 deletes %v, want its own two", ids)
+	}
+
+	// Scheduling or starting such a campaign is refused with the cause, and nothing changes.
+	for _, st := range []string{models.CampaignStatusScheduled, models.CampaignStatusRunning} {
+		_, err := e.core.UpdateCampaignStatus(campB, st, "", "", false)
+		he, ok := err.(*echo.HTTPError)
+		if !ok || he.Code != http.StatusBadRequest || !strings.Contains(fmt.Sprint(he.Message), "listsGone") {
+			t.Fatalf("%s a campaign with no list: %v", st, err)
+		}
+	}
+	var status string
+	e.get(&status, `SELECT status FROM campaigns WHERE id = $1`, campB)
+	if status != "draft" {
+		t.Fatalf("status after the refusals: %s", status)
+	}
+
+	// Without the trash row (purged) nobody of the team has a claim; the restore gives it back.
+	e.db.MustExec(`DELETE FROM axm_deleted_lists WHERE list_id = $1`, e.bList)
+	if code, _ := manage(e.ub, campB); code != http.StatusForbidden {
+		t.Fatalf("a campaign whose lists left the trash: %d", code)
+	}
+	if code, _ := manage(e.superAdmin, campB); code != 200 {
+		t.Fatalf("super admin, trash purged: %d", code)
+	}
+	if code, _ := e.restore(e.aList, e.superAdmin); code != 200 {
+		t.Fatalf("restore: %d", code)
+	}
+	var live int
+	e.get(&live, `SELECT COUNT(*) FROM campaign_lists WHERE campaign_id = $1 AND list_id = $2`, campMixed, e.aList)
+	if live != 1 {
+		t.Fatalf("the restore gives the list back to the campaign: %d", live)
 	}
 }
 

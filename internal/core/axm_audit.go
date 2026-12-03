@@ -142,7 +142,7 @@ const (
 // Two statements in one transaction: the first locks the campaigns (and waits for a
 // transaction that is recording their send records), the second reads what is committed by
 // then and deletes. One statement would decide on the send records of the moment it started.
-func (c *Core) DeleteCampaignsGuarded(ids []int, query string, bulk bool, hasAllPerm bool, permittedLists []int) ([]DeletedCampaign, error) {
+func (c *Core) DeleteCampaignsGuarded(ids []int, query string, bulk bool, hasAllPerm bool, permittedLists, listRoleIDs []int) ([]DeletedCampaign, error) {
 	queryStr := ""
 	if len(ids) == 0 {
 		queryStr = makeSearchString(query)
@@ -160,7 +160,7 @@ func (c *Core) DeleteCampaignsGuarded(ids []int, query string, bulk bool, hasAll
 	defer tx.Rollback()
 
 	locked := []int{}
-	if err := tx.Stmtx(c.q.AxmLockCampaignsToDelete).Select(&locked, pq.Array(ids), queryStr, hasAllPerm, pq.Array(permittedLists)); err != nil {
+	if err := tx.Stmtx(c.q.AxmLockCampaignsToDelete).Select(&locked, pq.Array(ids), queryStr, hasAllPerm, pq.Array(permittedLists), pq.Array(listRoleIDs)); err != nil {
 		return fail(err)
 	}
 	out := []DeletedCampaign{}

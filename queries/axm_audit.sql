@@ -54,6 +54,17 @@ AND (
         EXISTS (SELECT 1 FROM campaign_lists WHERE campaign_id = c.id AND list_id = ANY($4::INT[]))
         AND NOT EXISTS (SELECT 1 FROM campaign_lists WHERE campaign_id = c.id AND list_id IS NOT NULL AND NOT (list_id = ANY($4::INT[])))
     )
+    -- LST-96: a campaign whose lists are all deleted is the user's when every one of them was
+    -- a list of the user's own list role ($5), by the list trash (axm-campaign-gone-lists).
+    OR (
+        EXISTS (SELECT 1 FROM campaign_lists WHERE campaign_id = c.id)
+        AND NOT EXISTS (SELECT 1 FROM campaign_lists cl WHERE cl.campaign_id = c.id AND (cl.list_id IS NOT NULL OR NOT EXISTS (
+            SELECT 1 FROM axm_deleted_lists d, JSONB_ARRAY_ELEMENTS(d.roles) r
+            WHERE d.campaign_links @> ARRAY[cl.id::INT]
+                AND (r->>'parent_id')::INT = ANY($5::INT[])
+                AND EXISTS (SELECT 1 FROM JSONB_ARRAY_ELEMENTS_TEXT(r->'permissions') p WHERE p IN ('list:get', 'list:manage'))
+        )))
+    )
 )
 ORDER BY c.id
 FOR UPDATE OF c;
