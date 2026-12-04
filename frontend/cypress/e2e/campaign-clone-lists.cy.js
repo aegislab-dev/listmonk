@@ -271,6 +271,39 @@ describe('Clone window: the copy picks its own lists', () => {
     cy.get('.list-selector .autocomplete .dropdown-content').should('have.css', 'max-height', '340px');
   });
 
+  it('shows the day each list was made beside its name in the picker (LST-100)', () => {
+    cy.loginAndVisit('/admin/campaigns/new');
+    cy.get('.list-selector input').click();
+    cy.get('.list-selector .autocomplete a.dropdown-item').first().find('[data-cy=list-option-day]')
+      .invoke('text').should('match', /^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('offers the newest list first, with its day, in the list role window (LST-100)', () => {
+    cy.loginAndVisit('/admin/users/roles/lists');
+    cy.get('[data-cy=btn-new]').click();
+    cy.get('.modal select[name=list] option').first().invoke('text').then((text) => {
+      expect(text.trim()).to.match(new RegExp(`^${listName('New')} · \\d{4}-\\d{2}-\\d{2}$`));
+    });
+    cy.get('.modal select[name=list] option:selected').should('contain', listName('New'));
+  });
+
+  it('reads the lists again when the import screen opens from inside the app (LST-100)', () => {
+    const name = `Clone fresh import ${stamp}`;
+    cy.loginAndVisit('/admin/campaigns');
+    cy.request('POST', '/api/lists', {
+      name, type: 'private', optin: 'single', no_team: true,
+    });
+    cy.intercept('GET', '/api/lists?*minimal=true*').as('importLists');
+    // An in-app move (as a click on the menu would make): the store is not loaded again by a page load.
+    cy.get('.campaigns').first().then(($el) => {
+      // eslint-disable-next-line no-underscore-dangle
+      $el[0].__vue__.$router.push({ name: 'import' }).catch(() => {});
+    });
+    cy.wait('@importLists');
+    cy.get('.list-selector input').click();
+    cy.get('.list-selector .autocomplete a.dropdown-item').first().should('contain', name);
+  });
+
   it('reads the lists again when the campaign page opens from inside the app', () => {
     const name = `Clone fresh ${stamp}`;
     cy.loginAndVisit('/admin/campaigns');

@@ -19,8 +19,13 @@
         :disabled="all.length === 0 || $props.disabled" :keep-first="true" :clear-on-select="true" :open-on-focus="true"
         :data="filteredLists" :max-height="maxHeight" @select="selectList" field="name">
         <template #default="props">
-          {{ props.option.name }}
-          <b-tag v-if="props.option.axmFilter" size="is-small" type="is-info is-light">{{ $t('lists.dynamic.dynamic') }}</b-tag>
+          <span class="list-option" :data-id="props.option.id">
+            <span class="list-option-name">
+              {{ props.option.name }}
+              <b-tag v-if="props.option.axmFilter" size="is-small" type="is-info is-light">{{ $t('lists.dynamic.dynamic') }}</b-tag>
+            </span>
+            <small class="list-option-day" data-cy="list-option-day">{{ dayOf(props.option) }}</small>
+          </span>
         </template>
       </b-autocomplete>
     </b-field>
@@ -29,7 +34,7 @@
 
 <script>
 import Vue from 'vue';
-import newestFirst from '../lib/list-order';
+import newestFirst, { createdDay } from '../lib/list-order';
 
 export default {
   name: 'ListSelector',
@@ -43,6 +48,9 @@ export default {
     // Buefy's default is 200px (about 5 lists). The windows that open the list upwards inside a
     // modal pass a smaller one so the box is not cut off by the window.
     maxHeight: { type: Number, default: 340 },
+    // Read the lists again when the picker opens: one made in another tab, or just before
+    // this screen, is not in the store loaded at app start.
+    refresh: Boolean,
     classes: {
       type: Array,
       default: () => [],
@@ -65,6 +73,8 @@ export default {
   },
 
   methods: {
+    dayOf: createdDay,
+
     selectList(l) {
       if (!l) {
         return;
@@ -89,17 +99,22 @@ export default {
   },
 
   computed: {
+    // All the lists, newest first. Sorted once per change of the lists, not on every keystroke:
+    // filtering keeps the order.
+    sortedAll() {
+      return newestFirst(this.$props.all);
+    },
+
     // Return the list of unselected lists.
     filteredLists() {
-      // Get a map of IDs of the user subscriptions. eg: {1: true, 2: true};
-      const subIDs = this.selectedItems.reduce((obj, item) => ({ ...obj, [item.id]: true }), {});
+      const subIDs = new Set(this.selectedItems.map((l) => l.id));
 
       // Filter lists from the global lists whose IDs are not in the user's
       // subscribed ist.
       const q = this.query.toLowerCase();
-      const found = newestFirst(this.$props.all.filter(
-        (l) => (!(l.id in subIDs) && l.name.toLowerCase().indexOf(q) >= 0),
-      ));
+      const found = this.sortedAll.filter(
+        (l) => (!subIDs.has(l.id) && l.name.toLowerCase().indexOf(q) >= 0),
+      );
 
       // The first match is picked by Enter (keep-first): a list named exactly as typed comes
       // before newer lists that only contain the text.
@@ -121,9 +136,18 @@ export default {
   },
 
   mounted() {
+    if (this.refresh) {
+      this.$api.getLists({ minimal: true, per_page: 'all', status: 'active' }).catch(() => {});
+    }
     if (this.selected) {
       this.selectedItems = JSON.parse(JSON.stringify(this.selected));
     }
   },
 };
 </script>
+
+<style scoped>
+.list-option { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.list-option-name { min-width: 0; overflow-wrap: anywhere; }
+.list-option-day { flex: none; color: #8a8f98; font-variant-numeric: tabular-nums; }
+</style>

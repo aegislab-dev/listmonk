@@ -28,7 +28,7 @@
                   :disabled="disabled || filteredLists.length < 1" expanded class="mb-3">
                   <template v-for="l in filteredLists">
                     <option :value="l.id" :key="l.id">
-                      {{ l.name }}
+                      {{ l.name }}{{ createdDay(l) ? ` · ${createdDay(l)}` : '' }}
                     </option>
                   </template>
                 </b-select>
@@ -126,6 +126,7 @@
 import Vue from 'vue';
 import { mapState } from 'vuex';
 import CopyText from '../components/CopyText.vue';
+import newestFirst, { createdDay } from '../lib/list-order';
 
 export default Vue.extend({
   name: 'RoleForm',
@@ -155,6 +156,8 @@ export default Vue.extend({
   },
 
   methods: {
+    createdDay,
+
     onAddListPerm() {
       const list = this.lists.results.find((l) => l.id === this.form.curList);
       this.form.lists.push({ id: list.id, name: list.name, permissions: ['list:get', 'list:manage'] });
@@ -246,7 +249,7 @@ export default Vue.extend({
       }
 
       const subIDs = this.form.lists.reduce((obj, item) => ({ ...obj, [item.id]: true }), {});
-      return this.lists.results.filter((l) => (!(l.id in subIDs)));
+      return newestFirst(this.lists.results.filter((l) => (!(l.id in subIDs))));
     },
 
   },
@@ -280,6 +283,18 @@ export default Vue.extend({
       }
       this.$refs.focus.focus();
     });
+
+    // A list made in another tab, or just before this window, is not in the store loaded at app
+    // start: read the lists again and, if nothing was chosen meanwhile, offer the newest.
+    if (this.type === 'list') {
+      const offered = () => (this.filteredLists.length > 0 ? this.filteredLists[0].id : null);
+      const first = offered();
+      this.$api.getLists({ minimal: true, per_page: 'all', status: 'active' }).then(() => {
+        if (this.form.curList === first) {
+          this.form.curList = offered();
+        }
+      }).catch(() => {});
+    }
   },
 });
 </script>
