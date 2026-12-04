@@ -770,6 +770,7 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 		{"-- AXM recent-send counts after subscriber deletion (LST-65). Keep the DDL identical to V6_2_1_axm_23.", "-- End of AXM recent-send counts after subscriber deletion.", "v6.2.1-axm.23.go"},
 		{"-- AXM recent-send audience on resume (LST-65). Keep this block identical to V6_2_1_axm_24.", "-- End of AXM recent-send audience on resume.", "v6.2.1-axm.24.go"},
 		{"-- AXM delivered audience after subscriber deletion (LST-65). Keep this block identical to V6_2_1_axm_25.", "-- End of AXM delivered audience after subscriber deletion.", "v6.2.1-axm.25.go"},
+		{"-- AXM dynamic list picks (LST-101). Keep this block identical to V6_2_1_axm_26.", "-- End of AXM dynamic list picks.", "v6.2.1-axm.26.go"},
 	} {
 		raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../migrations", b.migration))
 		if err != nil {
@@ -807,10 +808,11 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 	before := defs()
 	// 42: 26 on the base (with LST-56's .16), and axm_followup_reaches_otherwise, axm_followup_judge,
 	// axm_followup_reaction, axm_followup_recipients, axm_followup_to_send and axm_followup_recount
-	// (LST-47, .17), three functions for LST-67 and seven for LST-65.
-	if len(before) != 42 {
-		t.Fatalf("expected 42 axm functions, got %d", len(before))
+	// (LST-47, .17), three functions for LST-67, seven for LST-65 and axm_pinned_members (LST-101, .26).
+	if len(before) != 43 {
+		t.Fatalf("expected 43 axm functions, got %d", len(before))
 	}
+	db.MustExec(`DROP FUNCTION axm_pinned_members(INT, INT, INT, INT); DROP TABLE axm_deleted_list_picks; DROP TABLE axm_dynamic_picks`)
 	db.MustExec(`DROP TRIGGER axm_count_removed_campaign_sends ON axm_campaign_sends;
 		DROP TRIGGER axm_lock_send_campaigns_on_subscriber_delete ON subscribers;
 		DROP FUNCTION axm_count_removed_campaign_sends();
@@ -891,6 +893,9 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := migrations.V6_2_1_axm_25(db, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := migrations.V6_2_1_axm_26(db, nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

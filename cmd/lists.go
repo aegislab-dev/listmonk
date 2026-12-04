@@ -125,10 +125,14 @@ func (a *App) CreateList(c echo.Context) error {
 		return err
 	}
 	a.refreshTeamUsers()
-	a.audit(c, auditListCreate, auditTarget{auditTargetList, out.ID, out.Name}, auditNoCount, map[string]any{
+	detail := map[string]any{
 		"type": out.Type, "optin": out.Optin, "status": out.Status, "dynamic": out.AxmFilter != nil,
 		"teams": teamNames(out.Tags),
-	})
+	}
+	if p := pickAuditChange(nil, out.AxmFilter); p != nil {
+		detail["pick"] = p
+	}
+	a.audit(c, auditListCreate, auditTarget{auditTargetList, out.ID, out.Name}, auditNoCount, detail)
 
 	return c.JSON(http.StatusOK, okResp{out})
 }
@@ -298,6 +302,9 @@ func (a *App) auditListUpdate(c echo.Context, old, now models.List) {
 	if (old.AxmFilter == nil) != (now.AxmFilter == nil) ||
 		(old.AxmFilter != nil && now.AxmFilter != nil && string(*old.AxmFilter) != string(*now.AxmFilter)) {
 		changed["rule"] = true
+	}
+	if p := pickAuditChange(old.AxmFilter, now.AxmFilter); p != nil {
+		changed["pick"] = p
 	}
 	if len(changed) > 0 {
 		a.audit(c, auditListUpdate, target, auditNoCount, map[string]any{"changed": changed})

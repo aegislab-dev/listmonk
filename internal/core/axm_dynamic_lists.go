@@ -58,6 +58,10 @@ type DynamicFilter struct {
 	// Exclude is only in version 2 rules.
 	Exclude    *DynamicExclude    `json:"exclude,omitempty"`
 	Conditions []DynamicCondition `json:"conditions"`
+	// Pick is the size limit (LST-101): the list keeps a random pick of N of the people the
+	// rule matches. The rule functions in the DB read only version, base, match, exclude and
+	// conditions, so this key changes nothing they return.
+	Pick *DynamicPick `json:"pick,omitempty"`
 }
 
 // DynamicExclude names the ordinary lists whose subscribers a rule leaves out, whatever
@@ -134,6 +138,14 @@ func ValidateDynamicFilter(raw []byte) (DynamicFilter, error) {
 	}
 	if f.Match != "all" && f.Match != "any" {
 		return f, fmt.Errorf("invalid match")
+	}
+	if f.Pick != nil {
+		if f.Pick.N < 1 || f.Pick.N > DynamicPickMax {
+			return f, fmt.Errorf("the people limit must be 1–%d", DynamicPickMax)
+		}
+		if f.Pick.Seed < 0 || f.Pick.Matched < 0 || f.Pick.Picked < 0 {
+			return f, fmt.Errorf("invalid pick")
+		}
 	}
 	switch f.Base.Type {
 	case "all":
@@ -341,6 +353,7 @@ func (f DynamicFilter) notNumberFilter() *DynamicFilter {
 
 // DynamicPreview shows how a filter selects subscribers before it is saved.
 type DynamicPreview struct {
+	// Count is the people the list would have: with a size limit, the pick.
 	Count int `json:"count"`
 	// NotNumber counts subscribers of the base that number conditions skip because their
 	// value is present but is not a number.
@@ -348,6 +361,15 @@ type DynamicPreview struct {
 	Excluded  DynamicExcluded `json:"excluded"`
 	// Sample is nil when the caller may not read subscribers.
 	Sample []DynamicSample `json:"sample"`
+
+	// With a size limit (LST-101): the people the rule matches, how many are picked, the seed
+	// and fingerprint of this pick (to send back with the save), or the state of the pick a
+	// saved list already has.
+	Matched     int               `json:"matched,omitempty"`
+	Picked      int               `json:"picked,omitempty"`
+	Seed        int64             `json:"seed,omitempty"`
+	Fingerprint string            `json:"fingerprint,omitempty"`
+	PickState   *DynamicPickState `json:"pick_state,omitempty"`
 }
 
 // DynamicExcluded counts subscribers the conditions match but the list leaves out.
@@ -371,6 +393,12 @@ type DynamicSample struct {
 // sampleSize is positive, returns the first members by ID. Every number goes through
 // axm_filter_match(), so the preview follows the rule that list counts and campaigns use.
 func (c *Core) PreviewDynamicFilter(f DynamicFilter, listID, sampleSize int) (DynamicPreview, error) {
+	return c.previewDynamic(f, listID, sampleSize, 0)
+}
+
+// previewDynamic is PreviewDynamicFilter; a positive seed draws the pick of f.Pick with it
+// (the matched count then comes from the draw, which scans the rule once).
+func (c *Core) previewDynamic(f DynamicFilter, listID, sampleSize int, seed int64) (DynamicPreview, error) {
 	var (
 		out DynamicPreview
 		id  any
@@ -385,11 +413,17 @@ func (c *Core) PreviewDynamicFilter(f DynamicFilter, listID, sampleSize int) (Dy
 	type previewJob func(ctx context.Context, use func(*sqlx.Stmt) *sqlx.Stmt) error
 	jobs := []previewJob{
 		func(ctx context.Context, use func(*sqlx.Stmt) *sqlx.Stmt) error {
-			return use(c.q.AxmPreviewDynamicFilter).GetContext(ctx, &out.Count, string(raw), id)
-		},
-		func(ctx context.Context, use func(*sqlx.Stmt) *sqlx.Stmt) error {
 			return use(c.q.AxmPreviewDynamicExcluded).GetContext(ctx, &out.Excluded, string(raw), id)
 		},
+	}
+	if seed > 0 && f.Pick != nil {
+		jobs = append(jobs, func(ctx context.Context, use func(*sqlx.Stmt) *sqlx.Stmt) error {
+			return c.previewPick(ctx, use, f, string(raw), id, seed, sampleSize, &out)
+		})
+	} else {
+		jobs = append(jobs, func(ctx context.Context, use func(*sqlx.Stmt) *sqlx.Stmt) error {
+			return use(c.q.AxmPreviewDynamicFilter).GetContext(ctx, &out.Count, string(raw), id)
+		})
 	}
 	if nf := f.notNumberFilter(); nf != nil {
 		jobs = append(jobs, func(ctx context.Context, use func(*sqlx.Stmt) *sqlx.Stmt) error {
@@ -400,30 +434,13 @@ func (c *Core) PreviewDynamicFilter(f DynamicFilter, listID, sampleSize int) (Dy
 			return use(c.q.AxmPreviewDynamicFilter).GetContext(ctx, &out.NotNumber, string(raw), id)
 		})
 	}
-	if sampleSize > 0 {
+	if sampleSize > 0 && seed == 0 {
 		jobs = append(jobs, func(ctx context.Context, use func(*sqlx.Stmt) *sqlx.Stmt) error {
-			var rows []struct {
-				ID      int            `db:"id"`
-				Email   string         `db:"email"`
-				Name    string         `db:"name"`
-				Attribs types.JSONText `db:"attribs"`
-			}
+			var rows []dynamicSampleRow
 			if err := use(c.q.AxmPreviewDynamicSample).SelectContext(ctx, &rows, string(raw), id, sampleSize); err != nil {
 				return err
 			}
-			out.Sample = make([]DynamicSample, 0, len(rows))
-			for _, r := range rows {
-				all := map[string]json.RawMessage{}
-				// Attributes that are not a JSON object simply have no values to show.
-				_ = json.Unmarshal(r.Attribs, &all)
-				shown := map[string]json.RawMessage{}
-				for _, cond := range f.Conditions {
-					if v, ok := all[cond.Key]; ok {
-						shown[cond.Key] = v
-					}
-				}
-				out.Sample = append(out.Sample, DynamicSample{ID: r.ID, Email: r.Email, Name: r.Name, Attribs: shown})
-			}
+			out.Sample = shapeDynamicSample(rows, f)
 			return nil
 		})
 	}

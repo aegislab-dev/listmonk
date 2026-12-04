@@ -5,6 +5,17 @@ import "github.com/jmoiron/sqlx"
 // Queries contains all prepared SQL queries.
 type Queries struct {
 	AxmGetDynamicListIDs      *sqlx.Stmt `query:"axm-get-dynamic-list-ids"`
+	AxmPickDynamic            *sqlx.Stmt `query:"axm-pick-dynamic"`
+	AxmPickSample             *sqlx.Stmt `query:"axm-pick-sample"`
+	AxmPickState              *sqlx.Stmt `query:"axm-pick-state"`
+	AxmPickCurrentSample      *sqlx.Stmt `query:"axm-pick-current-sample"`
+	AxmPickLockList           *sqlx.Stmt `query:"axm-pick-lock-list"`
+	AxmPickOldFilter          *sqlx.Stmt `query:"axm-pick-old-filter"`
+	AxmPickClear              *sqlx.Stmt `query:"axm-pick-clear"`
+	AxmPickInsert             *sqlx.Stmt `query:"axm-pick-insert"`
+	AxmTrashSavePicks         *sqlx.Stmt `query:"axm-trash-save-picks"`
+	AxmTrashClearPicks        *sqlx.Stmt `query:"axm-trash-clear-picks"`
+	AxmTrashRestorePicks      *sqlx.Stmt `query:"axm-trash-restore-picks"`
 	AxmDynamicListCounts      *sqlx.Stmt `query:"axm-dynamic-list-counts"`
 	AxmPreviewDynamicFilter   *sqlx.Stmt `query:"axm-preview-dynamic-filter"`
 	AxmPreviewDynamicSample   *sqlx.Stmt `query:"axm-preview-dynamic-sample"`

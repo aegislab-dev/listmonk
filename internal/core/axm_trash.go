@@ -101,6 +101,13 @@ func (c *Core) TrashLists(ids []int, actor TrashActor) ([]models.TrashedList, er
 	if _, err := tx.Stmtx(c.q.AxmTrashSaveSubs).Exec(pq.Array(saved)); err != nil {
 		return nil, c.trashErr("copying subscriptions to the trash", err)
 	}
+	// The picks of dynamic lists with a size limit (LST-101) go with them.
+	if _, err := tx.Stmtx(c.q.AxmTrashClearPicks).Exec(pq.Array(saved)); err != nil {
+		return nil, c.trashErr("clearing the trash of picks", err)
+	}
+	if _, err := tx.Stmtx(c.q.AxmTrashSavePicks).Exec(pq.Array(saved)); err != nil {
+		return nil, c.trashErr("copying picks to the trash", err)
+	}
 
 	// The unchanged delete query, by the IDs that were copied.
 	if _, err := tx.Stmtx(c.q.DeleteLists).Exec(pq.Array(saved), "", true, pq.Array([]int{})); err != nil {
@@ -206,6 +213,9 @@ func (c *Core) RestoreList(id int) (models.RestoredList, error) {
 		return models.RestoredList{}, c.restoreErr(err)
 	}
 	subs, _ := res.RowsAffected()
+	if _, err := tx.Stmtx(c.q.AxmTrashRestorePicks).Exec(id); err != nil {
+		return models.RestoredList{}, c.restoreErr(err)
+	}
 
 	res, err = tx.Stmtx(c.q.AxmTrashRestoreCamps).Exec(id, row.CampaignLinks)
 	if err != nil {

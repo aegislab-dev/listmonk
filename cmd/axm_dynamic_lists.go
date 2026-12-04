@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/jmoiron/sqlx/types"
 	"github.com/knadh/listmonk/internal/auth"
 	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/models"
@@ -58,6 +59,10 @@ func (a *App) PreviewDynamicList(c echo.Context) error {
 	var req struct {
 		Filter json.RawMessage `json:"filter"`
 		ListID int             `json:"list_id"`
+		// Seed repeats the draw of a pick (a size limit); zero draws a new one. Redraw asks for
+		// a new draw of a saved list whose pick is unchanged.
+		Seed   int64 `json:"seed"`
+		Redraw bool  `json:"redraw"`
 	}
 	if err := c.Bind(&req); err != nil {
 		return err
@@ -94,7 +99,16 @@ func (a *App) PreviewDynamicList(c echo.Context) error {
 	if canSampleDynamic(user, f) {
 		sampleSize = dynamicSampleSize
 	}
-	out, err := a.core.PreviewDynamicFilter(f, req.ListID, sampleSize)
+	if req.Seed < 0 || req.Seed > 2147483647 {
+		return echo.NewHTTPError(http.StatusBadRequest, "Invalid seed")
+	}
+	var out core.DynamicPreview
+	if f.Pick != nil {
+		// No transaction is held while the draw runs; the save draws again inside its own.
+		out, err = a.core.PreviewDynamicPick(f, req.ListID, sampleSize, core.PickPreviewOptions{Seed: req.Seed, Redraw: req.Redraw})
+	} else {
+		out, err = a.core.PreviewDynamicFilter(f, req.ListID, sampleSize)
+	}
 	if err != nil {
 		a.log.Printf("dynamic list preview: %v", err)
 		status, key := dynamicPreviewFailure(err)
@@ -129,4 +143,32 @@ func (a *App) rejectDynamicTargets(ids []int) error {
 		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("lists.dynamic.invalidTarget"))
 	}
 	return nil
+}
+
+// pickOf reads the size limit out of a stored rule, nil without one.
+func pickOf(raw *types.JSONText) *core.DynamicPick {
+	if raw == nil {
+		return nil
+	}
+	f, err := core.ValidateDynamicFilter(*raw)
+	if err != nil {
+		return nil
+	}
+	return f.Pick
+}
+
+// pickAuditChange describes what a save did to a list's size limit for the audit log: the
+// limit, whether it drew again and how many people matched and were picked. It never holds
+// the IDs of the picked people. nil when the limit is the same as before.
+func pickAuditChange(old, now *types.JSONText) map[string]any {
+	o, n := pickOf(old), pickOf(now)
+	switch {
+	case o == nil && n == nil:
+		return nil
+	case n == nil:
+		return map[string]any{"removed": true}
+	case o != nil && o.N == n.N && o.At == n.At:
+		return nil
+	}
+	return map[string]any{"n": n.N, "redraw": o == nil || o.At != n.At, "matched": n.Matched, "picked": n.Picked}
 }

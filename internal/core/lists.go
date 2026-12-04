@@ -176,6 +176,14 @@ func (c *Core) CreateList(l models.List) (models.List, error) {
 		return models.List{}, err
 	}
 
+	// A dynamic list with a size limit draws its people inside the insert (LST-101).
+	if l.AxmFilter != nil {
+		if f, _ := ValidateDynamicFilter(*l.AxmFilter); f.Pick != nil {
+			l.UUID = uu.String()
+			return c.createListPick(l, f)
+		}
+	}
+
 	// Insert and read ID.
 	var newID int
 	l.UUID = uu.String()
@@ -212,6 +220,12 @@ func (c *Core) UpdateList(id int, l models.List) (models.List, error) {
 	// An empty preset keeps the one the list has.
 	if l.AxmPreset != "" && !c.ValidColumnPreset(l.AxmPreset) {
 		return models.List{}, echo.NewHTTPError(http.StatusBadRequest, c.i18n.T("lists.preset.invalid"))
+	}
+	// A list that has, or had, a size limit saves in one transaction with its picks (LST-101).
+	if old.AxmFilter != nil && l.AxmFilter != nil {
+		if f, _ := ValidateDynamicFilter(*l.AxmFilter); f.Pick != nil || isPickFilter(old.AxmFilter) {
+			return c.updateListPick(id, l, f)
+		}
 	}
 	res, err := c.q.UpdateList.Exec(id, l.Name, l.Type, l.Optin, l.Status, pq.StringArray(normalizeTags(l.Tags)), l.Description, l.AxmFilter, l.AxmPreset)
 	if err != nil {

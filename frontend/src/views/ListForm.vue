@@ -79,7 +79,8 @@
           </b-select>
         </b-field>
 
-        <dynamic-list-filter v-if="composition === 'dynamic'" v-model="filter" :list-id="data.id || 0" />
+        <dynamic-list-filter v-if="composition === 'dynamic'" ref="dynamicFilter" v-model="filter" :list-id="data.id || 0"
+          :saved-pick="(data.axmFilter && data.axmFilter.pick) || null" />
         <p v-if="filterError" role="alert" class="help is-danger">{{ filterError }}</p>
         <!-- Shown only when there is a choice to make: with one preset every list has it. -->
         <b-field v-if="!forImport && presets.length > 1" :label="$t('lists.preset.label')" label-position="on-border"
@@ -285,6 +286,8 @@ export default Vue.extend({
         ...(noTeam ? { no_team: true } : {}),
         axm_filter: this.composition === 'dynamic' ? formToFilter(this.filter) : null,
         axm_preset: this.preset,
+        // With a size limit: the seed and fingerprint of the check the save must match (LST-101).
+        ...(this.composition === 'dynamic' && this.$refs.dynamicFilter ? this.$refs.dynamicFilter.pickPayload() : {}),
       };
     },
     onSubmit() {
@@ -292,6 +295,11 @@ export default Vue.extend({
       if (this.composition === 'dynamic') {
         const error = validateDynamicForm(this.filter);
         if (error) { this.filterError = this.$t(`lists.dynamic.${error}`); return; }
+        // A limit that needs a new draw is saved only after the check shows the people it picks.
+        if (this.$refs.dynamicFilter && !this.$refs.dynamicFilter.pickReady) {
+          this.filterError = this.$t('lists.dynamic.pick.need');
+          return;
+        }
       }
       if (this.isEditing) {
         this.updateList();
@@ -307,7 +315,7 @@ export default Vue.extend({
         this.$emit('finished', data);
         this.$parent.close();
         this.$utils.toast(this.$t('globals.messages.created', { name: data.name }));
-      });
+      }).catch((e) => this.pickRefused(e));
     },
 
     updateList() {
@@ -315,7 +323,15 @@ export default Vue.extend({
         this.$emit('finished');
         this.$parent.close();
         this.$utils.toast(this.$t('globals.messages.updated', { name: data.name }));
-      });
+      }).catch((e) => this.pickRefused(e));
+    },
+
+    // The server drew another pick than the check showed (409): ask for a new check.
+    pickRefused(e) {
+      if (e && e.response && e.response.status === 409 && this.$refs.dynamicFilter
+        && e.response.data && e.response.data.message === this.$t('lists.dynamic.pick.changed')) {
+        this.$refs.dynamicFilter.markPickChanged();
+      }
     },
   },
 
