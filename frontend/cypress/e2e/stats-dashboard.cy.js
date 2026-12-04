@@ -1344,6 +1344,33 @@ describe('Subscribers per country (fixed answers)', () => {
     cy.get('[data-cy=countries-sum]').should('contain', '4,000');
   });
 
+  // The choices answer after a deleted list arrives late: a pick made meanwhile must stay.
+  it('keeps the scope picked while the choices are refreshed after a deleted list', () => {
+    stub();
+    let choicesCalls = 0;
+    cy.intercept('GET', '/api/dashboard/countries/lists', (req) => {
+      choicesCalls += 1;
+      if (choicesCalls === 1) req.reply({ data: choices });
+      else req.reply({ delay: 1500, body: { data: { overall: true, lists: lists.filter((l) => l.id !== 41) } } });
+    }).as('choices');
+    cy.intercept('GET', /\/api\/dashboard\/countries(\?.*)?$/, (req) => {
+      if (req.query.list_id === '41') req.reply({ statusCode: 404, body: { message: 'gone' } });
+      else req.reply(answerFor(Number(req.query.list_id || 0)));
+    }).as('countries');
+    visitWithFixedClock();
+    open();
+    cy.get('[data-cy=countries-sum]').should('contain', '900,000');
+    cy.get('select[data-cy=countries-scope]').select('41');
+    cy.get('[data-cy=countries-failed]').should('contain', 'no longer exists');
+    cy.get('select[data-cy=countries-scope]').select('all'); // before the refreshed choices are in
+    cy.get('[data-cy=countries-sum]').should('contain', '900,000');
+    cy.get('@choices.all').should('have.length', 2);
+    cy.wait(2000);
+    cy.get('select[data-cy=countries-scope]').should('have.value', 'all');
+    cy.get('[data-cy=countries-sum]').should('contain', '900,000');
+    cy.get('select[data-cy=countries-scope] option').should('not.contain', 'Teaser list');
+  });
+
   it('says it failed, is busy or lost the list, and never shows zeros for that', () => {
     stub();
     let mode = 500;

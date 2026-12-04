@@ -154,20 +154,27 @@ export default {
     },
     listLabel(l) { return l.dynamic ? `${l.name} · ${this.$t('stats.countries.dynamic')}` : l.name; },
     reload() { if (this.choicesFailed || !this.choicesLoaded) this.loadChoices(); else this.load(); },
+    // The scope the choices offer: everybody (when allowed) or a list that is still there.
+    inChoices(scope) {
+      return (scope === 'all' && this.overall) || this.lists.some((l) => l.id === scope);
+    },
     loadChoices(afterMissing = false) {
       if (!afterMissing) this.failure = '';
+      // The scope that was answered with "gone". The choices come later: if the person picked
+      // something else meanwhile, that pick is theirs and stays.
+      const missing = this.scope;
       this.$api.getDashboardCountryLists().then((res) => {
         this.overall = !!res.overall;
         this.lists = res.lists || [];
         this.choicesLoaded = true;
         this.choicesFailed = false;
-        const keep = this.lists.some((l) => l.id === this.scope);
+        const keep = this.inChoices(this.scope);
         if (afterMissing) {
           // The list is gone: say so, and let the person pick another from the new choices.
-          this.scope = keep ? this.scope : '';
+          if (this.scope === missing && !keep) this.scope = '';
           return;
         }
-        if (!((this.scope === 'all' && this.overall) || keep)) {
+        if (!keep) {
           this.scope = this.overall ? 'all' : (this.lists[0] || {}).id;
         }
         if (this.scope == null) return;
