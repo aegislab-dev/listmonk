@@ -67,7 +67,12 @@ const toolbarButton = (label) => {
 
 const major = (w) => String(w.tinymce.majorVersion);
 const editor = () => cy.window().then((w) => w.tinymce.get()[0]);
+// Retries until the assertion holds: after a reload the editor exists a moment before its body is filled.
 const out = () => cy.window().then((w) => w.tinymce.get()[0].getContent());
+const outHas = (...parts) => cy.window().should((w) => {
+  const ed = w.tinymce.get()[0];
+  expect(ed && ed.initialized ? ed.getContent() : '', 'editor').to.contain(parts[0]);
+});
 const noProblems = () => cy.window().then((w) => {
   // 5.10.9 itself warns that the imagetools plugin is deprecated; the license, removed-API and TypeError
   // messages are the ones TinyMCE 7 would give when something is wrong.
@@ -122,7 +127,7 @@ describe('Richtext editor (TinyMCE)', () => {
     }).then(({ body }) => {
       listId = body.data.id;
       cy.request('POST', '/api/subscribers', {
-        email: `rt-${stamp}@example.invalid`, name: 'RT', status: 'enabled', lists: [listId], preconfirm_subscriptions: true,
+        email: `rt-${stamp}@example.invalid.example.net`, name: 'RT', status: 'enabled', lists: [listId], preconfirm_subscriptions: true,
       }).then((r) => { subscriberId = r.body.data.id; });
     });
   });
@@ -200,7 +205,7 @@ describe('Richtext editor (TinyMCE)', () => {
       save().should('contain', 'SAVED-104');
       cy.reload();
       cy.get('.tox-tinymce', { timeout: 20000 }).should('be.visible');
-      out().should('contain', 'SAVED-104');
+      outHas('SAVED-104');
     });
   });
 
@@ -296,7 +301,7 @@ describe('Richtext editor (TinyMCE)', () => {
       cy.get('button[aria-label="Insert HTML"]').click();
       setCode('INS-104');
       cy.get('.modal.is-active .modal-card-foot .is-primary').click();
-      out().should('contain', 'INS-104');
+      outHas('INS-104');
       touch();
       save().should('contain', 'SRC-104').and('contain', 'INS-104');
       stored(id).should('contain', 'INS-104');
@@ -318,7 +323,7 @@ describe('Richtext editor (TinyMCE)', () => {
         open(id);
         readonly();
         noProblems();
-        out().should('contain', 'RO-104');
+        outHas('RO-104');
       });
     });
 
