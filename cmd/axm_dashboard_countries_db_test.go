@@ -282,6 +282,36 @@ func TestCountriesArchivedList(t *testing.T) {
 	}
 }
 
+// Blanks around a code are ignored whatever they are (space, tab, line break); a value of blanks
+// only is no value. A list id the database column cannot hold is bad input, not a server error.
+func TestCountriesBlanksAndIds(t *testing.T) {
+	e := newAuditEnv(t)
+	list := e.pfList("single", "")
+	e.db.MustExec(`INSERT INTO subscribers (uuid, email, name, status, attribs)
+		SELECT gen_random_uuid(), 'blank'||i||'@country.invalid', 'B', 'enabled', a::jsonb
+		FROM (VALUES (1, jsonb_build_object('country', E'\t us\n')::TEXT), (2, jsonb_build_object('country', E'\t\n \r')::TEXT),
+			(3, jsonb_build_object('country', E'\f KR \v')::TEXT), (4, '{"country":"U S"}')) v(i, a)`)
+	e.db.MustExec(`INSERT INTO subscriber_lists (subscriber_id, list_id, status)
+		SELECT id, $1, 'confirmed' FROM subscribers WHERE email LIKE 'blank%@country.invalid'`, list)
+	admin := e.as(e.admin)
+	code, out, raw := e.countries(admin, "?list_id="+itoa(list))
+	got := map[string]int{}
+	for _, r := range out.Rows {
+		got[r.Key] = r.Total
+	}
+	if code != http.StatusOK || got["US"] != 1 || got["KR"] != 1 || got[""] != 1 || got["__invalid__"] != 1 || out.Total != 4 {
+		t.Fatalf("blanks: %d %v %s", code, got, raw)
+	}
+	for _, q := range []string{"?list_id=2147483648", "?list_id=99999999999999999999", "?list_id=abc", "?list_id=-1", "?list_id=1.5"} {
+		if code, _, _ := e.countries(admin, q); code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", q, code)
+		}
+	}
+	if code, _, _ := e.countries(admin, "?list_id=2147483647"); code != http.StatusNotFound {
+		t.Errorf("the largest id: %d, want 404", code)
+	}
+}
+
 // A dynamic list is counted as the list screen counts it: the current members only.
 func TestCountriesDynamicList(t *testing.T) {
 	e := newAuditEnv(t)

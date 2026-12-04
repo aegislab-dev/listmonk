@@ -89,7 +89,9 @@ func (a *App) GetDashboardCountries(c echo.Context) error {
 
 	listID := 0
 	if raw := c.QueryParam("list_id"); raw != "" {
-		n, err := strconv.Atoi(raw)
+		// An id outside the range of the database column is bad input, not a missing list.
+		n64, err := strconv.ParseInt(raw, 10, 32)
+		n := int(n64)
 		if err != nil || n < 0 {
 			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "list_id"))
 		}

@@ -1293,6 +1293,57 @@ describe('Subscribers per country (fixed answers)', () => {
     cy.get('[data-cy=countries-sum]').should('contain', '120,000');
   });
 
+  // The numbers of the list picked before must not stay under the name of the list picked now.
+  it('shows nothing of the earlier list while the picked one is loading', () => {
+    stub();
+    cy.intercept('GET', '/api/dashboard/countries/lists', { data: choices });
+    cy.intercept('GET', /\/api\/dashboard\/countries(\?.*)?$/, (req) => {
+      const id = Number(req.query.list_id || 0);
+      if (id === 9) req.reply({ delay: 2000, body: answerFor(9) });
+      else req.reply(answerFor(id));
+    }).as('countries');
+    visitWithFixedClock();
+    open();
+    cy.get('[data-cy=countries-sum]').should('contain', '900,000');
+    cy.get('select[data-cy=countries-scope]').select('9');
+    cy.get('[data-cy=countries-loading]').should('be.visible');
+    cy.get('[data-cy=countries-sum]').should('not.exist');
+    cy.get('[data-cy=countries-total]').should('not.exist');
+    cy.get('[data-cy=countries-basis]').should('not.exist');
+    cy.get('[data-cy=countries-sum]').should('contain', '4,000');
+  });
+
+  // The list is deleted while the card is open: the answer says so, and nothing is asked in
+  // its place (an empty scope would be everybody's numbers).
+  it('keeps the deleted-list notice when the choices no longer hold the list', () => {
+    stub();
+    let choicesCalls = 0;
+    cy.intercept('GET', '/api/dashboard/countries/lists', (req) => {
+      choicesCalls += 1;
+      req.reply({ data: choicesCalls === 1 ? choices : { overall: true, lists: lists.filter((l) => l.id !== 41) } });
+    }).as('choices');
+    const asked = [];
+    cy.intercept('GET', /\/api\/dashboard\/countries(\?.*)?$/, (req) => {
+      asked.push(req.url);
+      if (req.query.list_id === '41') req.reply({ statusCode: 404, body: { message: 'gone' } });
+      else req.reply(answerFor(Number(req.query.list_id || 0)));
+    }).as('countries');
+    visitWithFixedClock();
+    open();
+    cy.get('[data-cy=countries-sum]').should('contain', '900,000');
+    cy.get('select[data-cy=countries-scope]').select('41');
+    cy.get('[data-cy=countries-failed]').should('contain', 'no longer exists');
+    cy.get('@choices.all').should('have.length', 2);
+    cy.get('select[data-cy=countries-scope] option').should('not.contain', 'Teaser list');
+    cy.wait(600).then(() => {
+      expect(asked.filter((u) => !/list_id=\d+/.test(u)).length, 'asks without a list').to.eq(1); // the first load only
+    });
+    cy.get('[data-cy=countries-failed]').should('contain', 'no longer exists');
+    cy.get('[data-cy=countries-sum]').should('not.exist');
+    cy.get('select[data-cy=countries-scope]').select('9');
+    cy.get('[data-cy=countries-sum]').should('contain', '4,000');
+  });
+
   it('says it failed, is busy or lost the list, and never shows zeros for that', () => {
     stub();
     let mode = 500;

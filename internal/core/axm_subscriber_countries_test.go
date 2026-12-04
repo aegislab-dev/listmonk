@@ -11,8 +11,8 @@ import (
 	"github.com/knadh/listmonk/models"
 )
 
-// A fake clock and a fake count: the cache is tested without a database. Every test also runs
-// under the race detector in CI (go test -race ./internal/core -run Countr).
+// A fake clock and a fake count: the cache is tested without a database. Run them with the race
+// detector when the cache changes: go test -race ./internal/core -run Countr (CI does not do it).
 
 type fakeCountries struct {
 	cache *countryCache

@@ -142,7 +142,8 @@ export default {
   },
   watch: {
     scope(v, old) {
-      if (old !== null && v !== old) this.load();
+      // '' is "no scope" after a list is gone: nothing is asked for it, the answer would be everybody's.
+      if (old !== null && v !== old && v !== '' && v != null) this.load();
     },
   },
   methods: {
@@ -177,11 +178,14 @@ export default {
       });
     },
     load() {
+      if (this.scope === '' || this.scope == null) return;
       this.requestID += 1;
       const { requestID } = this;
       this.loading = true;
       this.failure = '';
       this.expanded = false;
+      // The numbers of the earlier scope are not shown under the name of this one while it loads.
+      this.data = null;
       const params = this.scope === 'all' ? {} : { list_id: this.scope };
       this.$api.getDashboardCountries(params).then((res) => {
         if (requestID !== this.requestID) return;
