@@ -165,6 +165,7 @@ type Queries struct {
 
 	AxmTrashResolveLists *sqlx.Stmt `query:"axm-trash-resolve-lists"`
 	AxmTrashBusyLists    *sqlx.Stmt `query:"axm-trash-busy-lists"`
+	AxmTrashLockLists    *sqlx.Stmt `query:"axm-trash-lock-lists"`
 	AxmTrashSaveLists    *sqlx.Stmt `query:"axm-trash-save-lists"`
 	AxmTrashClearSubs    *sqlx.Stmt `query:"axm-trash-clear-subs"`
 	AxmTrashSaveSubs     *sqlx.Stmt `query:"axm-trash-save-subs"`

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/jmoiron/sqlx/types"
@@ -650,4 +651,69 @@ func TestDynamicPickRedrawKeepsSharedRows(t *testing.T) {
 	}
 	wantIDs(t, after, ids)
 	wantIDs(t, e.members(l.ID), after)
+}
+
+// A delete that runs while a save of the same list is under way waits for it (LST-101): the
+// trash copy then holds the rule and the picks of that save, and the restored list's limit,
+// its stored people and the people it reads agree. Before the delete took the row lock it copied
+// the rule from before and the picks from after, and the restored list read six people under a
+// limit of two.
+func TestDynamicPickDeleteWaitsForSave(t *testing.T) {
+	e := newPickEnv(t, 30)
+	l := e.create(2, 61)
+	f6 := e.filter(6)
+	p, err := e.c.PreviewDynamicPick(f6, l.ID, 10, PickPreviewOptions{Seed: 62, Redraw: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A save in progress: its transaction holds the list row, and the redraw is written but not
+	// committed.
+	tx := e.db.MustBegin()
+	defer tx.Rollback()
+	tx.MustExec(`SELECT id FROM lists WHERE id=$1 FOR UPDATE`, l.ID)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.c.TrashLists([]int{l.ID}, TrashActor{Username: "tester"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the delete did not wait for the save: %v", err)
+	case <-time.After(700 * time.Millisecond):
+	}
+	raw, _ := json.Marshal(func() DynamicFilter {
+		g := f6
+		g.Pick = &DynamicPick{N: 6, Seed: p.Seed, Matched: p.Matched, Picked: p.Picked}
+		return g
+	}())
+	tx.MustExec(`UPDATE lists SET axm_filter=$2 WHERE id=$1`, l.ID, string(raw))
+	tx.MustExec(`DELETE FROM axm_dynamic_picks WHERE list_id=$1`, l.ID)
+	tx.MustExec(`INSERT INTO axm_dynamic_picks(list_id, subscriber_id) SELECT $1, UNNEST($2::INT[])`, l.ID, pq.Array(e.subs[:6]))
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the delete did not finish after the save committed")
+	}
+
+	if _, err := e.c.RestoreList(l.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.c.GetList(l.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pick := pickOfList(t, got)
+	if pick.N != 6 || pick.Seed != 62 || got.SubscriberCount != 6 {
+		t.Fatalf("restored list: limit %d, seed %d, people %d", pick.N, pick.Seed, got.SubscriberCount)
+	}
+	wantIDs(t, e.pins(l.ID), e.subs[:6])
+	wantIDs(t, e.members(l.ID), e.pins(l.ID))
 }
