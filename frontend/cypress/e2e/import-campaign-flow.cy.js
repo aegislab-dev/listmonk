@@ -21,7 +21,7 @@ const chosen = () => cy.get('.list-selector .list-tags .tag.list');
 const makeList = (name) => cy.request('POST', '/api/lists', {
   name, type: 'private', optin: 'single', no_team: true,
 }).its('body.data');
-const csv = (header, rows) => `${header}\n${rows.map((r) => `${r}-${stamp}@example.invalid,Flow ${r}`).join('\n')}\n`;
+const csv = (header, rows) => `${header}\n${rows.map((r) => `${r}-${stamp}@example.invalid.example.net,Flow ${r}`).join('\n')}\n`;
 const chooseCSV = (rows, { header = 'email,name', fileName = 'flow.csv' } = {}) => {
   cy.get('input[type=file]').selectFile({ contents: Cypress.Buffer.from(csv(header, rows)), fileName, mimeType: 'text/csv' }, { force: true });
   cy.get('[data-cy=map-panel]', { timeout: 30000 }).should('exist');
@@ -161,7 +161,7 @@ describe('import to campaign flow', () => {
     submit().should('not.be.disabled').click();
     cy.get('.status .has-text-success', { timeout: 30000 }).should('contain', 'finished');
     cy.request('/api/lists?query=' + encodeURIComponent(replacement)).its('body.data.results.0.id').then((replacementId) => {
-      cy.request({ url: '/api/subscribers', qs: { query: `email = '${row}-${stamp}@example.invalid'` } })
+      cy.request({ url: '/api/subscribers', qs: { query: `email = '${row}-${stamp}@example.invalid.example.net'` } })
         .its('body.data.results.0.id').then((id) => {
           cy.request(`/api/subscribers/${id}`).its('body.data.lists').should((lists) => {
             expect(lists.map((l) => l.id)).to.have.members([unusedId, replacementId]);
@@ -175,7 +175,7 @@ describe('import to campaign flow', () => {
     cy.get('[data-cy=import-used-list]').should('contain', 'sent to 2 people').invoke('text').then((text) => {
       const before = Number(text.match(/with the (\d+) people already on it/)[1]);
       cy.request('POST', '/api/subscribers', {
-        name: 'Recent member', email: `flow-live-count-${stamp}@example.invalid`, status: 'enabled', lists: [usedId],
+        name: 'Recent member', email: `flow-live-count-${stamp}@example.invalid.example.net`, status: 'enabled', lists: [usedId],
       });
       cy.get(`.list-selector .tag[data-id="${usedId}"] .delete`).click();
       cy.get('[data-cy=import-used-list]').should('not.exist');
@@ -233,7 +233,7 @@ describe('import to campaign flow', () => {
     makeList(list).then(({ id }) => {
       // Scheduling needs somebody on the list: the server refuses a campaign with nobody to send to (LST-71).
       cy.request('POST', '/api/subscribers', {
-        email: `flow-sched-${stamp}@example.invalid`, name: 'Flow scheduled', status: 'enabled', lists: [id], preconfirm_subscriptions: true,
+        email: `flow-sched-${stamp}@example.invalid.example.net`, name: 'Flow scheduled', status: 'enabled', lists: [id], preconfirm_subscriptions: true,
       });
       cy.request('POST', '/api/campaigns', {
         name: `Flow scheduled ${stamp}`, subject: 'Flow subject', type: 'regular', messenger: 'email', content_type: 'richtext', body: '<p>Hi</p>', lists: [id], send_at: when,

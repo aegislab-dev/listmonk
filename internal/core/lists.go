@@ -74,6 +74,21 @@ func (c *Core) QueryLists(searchStr, typ, optin, status string, tags []string, o
 
 // GetList gets a list by its ID or UUID.
 func (c *Core) GetList(id int, uuid string) (models.List, error) {
+	return c.getList(id, uuid, nil)
+}
+
+// GetListNoCount reads a list without counting a dynamic list's members (its subscriber_count is
+// 0): for a caller that needs the list's settings, not its size. Counting 400,000 picked people
+// takes seconds, and a save reads the list twice before it writes.
+func (c *Core) GetListNoCount(id int) (models.List, error) {
+	none := 0
+	return c.getList(id, "", &none)
+}
+
+// getList reads a list. A caller that has just written a dynamic list's picks and knows how many
+// people it holds passes the count, which skips counting the members again (counting 400,000
+// picked people takes seconds, about as long as the check that came before the save).
+func (c *Core) getList(id int, uuid string, count *int) (models.List, error) {
 	var uu any
 	if uuid != "" {
 		uu = uuid
@@ -92,7 +107,9 @@ func (c *Core) GetList(id int, uuid string) (models.List, error) {
 			c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.list}"))
 	}
 
-	if err := c.dynamicListCounts(res); err != nil {
+	if count != nil && res[0].AxmFilter != nil {
+		res[0].SubscriberCount = *count
+	} else if err := c.dynamicListCounts(res); err != nil {
 		return models.List{}, err
 	}
 	// subscriber_count is already the sum of the per-status counts (SUM() in query-lists, or
@@ -176,6 +193,14 @@ func (c *Core) CreateList(l models.List) (models.List, error) {
 		return models.List{}, err
 	}
 
+	// A dynamic list with a size limit draws its people inside the insert (LST-101).
+	if l.AxmFilter != nil {
+		if f, _ := ValidateDynamicFilter(*l.AxmFilter); f.Pick != nil {
+			l.UUID = uu.String()
+			return c.createListPick(l, f)
+		}
+	}
+
 	// Insert and read ID.
 	var newID int
 	l.UUID = uu.String()
@@ -190,7 +215,7 @@ func (c *Core) CreateList(l models.List) (models.List, error) {
 
 // UpdateList updates a given list.
 func (c *Core) UpdateList(id int, l models.List) (models.List, error) {
-	old, err := c.GetList(id, "")
+	old, err := c.GetListNoCount(id)
 	if err != nil {
 		return models.List{}, err
 	}
@@ -212,6 +237,12 @@ func (c *Core) UpdateList(id int, l models.List) (models.List, error) {
 	// An empty preset keeps the one the list has.
 	if l.AxmPreset != "" && !c.ValidColumnPreset(l.AxmPreset) {
 		return models.List{}, echo.NewHTTPError(http.StatusBadRequest, c.i18n.T("lists.preset.invalid"))
+	}
+	// A list that has, or had, a size limit saves in one transaction with its picks (LST-101).
+	if old.AxmFilter != nil && l.AxmFilter != nil {
+		if f, _ := ValidateDynamicFilter(*l.AxmFilter); f.Pick != nil || isPickFilter(old.AxmFilter) {
+			return c.updateListPick(id, l, f)
+		}
 	}
 	res, err := c.q.UpdateList.Exec(id, l.Name, l.Type, l.Optin, l.Status, pq.StringArray(normalizeTags(l.Tags)), l.Description, l.AxmFilter, l.AxmPreset)
 	if err != nil {

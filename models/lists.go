@@ -35,6 +35,13 @@ type List struct {
 	// NoTeam is sent by an admin who makes or saves a list on purpose without a team.
 	NoTeam bool `db:"-" json:"no_team,omitempty"`
 
+	// Pick* come with a save of a dynamic list that has a size limit (LST-101): the seed and
+	// fingerprint the preview ("인원 확인") returned, and the wish to draw again. The server
+	// draws again inside the save and refuses (409) when its pick differs from the fingerprint.
+	PickSeed        int64  `db:"-" json:"pick_seed,omitempty"`
+	PickFingerprint string `db:"-" json:"pick_fingerprint,omitempty"`
+	PickRedraw      bool   `db:"-" json:"pick_redraw,omitempty"`
+
 	// This is only relevant when querying the lists of a subscriber.
 	SubscriptionStatus    string    `db:"subscription_status" json:"subscription_status,omitempty"`
 	SubscriptionCreatedAt null.Time `db:"subscription_created_at" json:"subscription_created_at,omitempty"`

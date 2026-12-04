@@ -79,8 +79,9 @@
           </b-select>
         </b-field>
 
-        <dynamic-list-filter v-if="composition === 'dynamic'" v-model="filter" :list-id="data.id || 0" />
-        <p v-if="filterError" role="alert" class="help is-danger">{{ filterError }}</p>
+        <dynamic-list-filter v-if="composition === 'dynamic'" ref="dynamicFilter" v-model="filter" :list-id="data.id || 0"
+          :saved-pick="(data.axmFilter && data.axmFilter.pick) || null" @pick-ready="onPickReady" />
+        <p v-if="filterError" role="alert" class="help is-danger" data-cy="list-filter-error">{{ filterError }}</p>
         <!-- Shown only when there is a choice to make: with one preset every list has it. -->
         <b-field v-if="!forImport && presets.length > 1" :label="$t('lists.preset.label')" label-position="on-border"
           >
@@ -175,7 +176,7 @@
           {{ $t('globals.buttons.close') }}
         </b-button>
         <b-button v-if="canSave" native-type="submit"
-          type="is-primary" :loading="loading.lists" data-cy="btn-save">
+          type="is-primary" :loading="loading.lists" :disabled="composition === 'dynamic' && !pickReady" data-cy="btn-save">
           {{ $t('globals.buttons.save') }}
         </b-button>
       </footer>
@@ -219,6 +220,8 @@ export default Vue.extend({
       composition: this.data.axmFilter ? 'dynamic' : 'static',
       filter: filterToForm(this.data.axmFilter),
       filterError: '',
+      // A limit that needs a draw is saved only after the check (set by the filter component).
+      pickReady: true,
       // The column preset of the subscribers table. A new dynamic list follows its base
       // list's preset until the user picks one.
       preset: this.data.axmPreset || '',
@@ -285,13 +288,25 @@ export default Vue.extend({
         ...(noTeam ? { no_team: true } : {}),
         axm_filter: this.composition === 'dynamic' ? formToFilter(this.filter) : null,
         axm_preset: this.preset,
+        // With a size limit: the seed and fingerprint of the check the save must match (LST-101).
+        ...(this.composition === 'dynamic' && this.$refs.dynamicFilter ? this.$refs.dynamicFilter.pickPayload() : {}),
       };
+    },
+    onPickReady(ready) {
+      this.pickReady = ready;
+      if (ready) this.filterError = '';
     },
     onSubmit() {
       this.filterError = '';
       if (this.composition === 'dynamic') {
         const error = validateDynamicForm(this.filter);
         if (error) { this.filterError = this.$t(`lists.dynamic.${error}`); return; }
+        // A limit that needs a new draw is saved only after the check shows the people it picks
+        // (the save button is off until then; this is for a submit by the Enter key).
+        if (!this.pickReady) {
+          this.filterError = this.$t('lists.dynamic.pick.need');
+          return;
+        }
       }
       if (this.isEditing) {
         this.updateList();
@@ -307,7 +322,7 @@ export default Vue.extend({
         this.$emit('finished', data);
         this.$parent.close();
         this.$utils.toast(this.$t('globals.messages.created', { name: data.name }));
-      });
+      }).catch((e) => this.pickRefused(e));
     },
 
     updateList() {
@@ -315,7 +330,20 @@ export default Vue.extend({
         this.$emit('finished');
         this.$parent.close();
         this.$utils.toast(this.$t('globals.messages.updated', { name: data.name }));
-      });
+      }).catch((e) => this.pickRefused(e));
+    },
+
+    // The server drew another pick than the check showed (409): ask for a new check.
+    // The error toast of a 409 is off for these saves (the notice in the form says it), so any
+    // other 409 shows its own message here.
+    pickRefused(e) {
+      const message = e && e.response && e.response.data && e.response.data.message;
+      if (e && e.response && e.response.status === 409 && this.$refs.dynamicFilter
+        && message === this.$t('lists.dynamic.pick.changed')) {
+        this.$refs.dynamicFilter.markPickChanged();
+      } else if (e && e.response && e.response.status === 409) {
+        this.$utils.toast(message, 'is-danger');
+      }
     },
   },
 

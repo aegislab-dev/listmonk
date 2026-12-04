@@ -233,10 +233,12 @@ func (a *App) CheckListAddresses(c echo.Context) error {
 	}
 	verdicts := a.addrCheck.Check(ctx, emails, addrCheckBudget)
 	// The campaign and list panels show what they showed before LST-53: the address rules
-	// (Gmail names, misspelled domains) are for the places a subscriber is added, and their
-	// screens come in a later step.
+	// (Gmail names, misspelled domains, and since LST-103 mailbox names and top-level domains
+	// that cannot exist) are for the places a subscriber is added, and their screens come in a
+	// later step.
 	for i := range verdicts {
 		verdicts[i].Provider, verdicts[i].Typo, verdicts[i].Suggest = false, false, ""
+		verdicts[i].Local, verdicts[i].TLD = false, false
 	}
 	out.Summary = addrcheck.Summarize(verdicts, ids, direct, out.Detail)
 	return c.JSON(http.StatusOK, okResp{out})

@@ -12,7 +12,7 @@ let listEmpty;
 const camp = {};
 
 const person = (n, lists, status = 'enabled') => cy.request('POST', '/api/subscribers', {
-  email: `send-${n}-${stamp}@example.invalid`, name: `Send ${n}`, status, lists, preconfirm_subscriptions: true,
+  email: `send-${n}-${stamp}@example.invalid.example.net`, name: `Send ${n}`, status, lists, preconfirm_subscriptions: true,
 });
 
 const create = (key, data) => cy.request('POST', '/api/campaigns', {
@@ -103,7 +103,7 @@ describe('Pre-send confirmation window', () => {
 
     // It really went to the 4 people the window counted, once each, and to nobody else
     // (the blocked person is left out): read the test inbox.
-    const want = [1, 2, 3, 4].map((n) => `send-${n}-${stamp}@example.invalid`).sort();
+    const want = [1, 2, 3, 4].map((n) => `send-${n}-${stamp}@example.invalid.example.net`).sort();
     const inbox = Cypress.expose('mailpitUrl');
     expect(inbox, 'CYPRESS_mailpitUrl (the test inbox)').to.be.a('string').and.not.be.empty;
     const received = (tries = 30) => cy.request(`${inbox}/api/v1/search?query=${encodeURIComponent('subject:"Send page subject"')}&limit=50`)
@@ -727,7 +727,7 @@ describe('Pre-send confirmation window', () => {
     });
     const inbox = Cypress.expose('mailpitUrl');
     expect(inbox, 'CYPRESS_mailpitUrl (the test inbox)').to.be.a('string').and.not.be.empty;
-    const to = `send-s1-${stamp}@example.invalid`;
+    const to = `send-s1-${stamp}@example.invalid.example.net`;
     const received = (subject, tries = 30) => cy.request(`${inbox}/api/v1/search?query=${encodeURIComponent(`to:"${to}" subject:"${subject}"`)}`)
       .then(({ body }) => {
         if (!body.messages.length && tries > 0) {
@@ -754,7 +754,7 @@ describe('Pre-send confirmation window', () => {
 
   it('says that a Cc header sends every mail to one more address, as the inbox shows', () => {
     let listC2;
-    const desk = `desk-${stamp}@example.invalid`;
+    const desk = `desk-${stamp}@example.invalid.example.net`;
     cy.request('POST', '/api/lists', {
       name: `Send CC ${stamp}`, type: 'private', optin: 'single', no_team: true,
     }).then(({ body }) => { listC2 = body.data.id; });

@@ -16,7 +16,9 @@ import (
 // subscriber is added, so it never reaches a campaign. The rules need no network and no
 // stored state: the mailbox name rules of the provider (Gmail) and a table of misspelled
 // domains (gmail.con). Step 2 (LST-56) adds the blocklist, the bounce record, the disposable
-// list and DNS: see axm_address_gate.go. Blocklisting takes any address. See FORK.md.
+// list and DNS: see axm_address_gate.go. Blocklisting takes any address except one that cannot
+// be an address at all: a mailbox name with no letter or digit or with a symbol at either end, and
+// a domain that does not end in an IANA top-level domain (LST-103). See FORK.md.
 
 // markAddressRule tells the form that a 400 is an address rule and belongs under the address
 // field (X-Axm-Address-Rule), and sends the corrected address of a misspelled domain
@@ -25,8 +27,9 @@ import (
 // such as 리뷰 or réview would come back to the browser as other characters.
 func markAddressRule(c echo.Context, rule, suggest string) {
 	switch rule {
-	case addrcheck.ClassProvider, addrcheck.ClassTypo, addrcheck.ClassSuppressed, addrcheck.ClassBounced,
-		addrcheck.ClassDisposable, addrcheck.ClassNullMX, addrcheck.ClassDead:
+	case addrcheck.ClassProvider, addrcheck.ClassTypo, addrcheck.ClassLocal, addrcheck.ClassTLD,
+		addrcheck.ClassSuppressed, addrcheck.ClassBounced, addrcheck.ClassDisposable, addrcheck.ClassNullMX,
+		addrcheck.ClassDead:
 	default:
 		return
 	}

@@ -27,7 +27,7 @@ const api = (method, url, body) => cy.request({
 });
 const presets = () => cy.request('/api/lists/presets').then(({ body }) => body.data);
 const subscriber = (suffix, attribs, lists) => cy.request('POST', '/api/subscribers', {
-  email: `presets-${run}-${suffix}@example.invalid`, name: `가상 ${suffix}`, status: 'enabled', attribs, lists,
+  email: `presets-${run}-${suffix}@example.net`, name: `가상 ${suffix}`, status: 'enabled', attribs, lists,
 });
 // Retries until the header row has these attribute columns (the list loads after the table).
 const expectHeads = (want) => cy.get('thead th.attrib-head').should(($th) => {
@@ -43,7 +43,7 @@ describe('column presets', () => {
     }).then(({ body }) => {
       roleId = body.data.id;
       return cy.request('POST', '/api/users', {
-        username: memberUser, email: `${memberUser}@example.invalid`, name: `팀원 ${run}`, type: 'user', status: 'enabled',
+        username: memberUser, email: `${memberUser}@example.invalid.example.net`, name: `팀원 ${run}`, type: 'user', status: 'enabled',
         password_login: true, password: pass, password2: pass, user_role_id: roleId,
       });
     }).then(({ body }) => { memberId = body.data.id; });

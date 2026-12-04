@@ -154,10 +154,61 @@
       <p v-if="summary">{{ summary }}</p>
       <p v-else class="has-text-grey">{{ $t('lists.dynamic.summaryEmpty') }}</p>
     </div>
+    <div class="pick-box" data-cy="pick-box">
+      <span class="pick-title">{{ $t('lists.dynamic.pick.title') }}</span>
+      <div class="pick-opt">
+        <label class="radio">
+          <input v-model="form.pick.on" type="radio" :value="false" data-cy="pick-off" />
+          {{ $t('lists.dynamic.pick.off') }}
+          <span class="has-text-grey">— {{ $t('lists.dynamic.pick.offHelp') }}</span>
+        </label>
+      </div>
+      <div class="pick-opt pick-row">
+        <label class="radio">
+          <input v-model="form.pick.on" type="radio" :value="true" data-cy="pick-on" />
+          {{ $t('lists.dynamic.pick.on') }}
+        </label>
+        <input v-model.number="form.pick.n" class="input pick-n" type="number" min="1" :max="pickMax" step="1"
+          :disabled="!form.pick.on" :aria-label="$t('lists.dynamic.pick.n')" data-cy="pick-n" />
+        <span>{{ $t('lists.dynamic.pick.unit') }}</span>
+      </div>
+      <p v-if="form.pick.on" class="help pick-help">{{ $t('lists.dynamic.pick.onHelp') }}</p>
+      <div v-if="form.pick.on" class="pick-keep" data-cy="pick-keep">
+        <strong>{{ $t('lists.dynamic.pick.keepTitle') }}</strong>
+        <ul>
+          <li v-for="i in 4" :key="i"><strong>{{ $t(`lists.dynamic.pick.keep${i}Strong`) }}</strong> {{ $t(`lists.dynamic.pick.keep${i}`) }}</li>
+        </ul>
+      </div>
+      <div v-if="pickUnchanged" class="pick-state" data-cy="pick-state">
+        <strong>{{ $t('lists.dynamic.pick.stateTitle') }}</strong>
+        · {{ $t('lists.dynamic.pick.stateMeta', { at: pickAt, n: $utils.formatNumber(savedPick.n) }) }}
+        <div class="pick-nums">
+          <div><strong>{{ $utils.formatNumber(savedPicked) }}</strong><span>{{ $t('lists.dynamic.pick.statePicked') }}</span></div>
+          <div>
+            <strong data-cy="pick-state-current">{{ pickState ? $utils.formatNumber(pickState.current) : '…' }}</strong>
+            <span>{{ $t('lists.dynamic.pick.stateCurrent') }}</span>
+          </div>
+          <div v-if="pickState && savedPicked > pickState.current">
+            <strong>{{ $utils.formatNumber(savedPicked - pickState.current) }}</strong>
+            <span>{{ $t('lists.dynamic.pick.stateRemoved') }}</span>
+          </div>
+        </div>
+        <b-button size="is-small" :loading="counting" data-cy="pick-redraw-state" @click="redraw">↻ {{ $t('lists.dynamic.pick.redraw') }}</b-button>
+        <span class="pick-state-help">{{ $t('lists.dynamic.pick.redrawHelp') }}</span>
+      </div>
+      <div v-if="pickWarn" class="pick-warn" data-cy="pick-redraw-warn">
+        <strong>{{ $t(pickRuleChanged ? 'lists.dynamic.pick.warnTitle' : 'lists.dynamic.pick.warnRedrawTitle') }}</strong>
+        {{ $t('lists.dynamic.pick.warn', { picked: $utils.formatNumber(savedPicked) }) }}
+      </div>
+      <div v-if="savedPick && !form.pick.on" class="pick-warn" data-cy="pick-off-warn">{{ $t('lists.dynamic.pick.offWarn') }}</div>
+      <div v-if="pickChanged" class="pick-err" role="alert" data-cy="pick-changed">{{ changedText }}</div>
+    </div>
     <div class="dynamic-preview" aria-live="polite">
-      <b-button @click="preview" :loading="counting" data-cy="dynamic-preview">{{ $t('lists.dynamic.checkCount') }}</b-button>
-      <strong v-if="count !== null" data-cy="dynamic-count">{{ $t('lists.dynamic.currentCount', { num: $utils.formatNumber(count) }) }}</strong>
-      <span v-else class="has-text-grey">{{ $t('lists.dynamic.countHelp') }}</span>
+      <b-button @click="preview()" :loading="counting" data-cy="dynamic-preview">{{ $t('lists.dynamic.checkCount') }}</b-button>
+      <strong v-if="count !== null" data-cy="dynamic-count">{{ countText }}</strong>
+      <b-button v-if="count !== null && drawn" size="is-small" data-cy="pick-redraw" @click="redraw">↻ {{ $t('lists.dynamic.pick.redraw') }}</b-button>
+      <span v-if="count === null && !(form.pick.on && !pickReady)" class="has-text-grey">{{ $t('lists.dynamic.countHelp') }}</span>
+      <span v-if="count === null && form.pick.on && !pickReady" class="pick-need" data-cy="pick-need">{{ $t('lists.dynamic.pick.need') }}</span>
     </div>
     <div v-if="count !== null" class="dynamic-result">
       <p v-if="excludedText" class="excluded" data-cy="dynamic-excluded">{{ excludedText }}</p>
@@ -166,7 +217,7 @@
       </p>
       <p v-if="sample === null" class="help" data-cy="dynamic-sample-denied">{{ $t('lists.dynamic.sampleDenied') }}</p>
       <div v-else-if="sample.length" class="dynamic-sample" data-cy="dynamic-sample">
-        <p class="sample-title">{{ $t('lists.dynamic.sampleTitle', { num: sample.length }) }}</p>
+        <p class="sample-title" data-cy="dynamic-sample-title">{{ sampleTitle }}</p>
         <div class="sample-scroll">
           <table class="table is-narrow is-fullwidth">
             <thead>
@@ -188,7 +239,8 @@
             </tbody>
           </table>
         </div>
-        <p class="sample-more">
+        <!-- A drawn pick that is shown whole has nothing more to say. -->
+        <p v-if="!(form.pick.on && drawn) || count > sample.length" class="sample-more">
           <span v-if="count > sample.length">{{ $t('lists.dynamic.sampleMore', { num: $utils.formatNumber(count - sample.length) }) }} · </span>
           <router-link v-if="isSaved" :to="`/subscribers/lists/${listId}`" data-cy="dynamic-sample-all">
             {{ $t('lists.dynamic.sampleViewAll') }}
@@ -206,7 +258,7 @@
 import { mapState } from 'vuex';
 import ListSelector from './ListSelector.vue';
 import {
-  filterToForm, formatNumberText, formToFilter, isNumberOp, koreanNumberText, NUMBER_OPS, parseNumberText, summarizeFilter,
+  filterToForm, formatNumberText, formToFilter, isNumberOp, koreanNumberText, NUMBER_OPS, parseNumberText, PICK_MAX, summarizeFilter,
   TEXT_OPS, validateDynamicForm,
 } from '../dynamic-list';
 import { countryHint, standardByKey, withStandardFirst } from '../lib/standard-attribs';
@@ -214,11 +266,16 @@ import {
   NO_TEAM, defaultTeamTag, teamName, teamTags,
 } from '../teams';
 
+// The rule without its size limit: a change to it (or to N) makes a new draw.
+const ruleKey = (filter) => JSON.stringify({ ...filter, pick: undefined });
+
 export default {
   components: { ListSelector },
   props: {
     value: { type: Object, required: true },
     listId: { type: Number, default: 0 },
+    // The pick the saved list has (n, seed, at, matched, picked), null without one.
+    savedPick: { type: Object, default: null },
   },
   data() {
     return {
@@ -247,7 +304,22 @@ export default {
       making: false,
       madeList: null,
       count: null,
+      // The size limit (LST-101): what the last check returned. drawn holds the seed and
+      // fingerprint the save sends back; pickState is the saved pick as it stands now.
+      drawn: null,
+      pickState: null,
+      pickMatched: 0,
+      pickPicked: 0,
+      // A new draw was asked for ("다시 뽑기"); the save then draws again.
+      redrawRequested: false,
+      // The save was refused because the people matching the rule changed after the check.
+      pickChanged: false,
+      changedFrom: null,
+      pickMax: PICK_MAX,
+      // The rule as saved, without its limit: what decides whether the saved pick stays.
+      savedRule: this.listId ? ruleKey(formToFilter(filterToForm(this.value))) : '',
       counting: false,
+      previewSeq: 0,
       sampling: false,
       error: '',
       keys: [],
@@ -276,6 +348,15 @@ export default {
       return summarizeFilter(this.form, names, (key, params) => this.$t(key, params), (key) => this.$te(key));
     },
     excludedText() {
+      if (this.form.pick.on && this.pickState) {
+        const removed = this.pickState.picked - this.pickState.current;
+        if (removed <= 0) return '';
+        const num = (v) => this.$utils.formatNumber(v);
+        const items = [];
+        if (this.pickState.blocklisted > 0) items.push(this.$t('lists.dynamic.pick.removedBlock', { num: num(this.pickState.blocklisted) }));
+        if (removed > this.pickState.blocklisted) items.push(this.$t('lists.dynamic.pick.removedOther', { num: num(removed - this.pickState.blocklisted) }));
+        return this.$t('lists.dynamic.pick.removed', { num: num(removed), items: items.join(' · ') });
+      }
       const items = [['unsubscribed', 'excludedUnsubscribed'], ['blocklisted', 'excludedBlocklisted'], ['optedOut', 'excludedOptedOut'],
         ['excludeList', 'excludedExcludeList']]
         .filter(([field]) => this.excluded[field] > 0)
@@ -283,12 +364,71 @@ export default {
       return items.length ? this.$t('lists.dynamic.excluded', { items: items.join(' · ') }) : '';
     },
     isSaved() { return !!this.savedFilter && this.savedFilter === JSON.stringify(formToFilter(this.form)); },
+
+    // The size limit (LST-101). The saved pick stays while the rule and N are those it was drawn for.
+    pickRuleChanged() {
+      return !!this.savedPick && (ruleKey(formToFilter(this.form)) !== this.savedRule || Number(this.form.pick.n) !== this.savedPick.n);
+    },
+    pickUnchanged() { return !!this.savedPick && this.listId > 0 && this.form.pick.on && !this.pickRuleChanged; },
+    pickWarn() { return !!this.savedPick && this.form.pick.on && (this.pickRuleChanged || this.redrawRequested); },
+    // A pick of nobody is stored without the number (it is zero): read it as zero, not as NaN.
+    savedPicked() { return Number(this.savedPick && this.savedPick.picked) || 0; },
+    pickAt() { return this.savedPick ? this.$utils.niceDate(this.savedPick.at, true) : ''; },
+    // Whether the save may go on: with a limit, a new draw needs a check of the people it picks.
+    // A save that stores a draw is allowed only when the latest check is finished and is the one
+    // whose seed and fingerprint it sends: not while a check (a new draw, a check after a
+    // change) is on its way, and not when it failed.
+    pickReady() {
+      if (!this.form.pick.on) return true;
+      // The saved pick stays as it is: the save carries no draw, so it needs no check.
+      if (this.pickUnchanged && !this.redrawRequested) return true;
+      if (this.counting || this.count === null) return false;
+      return !!this.drawn;
+    },
+    changedText() {
+      if (this.changedFrom === null || this.changedFrom === this.pickMatched) return this.$t('lists.dynamic.pick.changed');
+      return this.$t('lists.dynamic.pick.changedCount', {
+        from: this.$utils.formatNumber(this.changedFrom), to: this.$utils.formatNumber(this.pickMatched),
+      });
+    },
+    countText() {
+      if (this.count === null) return '';
+      const num = (v) => this.$utils.formatNumber(v);
+      if (this.form.pick.on && this.pickState) {
+        return this.$t('lists.dynamic.pick.countState', { picked: num(this.pickState.picked), current: num(this.pickState.current) });
+      }
+      if (this.form.pick.on && this.drawn) {
+        const key = this.pickMatched < Number(this.form.pick.n) ? 'lists.dynamic.pick.countAll' : 'lists.dynamic.pick.countPick';
+        return this.$t(key, { matched: num(this.pickMatched), picked: num(this.pickPicked), n: num(this.form.pick.n) });
+      }
+      return this.$t('lists.dynamic.currentCount', { num: num(this.count) });
+    },
+    sampleTitle() {
+      const shown = (this.sample || []).length;
+      if (!this.form.pick.on || !(this.drawn || this.pickState)) return this.$t('lists.dynamic.sampleTitle', { num: shown });
+      const num = (v) => this.$utils.formatNumber(v);
+      if (this.pickState) {
+        return this.$t(this.count > shown ? 'lists.dynamic.pick.sampleNowMore' : 'lists.dynamic.pick.sampleNow', { num: num(this.count), shown });
+      }
+      const all = this.pickMatched < Number(this.form.pick.n);
+      // A draw that replaces the saved one, and the check made again after a refused save, say so.
+      let kind = all ? 'All' : 'Random';
+      if (!all && this.pickChanged) kind = 'Changed';
+      else if (!all && this.savedPick) kind = 'Redraw';
+      const key = `lists.dynamic.pick.sample${kind}${this.pickPicked > shown ? 'More' : ''}`;
+      return this.$t(key, { picked: num(this.pickPicked), shown });
+    },
   },
   watch: {
+    // The save button of the form waits for this (a limit that needs a draw needs its check first).
+    pickReady: { immediate: true, handler(ready) { this.$emit('pick-ready', ready); } },
     form: {
       deep: true,
       handler() {
         this.count = null;
+        this.drawn = null;
+        this.pickState = null;
+        this.pickChanged = false;
         this.notNumber = 0;
         this.error = '';
         this.revision += 1;
@@ -435,24 +575,74 @@ export default {
       this.keys = [...keys].sort();
       this.sampling = false;
     },
-    async preview() {
+    // A new draw with the same rule ("다시 뽑기"): it takes effect when the list is saved.
+    redraw() {
+      this.redrawRequested = true;
+      this.preview(true);
+    },
+    // The save was refused (409): the people matching the rule changed after the check.
+    // The check is made again at once, so the screen shows the people who would be saved now.
+    async markPickChanged() {
+      const before = this.drawn ? this.pickMatched : null;
+      this.count = null;
+      this.drawn = null;
+      this.pickState = null;
+      // A new draw is asked for: a saved list whose rule is as saved would otherwise answer with
+      // the saved pick (that of the other editor), not with the people that would be saved now.
+      this.redrawRequested = true;
+      await this.preview(true);
+      if (this.count === null) return;
+      this.pickChanged = true;
+      this.changedFrom = before;
+    },
+    // What a save sends with a limit that needs a draw: the seed and fingerprint of the check.
+    pickPayload() {
+      if (!this.form.pick.on) return {};
+      return {
+        ...(this.drawn ? { pick_seed: this.drawn.seed, pick_fingerprint: this.drawn.fingerprint } : {}),
+        ...(this.redrawRequested ? { pick_redraw: true } : {}),
+      };
+    },
+    // fresh: draw with a new seed (the check button repeats the draw of the last check).
+    async preview(fresh = false) {
       const invalid = validateDynamicForm(this.form);
       if (invalid) { this.error = this.$t(`lists.dynamic.${invalid}`); return; }
       const { revision } = this;
+      this.previewSeq += 1;
+      const seq = this.previewSeq;
       this.counting = true;
       this.error = '';
+      const body = { filter: formToFilter(this.form), list_id: this.listId };
+      if (this.form.pick.on) {
+        if (this.drawn && !fresh) body.seed = this.drawn.seed;
+        if (this.redrawRequested) body.redraw = true;
+        // The people of the earlier check are no longer the ones to save while a new draw is on its way.
+        if (fresh || this.redrawRequested) {
+          this.drawn = null;
+          this.pickState = null;
+          this.count = null;
+        }
+      }
       try {
-        const data = await this.$api.previewDynamicList({ filter: formToFilter(this.form), list_id: this.listId });
-        if (revision === this.revision) {
+        const data = await this.$api.previewDynamicList(body);
+        // Only the latest check counts: an earlier answer that comes late is dropped.
+        if (revision === this.revision && seq === this.previewSeq) {
           this.count = data.count;
           this.notNumber = data.notNumber || 0;
           this.excluded = data.excluded || {};
           this.sample = data.sample || null;
           this.sampleKeys = [...new Set(this.form.conditions.map((c) => c.key.trim()).filter(Boolean))];
+          this.pickState = this.form.pick.on ? data.pickState || null : null;
+          this.drawn = this.form.pick.on && data.fingerprint ? { seed: data.seed, fingerprint: data.fingerprint } : null;
+          this.pickMatched = data.matched || 0;
+          this.pickPicked = data.picked || 0;
+          this.pickChanged = false;
         }
       } catch (e) {
-        if (revision === this.revision) this.error = e.response?.data?.message || this.$t('lists.dynamic.previewError');
-      } finally { this.counting = false; }
+        if (revision === this.revision && seq === this.previewSeq) {
+          this.error = e.response?.data?.message || this.$t('lists.dynamic.previewError');
+        }
+      } finally { if (seq === this.previewSeq) this.counting = false; }
     },
   },
   mounted() {
@@ -493,6 +683,23 @@ export default {
 .number-input .control { flex: 1; min-width: 0; }
 .number-suffix { flex: none; color: #444; }
 .number-hint { color: #666; }
+.pick-box { margin: 18px 0 6px; padding: 14px 16px; background: #fff; border: 1px solid #cfd8ea; border-radius: 6px; }
+.pick-title { display: block; margin-bottom: 8px; font-weight: 700; }
+.pick-opt { margin: 6px 0; }
+.pick-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.pick-n { width: 120px; }
+.pick-help { margin: 2px 0 0 28px; }
+.pick-keep { margin-top: 12px; padding: 10px 12px; background: #f3f7ff; border-radius: 5px; font-size: .85rem; }
+.pick-keep ul { margin: 4px 0 0; padding-left: 18px; }
+.pick-keep li { margin: 2px 0; }
+.pick-state { margin-top: 12px; padding: 10px 12px; background: #effaf3; border: 1px solid #bfe3cc; border-radius: 5px; color: #14502e; font-size: .9rem; }
+.pick-nums { display: flex; flex-wrap: wrap; gap: 18px; margin: 6px 0 8px; }
+.pick-nums strong { display: block; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.pick-nums span { font-size: .8rem; color: #3b6a4d; }
+.pick-state-help { margin-left: 8px; font-size: .85rem; }
+.pick-warn { margin-top: 12px; padding: 10px 12px; background: #fffaeb; border: 1px solid #ecd9a0; border-radius: 5px; color: #7a5a00; font-size: .9rem; }
+.pick-err { margin-top: 12px; padding: 10px 12px; background: #feecf0; border-radius: 5px; color: #cc0f35; font-size: .9rem; }
+.pick-need { font-size: .85rem; color: #946c00; }
 .dynamic-summary { border-top: 1px solid #dce3e8; margin-top: 20px; padding-top: 16px; }
 .dynamic-summary p { margin: 4px 0 0; }
 .dynamic-preview { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; }

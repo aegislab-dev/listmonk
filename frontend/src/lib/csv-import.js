@@ -89,8 +89,10 @@ export function validEmail(value) {
   if (/[\s\u0000-\u001f\u007f-\u009f]/.test(value)) return false;
   const parts = value.split('@');
   if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+  // A name with no dot (kim@localhost) is let through: the server judges its top-level domain
+  // and gives the row the reason "tld", as it does for the same row of an uploaded file (LST-103).
   const domain = parts[1];
-  return domain.includes('.') && !domain.startsWith('.') && !domain.endsWith('.');
+  return !domain.startsWith('.') && !domain.endsWith('.');
 }
 
 export function parseCSV(text, { delimiter = '', header = true } = {}) {
@@ -318,7 +320,7 @@ export function convertCSV(parsed, mapping, existingKeys = [], standard = [], ex
   if (mapping.length !== parsed.columns.length || validateMapping(mapping, existingKeys).length) throw new ImportError('mapping');
   const emailIndex = mapping.findIndex(({ role }) => role === 'email');
   const nameIndex = mapping.findIndex(({ role }) => role === 'name');
-  const seen = new Set();
+  const seen = new Map(); // address -> the first source row that has it
   const summary = {
     imported: 0, cleaned: 0, empty: 0, invalid: 0, duplicate: 0, malformed: parsed.issues.length, address: 0,
   };
@@ -327,6 +329,9 @@ export function convertCSV(parsed, mapping, existingKeys = [], standard = [], ex
   // Every row left out for an address that is not one, with its source row (the download and
   // the box that ends the import count them with the address check's rows).
   const invalidRows = [];
+  // The repeats of an address, with the row of its first appearance: a repeat of an address the
+  // check leaves out is left out for the same reason, as the server does for an uploaded file.
+  const duplicateRows = [];
   const examples = {
     empty: [], invalid: [], duplicate: [], malformed: parsed.issues.slice(0, 5),
   };
@@ -354,9 +359,10 @@ export function convertCSV(parsed, mapping, existingKeys = [], standard = [], ex
       summary[issue] += 1;
       if (examples[issue].length < 5) examples[issue].push({ row, email });
       if ((issue === 'invalid' || issue === 'empty') && invalidRows.length < LIMITS.rows) invalidRows.push({ row, email });
+      if (issue === 'duplicate' && duplicateRows.length < LIMITS.rows) duplicateRows.push({ row, email, of: seen.get(email) });
       return;
     }
-    seen.add(email);
+    seen.set(email, row);
     checkEmails.push(email);
     checkRows.push(row);
     if (exclude && exclude.has(row)) {
@@ -403,7 +409,7 @@ export function convertCSV(parsed, mapping, existingKeys = [], standard = [], ex
   if (bytes.byteLength > LIMITS.output) throw new ImportError('outputLimit');
   summary.imported = output.length;
   return {
-    bytes, summary, examples, preview, sourceRows, values, checkEmails, checkRows, invalidRows,
+    bytes, summary, examples, preview, sourceRows, values, checkEmails, checkRows, invalidRows, duplicateRows,
   };
 }
 
@@ -451,7 +457,7 @@ export function rememberMapping(storage, columns, mapping, old = readMemory(stor
 // The address check: which classes the server refuses at the import (the same table as the
 // address gate, LST-56), and which only warn. A blocklisted or bounced address and a disposable
 // domain are refused too; a role address comes in with a warning.
-export const ADDRESS_CONFIRMED = ['format', 'provider', 'typo', 'suppressed', 'bounced', 'disposable', 'nullmx', 'dead'];
+export const ADDRESS_CONFIRMED = ['format', 'provider', 'typo', 'local', 'tld', 'suppressed', 'bounced', 'disposable', 'nullmx', 'dead'];
 export const ADDRESS_WARNING = ['role'];
 
 // The classes by how strict the server's gate is: with the gate at basic (step 1 rules only) the

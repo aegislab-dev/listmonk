@@ -47,7 +47,7 @@ describe('Team From address list', () => {
     }).then(({ body }) => { listId = body.data.id; });
     // Scheduling needs somebody on the list: the server refuses a campaign with nobody to send to (LST-71).
     cy.then(() => cy.request('POST', '/api/subscribers', {
-      email: `from-list-rcpt-${stamp}@example.invalid`, name: 'Synthetic recipient', status: 'enabled', lists: [listId], preconfirm_subscriptions: true,
+      email: `from-list-rcpt-${stamp}@example.invalid.example.net`, name: 'Synthetic recipient', status: 'enabled', lists: [listId], preconfirm_subscriptions: true,
     })).then(({ body }) => { recipientId = body.data.id; });
     setList([]);
   });

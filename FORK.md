@@ -236,7 +236,7 @@ robots.txt와 noindex는 권고일 뿐 강제 차단이 아니다. UA 미들웨�
 기본 범위는 프론트 변경이다. Go·SQL 변경은 태스크가 명시적으로 허용했을 때만(LST-4, LST-6 크롤러 차단, LST-7 사업자정보 푸터 등) 최소 범위로 수행하고, upstream에 낼 수 있는 구조를 유지한다(실제 기여는 별도 결정).
 
 포크 전용 마이그레이션 번호는 **`v<기반 upstream 버전의 패치+1>-axm.<N>`**이다.
-v6.2.0 기반이면 `v6.2.1-axm.1`, `v6.2.1-axm.2` 이후 빈 번호를 사용한다. `.2`는 LST-8 발신 주소, `.3`은 LST-4 동적 리스트, `.4`는 LST-12 동적 리스트 숫자 조건, `.5`는 LST-15 리스트의 열 묶음, `.6`은 LST-19 캠페인 발송 기록, `.7`은 LST-23 뽑기·제외 리스트, `.8`은 LST-24 팀 역할, `.9`는 LST-24 차단 주소 기록, `.10`은 LST-27 감사 기록, `.11`은 LST-27 리스트 휴지통, `.12`는 LST-17 열 묶음 테이블, `.13`은 LST-34 최근 발송 제외 규칙, `.14`는 LST-41 시험 발송 허용 도메인 설정, `.15`는 LST-49 보내는 주소 목록 설정, `.16`은 LST-56 반송 이력 주소 표, `.17`은 LST-47 후속 캠페인 연결 테이블이다. `.18`은 LST-67 동적 리스트의 전체 구성원 조회를 개선한다. `.19`와 `.20`은 LST-67의 삭제된 발송 원장 집계를 추가한다. `.21`은 LST-65 최근 제외 기록 테이블과 판정 함수, `.22`는 완료 제외 수, `.23`은 삭제된 제외 인원, `.24`는 재개 시 기존 수신자 조회, `.25`는 구독자 삭제로 원장에서 사라진 수신 인원 집계를 추가한다.
+v6.2.0 기반이면 `v6.2.1-axm.1`, `v6.2.1-axm.2` 이후 빈 번호를 사용한다. `.2`는 LST-8 발신 주소, `.3`은 LST-4 동적 리스트, `.4`는 LST-12 동적 리스트 숫자 조건, `.5`는 LST-15 리스트의 열 묶음, `.6`은 LST-19 캠페인 발송 기록, `.7`은 LST-23 뽑기·제외 리스트, `.8`은 LST-24 팀 역할, `.9`는 LST-24 차단 주소 기록, `.10`은 LST-27 감사 기록, `.11`은 LST-27 리스트 휴지통, `.12`는 LST-17 열 묶음 테이블, `.13`은 LST-34 최근 발송 제외 규칙, `.14`는 LST-41 시험 발송 허용 도메인 설정, `.15`는 LST-49 보내는 주소 목록 설정, `.16`은 LST-56 반송 이력 주소 표, `.17`은 LST-47 후속 캠페인 연결 테이블이다. `.18`은 LST-67 동적 리스트의 전체 구성원 조회를 개선한다. `.19`와 `.20`은 LST-67의 삭제된 발송 원장 집계를 추가한다. `.21`은 LST-65 최근 제외 기록 테이블과 판정 함수, `.22`는 완료 제외 수, `.23`은 삭제된 제외 인원, `.24`는 재개 시 기존 수신자 조회, `.25`는 구독자 삭제로 원장에서 사라진 수신 인원 집계를 추가한다. `.26`은 LST-101 동적 리스트 인원 제한(뽑힌 사람 표 2개·함수·트리거와 `axm_dynamic_list_members` 재정의)이다.
 이미지 태그 `v6.2.0-axm.N`과 다른 번호다.
 
 **번호가 순서대로 나오지 않아도 된다.** 예: `.12`(LST-17)가 `.10`·`.11`(LST-27)보다 먼저 나가도 된다(실제로는 LST-27이 먼저 병합되어 `.10`·`.11`이 `.12` 앞에 있다). `cmd/upgrade.go`의 `pendingMigrations`는 upstream 규칙(기록된 가장 높은 버전보다 높은 것)에 **기록에 없고 가장 오래된 기록보다 높은 것**을 더해 실행한다. 그래서 `.12`까지 올라간 DB는 나중에 `.10`·`.11`이 이미지에 들어오면 `--upgrade`(또는 기동 시 「pending database upgrade」 확인)에서 그 둘을 실행한다(시험: `cmd/upgrade_pending_test.go`). 새로 설치한 DB는 마지막 버전 하나만 기록하므로 그보다 낮은 번호는 지난 이력으로 보고 건너뛴다. 단 이 규칙을 모르는 이전 이미지(axm.9 이하 등)로 되돌린 DB에서는 이전 규칙(가장 높은 기록 기준)대로 움직이므로, 번호가 순서 없이 들어간 DB는 이전 이미지로 `--upgrade`하지 않는다. 마이그레이션은 두 번 실행해도 안전해야 한다(`IF NOT EXISTS`).
@@ -460,6 +460,23 @@ v6.2.0 importer의 UTF-8 오류·실패 복구 결함은 프론트 변경으로 
 - 이미지 교체 = `--upgrade` = `.7` 실행. 새 테이블 둘과 시퀀스 `axm_list_draws_id_seq`가 생긴다. 기본 권한으로 백업 역할이 읽지만 교체 뒤 「못 읽는 테이블·시퀀스 0개」를 확인하고 백업을 1회 돌린다.
 - 이전 이미지(`v6.2.0-axm.4` 이하)로 되돌려도 뽑은 리스트는 보통 리스트라 그대로 보낼 수 있고 트리거도 DB에 남아 동작한다. 버전 2 동적 리스트는 DB 함수가 남아 인원 계산과 발송은 되지만 이전 화면·API는 버전 2를 열거나 고치지 못한다.
 - upstream을 따라갈 때: `axm_filter_members()`는 `.3`과 `.7` 두 곳에 정의가 있고 최신은 `.7`이다. `schema.sql`의 `.7` 블록은 마이그레이션과 글자 단위로 같다(시험이 확인).
+
+## 동적 리스트 인원 제한 (LST-101)
+
+동적 리스트 화면(리스트 만들기·고치기)의 「인원 제한」으로 조건에 맞는 사람 중 **무작위 N명까지**만 리스트에 넣는다. 「제한 없음」(기본)은 지금과 같다. 리스트 관리(일괄 추가)·구독자 화면은 바뀌지 않았다. N은 1~1,000,000이다(`DynamicPickMax`).
+
+- **저장하는 순간 뽑힌 사람이 고정된다.** 규칙의 `pick` 키(`{"n","seed","at","matched","picked"}`)와 표 `axm_dynamic_picks(list_id, subscriber_id)`에 둔다. 클라이언트는 `n`만 보내고 나머지는 서버가 쓴다(보낸 값은 무시). `pick` 키는 `axm_filter_match`·`axm_filter_members`가 읽지 않는다.
+- **다시 계산할 때**(발송 직전·인원 확인·구독자 화면·리스트 인원) 모든 읽기가 지나는 `axm_dynamic_list_members`가 `pick`이 있으면 `axm_pinned_members`로 가서 **뽑힌 사람만** 보고, 그중 지금도 조건에 맞고 차단·해지·제외 리스트·옵트아웃에 걸리지 않은 사람만 낸다(`axm_filter_members`와 같은 판정). 빈자리는 채우지 않고 나중에 조건에 맞게 된 사람은 들어오지 않는다. `pick`이 없는 리스트는 읽는 경로가 그대로다. `axm_pinned_members`는 `SET jit = off`로 인라인되지 않게 해서 구독자 화면의 표 허용 검사(`validateQueryTables`)에 `axm_dynamic_picks`가 나타나지 않는다(사용자 SQL 조건은 이 표를 읽을 수 없다).
+- **새로 뽑는 때**: 새 리스트, 인원 제한을 처음 켬, N 변경, 조건·기준 리스트·제외 리스트·일치 방식 변경, 「다시 뽑기」(`pick_redraw`). 이름·설명·태그·열 묶음·보관만 바꾼 저장은 뽑힌 사람과 `seed`·`at`을 그대로 둔다. 「제한 없음」으로 바꾸면 표의 사람을 지우고 규칙을 다시 본다. 조건에 맞는 사람이 N명보다 적으면 모두 들어가고, 나중에 늘어도 들어오지 않는다. 쓰이는 캠페인이 있어도 막지 않는다(동적 규칙을 고치는 것과 같은 성질).
+- **인원 확인 = 저장될 사람.** `POST /api/lists/dynamic/preview`는 `filter.pick.n`이 있으면 `seed`(없으면 서버가 `crypto/rand`로 1~2^31-1)로 뽑아 `count`(=뽑힌 수), `matched`, `picked`, `seed`, `fingerprint`와 예시(뽑힌 사람 중 ID 순 10명, `canSampleDynamic`일 때만)를 돌려준다. 이미 저장된 리스트의 규칙·N이 그대로면 새로 뽑지 않고 `pick_state`(`n, at, matched, picked, current, blocklisted`)를 돌려준다(`redraw: true`면 새로 뽑는다). 미리보기는 트랜잭션을 잡지 않는다.
+- **저장은 트랜잭션 안에서 다시 뽑아 지문과 비교한다.** `POST /api/lists`·`PUT /api/lists/:id`는 새로 뽑아야 할 때 `pick_seed`·`pick_fingerprint`(미리보기가 준 값)를 요구한다(없으면 400 `lists.dynamic.pick.needPreview`). 서버는 목록 행을 `FOR UPDATE`로 잠그고(고칠 때는 잠근 뒤의 규칙으로 「그대로/새로」를 판단한다) 같은 시드로 지금의 구성원에서 다시 뽑아 `sha256("v1|시드|N|일치 수|오름차순 ID")`를 비교한다. **다르면 409 `lists.dynamic.pick.changed`, 아무것도 바꾸지 않는다**(미리보기와 저장 사이에 조건에 맞는 사람이 바뀐 경우). 같으면 목록 행·표를 한 트랜잭션에서 쓴다. 인원 확인에서 본 사람이 곧 저장되는 사람이다.
+- **뽑는 순서**: `hashint8(구독자ID * 1000003 + 시드)`로 정렬한 앞 N명(같으면 ID 순). 같은 시드·같은 대상이면 같은 사람이다(LST-23 뽑기와 같은 방식).
+- **권한·경계는 그대로**: 만들기 `canMakeLists`, 고치기 목록 manage, 기준·제외 리스트 읽기(`checkDynamicBasePerm`), `ValidateDynamicBase`, 팀 태그 규칙. 새 권한은 없다. 응답에 뽑힌 사람의 ID는 없다(예시는 `canSampleDynamic`일 때만, 감사 기록은 `pick: {n, redraw, matched, picked}`만). 이 경로에는 사용자 SQL 식이 없다(JSON 규칙과 정수 바인드 인자뿐이라 괄호 규칙 대상이 아니다).
+- **삭제와 저장은 순서대로**: `TrashLists`는 복사 전에 목록 행을 ID 순으로 `FOR UPDATE` 잠근다(저장도 같은 행을 잠근다). 잠그지 않으면 삭제가 규칙은 저장 전, 뽑힌 사람은 저장 후 것으로 복사해 복원한 리스트가 제한 2명에 다른 6명을 발송 대상으로 읽었다(`TestDynamicPickDeleteWaitsForSave`).
+- **삭제·복원**: 표에는 외래 키가 없다(40만 명을 외래 키 아래 넣으면 행마다 검사로 10초가 걸렸다). 리스트·구독자를 지우면 문장 단위 트리거(`axm_drop_picks_of_lists`, `axm_drop_picks_of_subscribers`)가 뽑힌 행을 지운다. 휴지통은 `axm_deleted_list_picks`에 사람을 복사하고(휴지통 비우기는 `axm_drop_picks_of_trashed_lists`), 복원 때 아직 있는 구독자만 되돌린다.
+- **마이그레이션 `v6.2.1-axm.26`**: 표 2개·함수 4개(`axm_pinned_members`와 트리거 함수 3)·트리거 3개와 `axm_dynamic_list_members` 재정의(발송 경로의 읽기 함수). schema.sql과 본문이 같다(`TestDynamicDBMigrationParity`). 이전 이미지(`axm.25` 이하)로 되돌려도 DB의 새 `axm_dynamic_list_members`가 남아 있어 `pick`이 있는 리스트는 뽑힌 사람만 읽는다(발송 포함). 이전 화면·API는 `pick`을 모르므로, 그 리스트의 규칙을 다시 저장하면 `pick`이 빠져 제한이 풀린다(이름만 바꾸는 저장은 규칙을 그대로 둔다). 롤백 전 인원 제한을 쓰는 리스트가 있는지 확인한다.
+- **측정(합성 DB, 구독자 50만 명·조건에 맞는 44.3만 명, 컨테이너 4코어. 같은 호스트에서 다른 작업이 돌아 부하 평균이 2~11이었고 값이 흔들렸다)**: 인원 확인은 지금 2.3~2.4초, 인원 제한을 켜면 N=1,000·100,000·500,000에서 1.9~2.7초(부하가 높을 때 7초까지). 새 뽑기 저장(만들기, 3회 연속 측정): N=500,000(뽑힌 44.3만 명)에서 1.7~1.8초로 같은 때의 인원 확인 2.2~3.2초보다 짧다(저장은 예시·제외 집계 없이 뽑기와 쓰기만 한다. 쓰기 자체는 약 0.7초). N=1,000 1.1초, N=100,000 1.0초. 저장 응답은 방금 뽑힌 수를 그대로 쓰고 구성원을 다시 세지 않는다. **기존 리스트의 다시 뽑기 저장**(같은 합성 DB, N=500,000, 4코어, 3회): 확인 2.2초, 저장 2.4~2.6초. 처음 구현은 8.3~8.8초였다. 저장 전에 이전 구성원을 세는 `GetList`가 핸들러와 코어에서 두 번 돌았고(각 약 2.7초, 쓰는 설정만 필요하므로 `GetListNoCount`로 바꿨다), 뽑힌 행 44만 개를 전부 지우고 다시 쓰던 것을 새 뽑기에 없는 행만 지우고 없던 행만 쓰도록 바꿨다(`axm-pick-prune`·`axm-pick-insert`, `ON CONFLICT`는 겹치는 행 44만 개에서 4초가 들어 쓰지 않았다. 리스트 행을 `FOR UPDATE`로 잠근 저장만 이 표에 쓴다). 이름만 바꾸는 저장은 응답에서 구성원을 세므로 뽑힌 사람 읽기 비용을 낸다(1,000명 0.3초, 100,000명 1.5초, 44.3만 명 약 7초). 뽑힌 사람 읽기: 1,000명 0.02초, 100,000명 0.9초, 44.3만 명 3.4~9초(부하 따라), 발송 배치(1,000명 단위) 0.03초.
+- **인원 확인의 3초 기준과 제외 집계 질의 개선(LST-101, 이강주 결정으로 이번 범위에 포함)**: 인원 확인은 제외 집계(`axm-preview-dynamic-excluded`)와 뽑기(또는 개수 세기)를 병렬로 돌리므로 시간은 둘 중 느린 쪽이다. 제외 집계는 조건에 맞는 구독자마다 EXISTS 3개(저장된 리스트는 4개)를 되물어 50만 명 규모에서 3.1~4.4초(병렬 작업자 0)가 걸렸다. 이를 기준 리스트 구독·유효 구독·해지 행·제외 리스트 구독을 각각 한 번 읽어 조인하는 형태로 바꿨다(결과 열은 같다: 이전 질의를 시험 상수로 남기고 여러 모양의 규칙·상태 조합에서 네 값이 같음을 `TestDynamicDBExcludedCountsMatchPerSubscriberForm`이 확인한다). 같은 DB 병렬 작업자 0에서 1.7~1.8초. 오늘의 「인원 확인」(제한 없는 동적 리스트)도 같은 질의를 쓰므로 함께 빨라진다. 인원 확인(합성 50만 명·44.3만 명 일치, N=500,000, 질의를 병렬로 돌리는 4코어, 부하 평균 1.6): 새 리스트 2.0~2.2초, 저장된 리스트의 다시 뽑기 2.2~2.4초, 제한 없는 확인 1.9~2.1초. 약한 환경(컨테이너 2코어, `max_parallel_workers_per_gather=0`, 부하 평균 4): 새 리스트 2.4~3.0초, 저장된 리스트의 다시 뽑기 3.0~3.1초, 제한 없는 확인 2.5~3.1초. 인원 확인 요청은 리스트가 동적인지만 묻고 리스트를 읽지 않는다(`GetList`는 뽑힌 구성원을 세어 40만 명에서 약 2.7초가 더 들었다). 제외 리스트 ID는 정수 열의 범위(10자리)까지 센다. 남은 시간은 뽑기·개수 세기 질의이고, 저장된 리스트는 해지 확인(`axm_filter_members`, 발송 경로와 공유)이 더해져 약 0.5초 더 든다.
 
 ## 캠페인 반응으로 리스트 만들기 (LST-33)
 
@@ -1563,7 +1580,7 @@ upstream 이 `DeleteCampaign(s)` 핸들러를 바꾸면 `cmd/campaigns.go` 의 �
 | 관리자·API 단건 추가 `POST /api/subscribers` | 400, 메시지에 사유와 제안 주소. 헤더 `X-Axm-Address-Rule`(`provider`·`typo`)과 `X-Axm-Suggest`(제안 주소, 퍼센트 인코딩: ASCII 밖의 바이트·제어 문자·`%`만 `%XX`로 바꾼다. `decodeURIComponent`로 읽는다. 폼은 제안의 도메인만 가져와 입력한 이름 앞부분은 그대로 둔다) |
 | 주소 수정 `PUT`·`PATCH /api/subscribers/:id` | **주소가 바뀔 때만** 검사. 이름 등 다른 항목만 고치는 저장은 막지 않는다(옛 주소가 규칙에 걸려도 편집 가능) |
 | 공개 구독 폼 | 400(규칙에 걸린 주소는 사람이 고칠 수 있게 이유를 알린다) |
-| 대량 가져오기 (구독 모드) | 그 행을 넣지 않고 사유별로 센다. 차단 모드는 형식만(무엇이든 차단할 수 있어야 한다) |
+| 대량 가져오기 (구독 모드) | 그 행을 넣지 않고 사유별로 센다. 차단 모드는 형식과 LST-103의 `local`·`tld`만(무엇이든 차단할 수 있어야 하되 주소일 수 없는 값은 아니다) |
 
 `Importer.SanitizeEmail`은 그대로다(`cmd/bounce.go`·`cmd/tx.go`·캠페인 From 검사가 같이 쓴다). `POST /api/subscribers/address-check`의 응답 분류에도 `provider`·`typo`가 들어간다.
 
@@ -1581,7 +1598,7 @@ ZeroBounce, NeverBounce, Kickbox, Bouncer, Emailable, Mailgun Validate, AWS SES 
 
 ### BASIS 크롤러(`creator_emails`)에도 같은 규칙을 두는 것을 권한다 (구현은 별도)
 
-스크래핑 주소가 반송의 원천이므로 listmonk에서 거절되기 전에 추출 단계에서 걸러야 수집량 지표가 맞는다. 방법은 둘이다. (가) BASIS가 `POST /api/subscribers/address-check`를 호출한다 — 규칙이 한 곳이지만 API 사용자와 네트워크가 필요하다. (나) `internal/addrcheck/typo_domains.json`과 Gmail 규칙(위 문단)을 BASIS가 같이 읽는다 — 이 JSON이 (나)를 위해 `go:embed` 파일로 분리돼 있다.
+스크래핑 주소가 반송의 원천이므로 listmonk에서 거절되기 전에 추출 단계에서 걸러야 수집량 지표가 맞는다. 방법은 둘이다. (가) BASIS가 `POST /api/subscribers/address-check`를 호출한다 — 규칙이 한 곳이지만 API 사용자와 네트워크가 필요하다. (나) `internal/addrcheck/typo_domains.json`과 Gmail 규칙(위 문단)을 BASIS가 같이 읽는다 — 이 JSON이 (나)를 위해 `go:embed` 파일로 분리돼 있다. LST-103의 `local`·`tld`도 같다: 로컬부분 규칙(위 「로컬부분 기호·없는 TLD」)과 `iana_tlds.txt`를 읽으면 된다.
 
 ### 운영에서 알 것
 
@@ -1598,11 +1615,13 @@ ZeroBounce, NeverBounce, Kickbox, Bouncer, Emailable, Mailgun Validate, AWS SES 
 
 ### 판정 표
 
-한 주소에 여럿이 걸리면 위에서부터 첫째가 사유다. 거절 = 400(가져오기는 그 행을 넣지 않음).
+한 주소에 여럿이 걸리면 위에서부터 첫째가 사유다. 거절 = 400(가져오기는 그 행을 넣지 않음). 3a·3b(LST-103)는 아래 별도 절.
 
 | 순서 | 코드 | 뜻 | 동작 |
 |---|---|---|---|
 | 1~3 | `format` `provider` `typo` | 1단계 규칙 | 거절 |
+| 3a | `local` | 로컬부분(`@` 앞)에 글자·숫자가 없거나 기호로 시작하거나 끝남 (LST-103) | 거절. 주소만 보는 규칙이라 DB·DNS 앞 |
+| 3b | `tld` | 도메인의 마지막 라벨이 IANA 최상위 도메인 목록에 없음 (LST-103) | 거절. 끌 수 없다 |
 | 4 | `suppressed` | 차단된 주소(`axm_suppressed_emails`) | 거절. 전에는 조용히 차단 상태로 들어갔다 |
 | 5 | `bounced` | hard 반송·수신 거부 신고 이력(`axm_bounced_emails`) | 거절 |
 | 6 | `disposable` | 일회용 도메인(내장 목록에 도메인 자체가 있을 때만: 정확 일치) | 거절 |
@@ -1613,7 +1632,7 @@ ZeroBounce, NeverBounce, Kickbox, Bouncer, Emailable, Mailgun Validate, AWS SES 
 
 DB(4·5)를 DNS(7·8)보다 먼저 본다: 차단·반송이면 DNS를 기다리지 않는다. 일회용을 거절, 역할을 경고로 둔 것은 사람이 승인했다(2026-11-23). 일회용 거절은 목록의 도메인과 **정확히 일치**할 때만이다(`addrcheck.ListedDisposable`). 목록 도메인의 하위 도메인(`x.mailinator.com`)은 캠페인·리스트 패널에서는 지금처럼 일회용 경고로 분류되지만 관문은 거절하지 않고, 열 맞춤 검토도 그 행을 빼지 않는다(`basic`이면 1단계대로 경고). 바꾸려면 `Gate`의 줄과 열 맞춤 스위치 문구만 바뀐다.
 
-- **차단 모드 가져오기와 `status: blocklisted` 단건 추가·수정은 4~8(차단·반송·일회용·DNS)을 보지 않는다**(무엇이든 차단할 수 있어야 한다). 1~3은 둘이 다르다: **차단 모드 CSV는 형식과 설정의 도메인 허용·차단 목록(`privacy.domain_*`)만** 본다(오타 도메인 `gmail.con`은 들어간다), **`blocklisted` 단건 추가·수정은 1~3 전부**(오타·Gmail 규칙은 400)를 본다.
+- **차단 모드 가져오기와 `status: blocklisted` 단건 추가·수정은 4~8(차단·반송·일회용·DNS)을 보지 않는다**(무엇이든 차단할 수 있어야 한다). 1~3은 둘이 다르다: **차단 모드 CSV는 형식과 설정의 도메인 허용·차단 목록(`privacy.domain_*`), 그리고 LST-103의 `local`·`tld`만** 본다(없는 TLD `gmail.con`과 기호 로컬 `-abc@`는 거절하고, `gmail.co` 같은 실재 TLD의 오타와 6자 미만 Gmail 이름은 들어간다), **`blocklisted` 단건 추가·수정은 1~3 전부**(오타·Gmail 규칙은 400)를 본다.
 - **공개 구독 폼은 4·5를 보지 않는다**(차단·반송 여부를 밖에서 알아낼 수 없게). 차단된 주소는 지금처럼 트리거가 차단 상태로 넣는다. 1~3·6~8은 본다.
 - 주소 수정은 **주소가 바뀔 때만** 본다. 같으면 DB도 DNS도 조회하지 않는다.
 - 이미 있는 구독자의 행도 걸리면 새 리스트에 붙지 않는다(hard 반송 이력이 있는 기존 구독자 포함).
@@ -1629,7 +1648,7 @@ DB(4·5)를 DNS(7·8)보다 먼저 본다: 차단·반송이면 DNS를 기다리
 
 ### API
 
-- 거절 400의 헤더 `X-Axm-Address-Rule`에 새 코드(`suppressed bounced disposable nullmx dead`)도 실린다. 메시지는 i18n `subscribers.addr.<코드>`.
+- 거절 400의 헤더 `X-Axm-Address-Rule`에 새 코드(`suppressed bounced disposable nullmx dead`, LST-103의 `local tld`)도 실린다. 메시지는 i18n `subscribers.addr.<코드>`.
 - 통과했지만 경고가 있으면 200 응답에 헤더 `X-Axm-Address-Warn: role|unknown`. 본문은 바뀌지 않는다(API 호환).
 - `POST /api/subscribers/address-check`(열 맞춤 검토): 응답 `issues`에 `suppressed`·`bounced`가 더해진다(강도가 `basic`이면 없음). 응답의 `gate`(`full`·`nodns`·`basic`)는 서버의 강도다: `nodns`·`basic`이면 이 API도 DNS를 조회하지 않고(가져오기와 같은 결과가 되도록), `basic`이면 열 맞춤이 일회용을 거절 대상이 아닌 경고로 다룬다(서버가 거절하지 않으므로 원본 CSV와 같은 행이 들어간다). `Summary`의 숫자는 바뀌지 않는다(캠페인·리스트 패널이 같이 쓴다). **이 API로 `subscribers:import` 권한자가 다른 팀이 차단한 주소를 포함해 차단·반송 여부를 보게 된다.** 가져오기 결과 상자에서 어차피 보이는 정보라 승인된 범위다(2026-11-23).
 - 가져오기 상태에 `axm_warned`(사유별 `role` `unknown`)와 `axm_warned_total`. 경고 행은 들어가고 건수만 센다. 거절 CSV에는 넣지 않는다(「넣지 않은 행」의 뜻을 지킨다). 감사 기록 `import.finish` detail에 `warned`. 사유 코드는 위 표와 같다(`axm_rejected`에 `suppressed` `bounced` `disposable`이 더해진다).
@@ -1639,8 +1658,32 @@ DB(4·5)를 DNS(7·8)보다 먼저 본다: 차단·반송이면 DNS를 기다리
 
 1단계(LST-43)의 조회기를 쓰되 세 가지를 바꿨다. MX가 없으면 A와 AAAA를 **따로** 묻는다(`LookupIP`의 `ip4`·`ip6`): 둘 다 「그런 기록 없음」일 때만 `dead`이고, 한쪽이 일시 오류면 `unknown`이다(Go 리졸버의 `LookupIPAddr`는 한쪽이 없고 한쪽이 SERVFAIL이어도 「없음」이라 답해 멀쩡한 도메인이 죽은 것으로 보였다). **확인 못 함(`unknown`)도 60초 캐시**(`UnknownTTL`)해서 응답 없는 도메인을 묶음마다 3초씩 다시 기다리지 않는다. **새 조회는 초당 50건까지만 시작**(`MaxPerSecond`, 모든 요청 합산. 동시 8개 상한은 그대로)해 큰 가져오기가 호스트의 리졸버를 몰아치지 않게 한다. 컨테이너의 리졸버가 초당 50건을 못 받아 주면 이 옵션을 낮춘다. 상한은 최근 50번의 시작 시각을 기억해 지키므로 프로세스가 잠시 멈췄다 풀려도 어느 1초에도 50건을 넘지 않는다. 측정(가짜 리졸버: 정상 20ms, 도메인의 5%는 3초 무응답): 5만 행·도메인 2천 종이 45초, 가장 긴 묶음 10초, 동시 8개·초당 51건 이하, 확인 못 함 2,757행. 측정 시험은 `go test -run '^TestGateImportTiming$' ./cmd`로만 돈다.
 
+### 로컬부분 기호·없는 TLD (LST-103)
+
+운영 가져오기에서 `-@a6.nyc`·`++@brunaa.secrett`·`-abc@icloud.com`처럼 로컬부분이 기호뿐이거나 기호로 시작하는 값, 실재하지 않는 TLD가 유효한 주소로 들어왔다(`net/mail`은 이를 받는다). 두 규칙을 더했다. 둘 다 주소만 보므로 `typo` 다음, DB·DNS 앞(판정 순서 `format provider typo local tld suppressed bounced disposable nullmx dead`)이고, **끌 수 있는 설정이 없다**. 거절 사유 코드는 `local`·`tld`다: 가져오기 결과(`axm_rejected`)·거절 CSV 사유 칸·감사 `import.finish`의 `rejected`·400의 `X-Axm-Address-Rule`·`POST /api/subscribers/address-check`의 `issues`에 나온다.
+
+- **`local`** (`addrcheck.localIssue`): `+태그`를 떼지 않은 로컬부분 전체를 글자(유니코드 L)·숫자(N)·결합 표지(M)로 본다. **첫 글자가 글자·숫자**여야 하고 **끝이 글자·숫자**여야 한다. 끝의 결합 표지(M)는 앞 글자에 붙는 것으로 보고 건너뛴다: 데바나가리 `नमस्ते`는 통과하고, 기호에 표지가 붙은 `abc-` + U+0301은 기호로 끝나므로 걸린다. 그러니 글자·숫자가 하나도 없는 값, `- + . _`뿐 아니라 `・`(U+30FB)·이모지 같은 비ASCII 기호로 시작하거나 끝나는 값도 걸린다. `kim+news@`·`john_smith@`·`o'brien@`·`a@`·`1@`·`홍길동@`는 통과한다. Gmail 규칙(`provider`)이 먼저 걸리는 주소는 `provider`로만 센다.
+- **`tld`** (`addrcheck.knownTLD`): `asciiDomain`(punycode·소문자)의 마지막 라벨이 `internal/addrcheck/iana_tlds.txt`에 없으면 거절한다. 점 없는 도메인(`kim@localhost`, `kim@con`)은 그 라벨이 TLD다. **예약 이름(`test` `example` `invalid` `localhost` `local` `internal`)도 거절한다**: 우회 설정은 없다. 주소 리터럴(`[192.0.2.1]`)은 TLD를 보지 않는다. 오타 도메인(`typo`)에 걸리는 주소는 `typo`로만 센다(`gmail.con`은 `typo`).
+- 로컬부분이 틀린 주소의 오타 도메인은 제안하지 않는다(`-abc@gmail.con`을 `-abc@gmail.com`으로 고치라 해도 다시 거절되므로 `local`로 알린다).
+- **모든 길에 같은 규칙**: 가져오기(CSV·API, 구독 모드·차단 모드), 관리자·API 단건 추가·수정(`status: blocklisted`도, 주소가 바뀔 때만), 공개 구독 폼, `basic`·`nodns`·`full` 모두. 차단 모드는 `addrcheck.SyntaxIssue`로 `local`·`tld`만 본다. 차단 가져오기는 도메인 라벨 검사(`format`)를 하지 않으므로 `SyntaxIssue`는 도메인 라벨이 틀린 주소(`-abc@-mx.secrett`, `kim@foo_bar.secrett`)도 로컬·TLD 규칙으로 판정한다(라벨만 틀리고 TLD는 실재하는 `kim@-host.com`은 전과 같다).
+- **보이지 않는 문자 정리를 세 길이 같이 한다**: 가져오기·단건 추가·수정·공개 폼이 판정·저장 전에 같은 함수 `utils.StripInvisible`(U+FEFF, U+200B–U+200D, U+2060 제거)을 쓴다. 열 맞춤 화면(`frontend/src/lib/csv-import.js` `cleanEmail`)이 지우는 집합과 같다. 한 길에서만 바뀐 주소가 다른 구독자와 맞아 막히거나 덮어쓰이는 일이 없다. `Importer.SanitizeEmail`(반송·트랜잭션 메일 공용)은 바꾸지 않았다.
+- **열 맞춤 화면도 서버와 같게**: `validEmail`이 점 없는 도메인을 서버 판정에 맡긴다(`kim@localhost` → `tld`). 열 맞춤이 `duplicate`로 빼는 반복 주소는 첫 행이 사유로 빠졌으면 같은 사유로 함께 센다(원본 업로드가 행마다 세는 것과 같다). 구독 모드는 화면이 `axm_excluded`로 보내고, 서버가 거절하는 첫 행(차단 모드의 `local`·`tld` 포함)의 반복 행은 업로드 요청의 `axm_repeats`(행 번호·주소·첫 행 번호 `of`)로 보내 서버가 첫 행과 같은 사유로 센다(`Session.reject`; 사유는 서버가 정하고 요청에서 읽지 않는다). 점검 API가 `local`·`tld`를 `issues`에 낸다.
+- **패널은 그대로**: 캠페인·리스트 주소 검사 패널(`CheckListAddresses`)은 `Provider`·`Typo`처럼 `Local`·`TLD`도 지우고 센다 — 확정·위험 숫자는 DNS·일회용·역할 판정만으로 전과 같다. 열 맞춤 검토(`CheckImportAddresses`)는 새 분류를 낸다.
+- **기존 구독자는 건드리지 않는다**(정리는 별도 일). 주소를 바꾸지 않는 수정(이름·속성)은 관문도 보이지 않는 문자 정리도 거치지 않는다: 화면이 저장된 주소를 그대로 보내는 PUT과 이름만 담은 PATCH는 주소를 그대로 둔다(저장된 주소에 제로폭 공백이 있어도 지워지지 않는다). 저장된 주소와 다른 주소가 올 때만 정리하고 관문을 거친다. 이미 있는 구독자의 행이 가져오기에서 걸리면 새 리스트에 붙지 않는다.
+- **테스트 주소**: 예약 TLD도 거절하므로 관문을 지나는 시험 주소는 실재 TLD를 쓴다. 규칙은 `<도메인>.example.net`(`ok.test` → `ok.test.example.net`; `example.net`은 RFC 2606 예약 2단계 도메인이고 `net`은 IANA에 있다). 한 파일에서는 관문 입력·SQL·단언·가짜 DNS 키를 같이 바꾼다. 자리표시 판정 시험(`senders_test.go`, `axm_preflight*_test.go`, `axm_test_send*_test.go`, Cypress `sender-addresses`·`from-addresses`·`campaign-test-send`)은 `.test`·`.invalid` 자체를 비교하므로 관문 주소만 바꿨다.
+- **롤백**: DB 변경이 없다. 이전 이미지로 되돌리면 거절이 사라진다. `LISTMONK_app__axm_address_gate=basic`으로는 꺼지지 않는다(`basic`도 이 두 규칙을 본다).
+- **오탐**: `john_@`·`kim-@`처럼 기호로 끝나는 실제 사서함이 드물게 있을 수 있다(요구대로 거절).
+- 시험: `internal/addrcheck/tld_test.go`·`gate_test.go`, `cmd/axm_address_symbols_db_test.go`(모든 길·강도·가져오기 두 모드·보이지 않는 문자 세 길·패널 불변), `TestImportFinishAuditHasNewReasons`, `address-gate.cy.js`.
+
+#### 재검토 수정 (2건 critical, 2건 major)
+1. **[critical] 이름만 수정하면 제로폭 공백이 지워짐**: `UpdateSubscriber`(PUT)·`PatchSubscriber`는 보낸 주소가 저장된 주소와 같으면(대소문자·공백 무시) 정리·관문을 건너뛰고 저장값을 그대로 둔다. 다른 주소일 때만 `StripInvisible`로 정리한다. 시험 `TestGateNameOnlyEditKeepsTheStoredAddress`.
+2. **[critical] 차단 모드가 라벨이 틀린 도메인의 기호·가짜 TLD 주소를 저장함**: `SyntaxIssue`가 `Classify`의 `Format`에서 먼저 빈 값을 돌려주던 것을 `SanitizeEmail` 뒤 로컬·TLD 판정으로 바꿨다(`-abc@-mx.secrett`=local, `kim@-host.secrett`·`kim@foo_bar.secrett`=tld). 시험 `TestUnknownTLD`, `TestGateBlocklistImportSyntaxAndRepeats`.
+3. **[major] 차단 모드 열 맞춤에서 반복된 local·tld 행 누락**: 위 `axm_repeats`. Cypress `address-gate`에 차단 모드 raw·mapping 쌍 시험(행 [2,3,5,6,7]·local 3·tld 2 동일).
+4. **[major] 기호 뒤 결합 문자가 local을 통과함**: `localIssue`가 끝의 결합 표지를 건너뛴 마지막 글자로 판정한다. 시험 `TestLocalPartSymbols`(`abc-` + U+0301 등).
+
 ### 목록의 출처와 갱신 방법
 
+- `internal/addrcheck/iana_tlds.txt` (LST-103): IANA 루트 영역 최상위 도메인(https://data.iana.org/TLD/tlds-alpha-by-domain.txt), 버전 2026120300(2026-12-03 07:07 UTC 갱신, 1,435개)·2026-12-04에 받음. 머리말에 출처·버전·받은 파일의 sha256. 갱신: 같은 주소의 새 파일로 줄을 바꾸고 머리말의 버전·날짜를 고친 뒤 `rules.go`의 `RulesVersion`을 올리고 `scripts/axm/axm check`. 새 TLD는 갱신 전까지 거절된다(자동 갱신 없음).
 - `internal/addrcheck/disposable_domains.txt`: disposable-email-domains(CC0)의 커밋 `f4cad16e`(2026-11-18)에 고정. 갱신: 새 커밋의 파일로 바꾸고 파일 머리말과 「일회용 도메인 목록」 절의 커밋을 고친다. 이번에 새 커밋으로 올리지 않았다.
 - `internal/addrcheck/role_locals.txt`(전에는 `roles.go`의 코드): 역할 사서함 이름. 출처는 RFC 2142의 사서함 이름과 이 포크가 손으로 더한 흔한 창구 이름이다(외부 목록이 아님). 갱신: 줄을 더하거나 빼고 `go test ./internal/addrcheck/`. 내용은 전과 같다.
 - 두 파일 머리말에 `Source`·`To update`(와 `Commit`·`License` 또는 `Updated`)가 있어야 하고 항목이 1개 이상이어야 한다(`gate_test.go`).

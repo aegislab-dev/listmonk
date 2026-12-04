@@ -209,8 +209,10 @@ test('empty attributes omitted; blank names and attributes serialize to empty fi
 
 test('email cleaning, validation, first duplicate wins, logical source rows and issue examples', () => {
   assert.equal(cleanEmail('\ufeff\u00a0< AB\u200b@EXAMPLE.INVALID >\u2060'), 'ab@example.invalid');
-  for (const email of ['a@localhost', 'a@@example.invalid', '@example.invalid', 'a@.invalid', 'a@example.', 'a b@example.invalid', 'a\x01@example.invalid']) assert.equal(validEmail(email), false, email);
-  const parsed = parseCSV('email,name\n AB@EXAMPLE.INVALID ,"first\nname"\nab@example.invalid,second\n,b\nbad@localhost,b\n\nc@example.invalid,C');
+  // A name with no dot is left to the server, which gives the row the reason "tld" (LST-103).
+  assert.equal(validEmail('a@localhost'), true);
+  for (const email of ['a@@example.invalid', '@example.invalid', 'a@.invalid', 'a@example.', 'a b@example.invalid', 'a\x01@example.invalid']) assert.equal(validEmail(email), false, email);
+  const parsed = parseCSV('email,name\n AB@EXAMPLE.INVALID ,"first\nname"\nab@example.invalid,second\n,b\nbad@example.,b\n\nc@example.invalid,C');
   const result = convertCSV(parsed, suggestOn(parsed));
   assert.deepEqual(result.summary, {
     imported: 2, cleaned: 1, empty: 1, invalid: 1, duplicate: 1, malformed: 0, address: 0,
@@ -218,7 +220,7 @@ test('email cleaning, validation, first duplicate wins, logical source rows and 
   assert.deepEqual(result.sourceRows, [2, 7]);
   assert.equal(unpack(result)[0].name, 'first\nname');
   assert.deepEqual(result.examples.duplicate, [{ row: 3, email: 'ab@example.invalid' }]);
-  assert.deepEqual(result.examples.invalid, [{ row: 5, email: 'bad@localhost' }]);
+  assert.deepEqual(result.examples.invalid, [{ row: 5, email: 'bad@example.' }]);
   assert.deepEqual(result.preview[0], {
     row: 2, email: 'ab@example.invalid', name: 'first\nname', attributes: [], changed: {}, dropped: [],
   });
@@ -517,4 +519,29 @@ test('the excluded rows CSV adds the suggestion column only when a row has a sug
     { row: 5, email: 'a@gone.invalid', reasons: ['No mail server'] },
   ], ['Row', 'E-mail', 'Reason', 'Suggested']);
   assert.equal(csv, 'Row,E-mail,Reason,Suggested\r\n2,kim@gmail.con,Misspelled domain,kim@gmail.com\r\n5,a@gone.invalid,No mail server,');
+});
+
+test('a name with no dot goes to the address check, and an address that appears again is traced to its first row (LST-103)', () => {
+  const parsed = parseCSV('email,name\n-@a6.nyc,A\nkim@localhost,B\n-@a6.nyc,C\nkim+news@example.invalid,D\nkim@localhost,E');
+  const result = convertCSV(parsed, suggestMapping(parsed));
+  assert.deepEqual(result.invalidRows, []);
+  assert.deepEqual(result.checkEmails, ['-@a6.nyc', 'kim@localhost', 'kim+news@example.invalid']);
+  assert.deepEqual(result.checkRows, [2, 3, 5]);
+  assert.deepEqual(result.duplicateRows, [{ row: 4, email: '-@a6.nyc', of: 2 }, { row: 6, email: 'kim@localhost', of: 3 }]);
+  assert.equal(result.summary.duplicate, 2);
+});
+
+test('mailbox name and top-level domain are refused by the server, so the review leaves those rows out too (LST-103)', () => {
+  for (const gate of ['full', 'nodns', 'basic', '']) {
+    const { confirmed } = addressClasses(gate);
+    assert.ok(confirmed.includes('local') && confirmed.includes('tld'), gate);
+    // The reason of a row is the first class the server refuses: the same order as the gate table.
+    assert.ok(confirmed.indexOf('typo') < confirmed.indexOf('local') && confirmed.indexOf('local') < confirmed.indexOf('tld') && confirmed.indexOf('tld') < confirmed.indexOf('suppressed'));
+  }
+  assert.deepEqual(addressExcludedRows({ 2: ['local'], 4: ['tld', 'role'], 6: ['role'] }), [2, 4]);
+  assert.deepEqual(addressExcludedRows({ 2: ['local'], 4: ['tld'] }, { gate: 'basic' }), [2, 4]);
+});
+
+test('cleaning an address takes out the same invisible characters as the server does (LST-103)', () => {
+  for (const invisible of ['\ufeff', '\u200b', '\u200c', '\u200d', '\u2060']) assert.equal(cleanEmail(`kim${invisible}@example.com`), 'kim@example.com');
 });

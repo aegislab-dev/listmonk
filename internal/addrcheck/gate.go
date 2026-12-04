@@ -18,7 +18,11 @@ type Facts struct {
 //
 // An address that falls into several classes is refused for the first of these:
 //
-//	format, provider, typo, suppressed, bounced, disposable, nullmx, dead
+//	format, provider, typo, local, tld, suppressed, bounced, disposable, nullmx, dead
+//
+// local (the mailbox name has no letter or digit, or starts or ends with a symbol) and tld (the
+// domain does not end in an IANA top-level domain) look at the address alone, like the three
+// before them, so they come before the database and DNS: nothing is waited for (LST-103).
 //
 // A disposable domain is refused only when the domain itself is on the list (exact match).
 // The database facts come before DNS so that a blocklisted address is never waited for. With
@@ -33,6 +37,10 @@ func Gate(v Verdict, f Facts, dns bool) (reject, warn string) {
 		return ClassProvider, ""
 	case v.Typo:
 		return ClassTypo, ""
+	case v.Local:
+		return ClassLocal, ""
+	case v.TLD:
+		return ClassTLD, ""
 	case f.Suppressed:
 		return ClassSuppressed, ""
 	case f.Bounced:

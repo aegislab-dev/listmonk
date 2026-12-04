@@ -26,34 +26,48 @@ WITH f AS (
         CASE WHEN $1::JSONB->>'version' = '2' THEN jsonb_set($1::JSONB, '{version}', '1'::JSONB) ELSE $1::JSONB END AS j,
         CASE WHEN $1::JSONB->>'version' = '2' THEN COALESCE($1::JSONB->'exclude'->'lists', '[]'::JSONB) ELSE '[]'::JSONB END AS excl
 ),
+-- Each fact about a subscriber is read once for the whole base (a set to join), not asked again
+-- for every matching subscriber: with 400,000 matches the per-subscriber form took seconds.
+base_any AS (
+    SELECT DISTINCT sl.subscriber_id FROM subscriber_lists sl JOIN lists l ON l.id = sl.list_id
+    WHERE l.axm_filter IS NULL
+        AND ($1::JSONB->'base'->>'type' = 'all' OR
+            ($1::JSONB->'base'->>'type' = 'lists' AND
+                COALESCE($1::JSONB->'base'->'lists', '[]'::JSONB) @> to_jsonb(l.id)))
+),
+valid AS (
+    SELECT DISTINCT sl.subscriber_id FROM subscriber_lists sl JOIN lists l ON l.id = sl.list_id
+    WHERE l.axm_filter IS NULL
+        AND ($1::JSONB->'base'->>'type' = 'all' OR
+            ($1::JSONB->'base'->>'type' = 'lists' AND
+                COALESCE($1::JSONB->'base'->'lists', '[]'::JSONB) @> to_jsonb(l.id)))
+        AND CASE WHEN l.optin = 'double' THEN sl.status = 'confirmed'
+            ELSE sl.status != 'unsubscribed' END
+),
+opted AS (
+    SELECT ex.subscriber_id FROM subscriber_lists ex
+    WHERE $2::INT IS NOT NULL AND ex.list_id = $2::INT AND ex.status = 'unsubscribed'
+),
+on_excl AS (
+    SELECT DISTINCT xl.subscriber_id FROM subscriber_lists xl
+    WHERE xl.list_id IN (
+        SELECT t.n::INT FROM (
+            SELECT (e.value #>> '{}')::BIGINT AS n FROM f,
+                jsonb_array_elements(CASE WHEN jsonb_typeof(f.excl) = 'array' THEN f.excl ELSE '[]'::JSONB END) e
+            WHERE jsonb_typeof(e.value) = 'number' AND (e.value #>> '{}') ~ '^[0-9]{1,10}$'
+        ) t WHERE t.n BETWEEN 1 AND 2147483647)
+),
 c AS (
     SELECT s.status = 'blocklisted' AS blocked,
-        EXISTS (
-            SELECT 1 FROM subscriber_lists sl JOIN lists l ON l.id = sl.list_id
-            WHERE sl.subscriber_id = s.id AND l.axm_filter IS NULL
-                AND ($1::JSONB->'base'->>'type' = 'all' OR
-                    ($1::JSONB->'base'->>'type' = 'lists' AND
-                        COALESCE($1::JSONB->'base'->'lists', '[]'::JSONB) @> to_jsonb(l.id)))
-                AND CASE WHEN l.optin = 'double' THEN sl.status = 'confirmed'
-                    ELSE sl.status != 'unsubscribed' END
-        ) AS valid,
-        $2::INT IS NOT NULL AND EXISTS (
-            SELECT 1 FROM subscriber_lists ex WHERE ex.subscriber_id = s.id
-                AND ex.list_id = $2::INT AND ex.status = 'unsubscribed'
-        ) AS opted_out,
-        EXISTS (
-            SELECT 1 FROM subscriber_lists xl WHERE xl.subscriber_id = s.id
-                AND f.excl @> to_jsonb(xl.list_id)
-        ) AS on_exclude
+        v.subscriber_id IS NOT NULL AS valid,
+        o.subscriber_id IS NOT NULL AS opted_out,
+        x.subscriber_id IS NOT NULL AS on_exclude
     FROM subscribers s CROSS JOIN f
+    JOIN base_any b ON b.subscriber_id = s.id
+    LEFT JOIN valid v ON v.subscriber_id = s.id
+    LEFT JOIN opted o ON o.subscriber_id = s.id
+    LEFT JOIN on_excl x ON x.subscriber_id = s.id
     WHERE (f.none OR axm_filter_match(s.attribs, f.j))
-        AND EXISTS (
-            SELECT 1 FROM subscriber_lists sl JOIN lists l ON l.id = sl.list_id
-            WHERE sl.subscriber_id = s.id AND l.axm_filter IS NULL
-                AND ($1::JSONB->'base'->>'type' = 'all' OR
-                    ($1::JSONB->'base'->>'type' = 'lists' AND
-                        COALESCE($1::JSONB->'base'->'lists', '[]'::JSONB) @> to_jsonb(l.id)))
-        )
 )
 SELECT COUNT(*) FILTER (WHERE blocked) AS blocklisted,
     COUNT(*) FILTER (WHERE NOT blocked AND NOT valid) AS unsubscribed,

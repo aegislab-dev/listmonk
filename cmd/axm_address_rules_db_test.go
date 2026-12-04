@@ -192,7 +192,7 @@ func TestAddressRulesSingleAdd(t *testing.T) {
 
 	// A domain that breaks the label syntax is refused as malformed, and a real company's
 	// domain is not taken for a misspelling.
-	for _, email := range []string{"review@bad_domain.example", "review@-bad.example", "review@bad-.example"} {
+	for _, email := range []string{"review@bad_domain.example", "review@-bad.example.example.net", "review@bad-.example.example.net"} {
 		if code, _ := add(email); code != http.StatusBadRequest {
 			t.Errorf("%s: want 400, got %d", email, code)
 		}
@@ -202,7 +202,7 @@ func TestAddressRulesSingleAdd(t *testing.T) {
 	}
 
 	// Good addresses go in; a name with a tag and Workspace domains too.
-	for _, email := range []string{"kim.lee@gmail.com", "kimlee+news@gmail.com", "ab@workspace-customer.example", "kim_lee@company.co"} {
+	for _, email := range []string{"kim.lee@gmail.com", "kimlee+news@gmail.com", "ab@workspace-customer.example.example.net", "kim_lee@company.co"} {
 		if code, msg := add(email); code != http.StatusOK {
 			t.Errorf("%s: want 200, got %d %q", email, code, msg)
 		}
@@ -254,7 +254,7 @@ func TestAddressRulesEdit(t *testing.T) {
 func TestAddressRulesImport(t *testing.T) {
 	e := newRulesEnv(t)
 	csvIn := "email,name\n" +
-		"good.one@example.invalid,\"Good\nOne\"\n" + // a cell with a line break is one row
+		"good.one@example.invalid.example.net,\"Good\nOne\"\n" + // a cell with a line break is one row
 		"\n" + // a blank line: the reader skips it, the file line numbers do not
 		"kimlee@gmail.con,Typo One\n" +
 		"kimlee@gmaii.com,Typo Two\n" +
@@ -263,7 +263,7 @@ func TestAddressRulesImport(t *testing.T) {
 		"john_smith77@gmail.com,Underscore\n" +
 		"not-an-address,Broken\n" +
 		"kimlee@gmail.com,Good Two\n"
-	params := `{"mode":"subscribe","subscription_status":"confirmed","delim":",","lists":[` + itoa(e.aList) + `],"axm_excluded":[{"row":50,"email":"x@gone.invalid","reason":"dead"},{"row":51,"email":"y@z","reason":"bogus"}]}`
+	params := `{"mode":"subscribe","subscription_status":"confirmed","delim":",","lists":[` + itoa(e.aList) + `],"axm_excluded":[{"row":50,"email":"x@gone.invalid.example.net","reason":"dead"},{"row":51,"email":"y@z","reason":"bogus"}]}`
 	if code := e.importAs(e.as(e.superAdmin), params, csvIn); code != 200 {
 		t.Fatal(code)
 	}
@@ -272,7 +272,7 @@ func TestAddressRulesImport(t *testing.T) {
 		st.AxmRejected["typo"] != 3 || st.AxmRejected["provider"] != 2 || st.AxmRejected["format"] != 1 {
 		t.Fatalf("stats %+v", st)
 	}
-	if e.count("kimlee@gmail.con") != 0 || e.count("abc@gmail.com") != 0 || e.count("kimlee@gmail.com") != 1 || e.count("good.one@example.invalid") != 1 {
+	if e.count("kimlee@gmail.con") != 0 || e.count("abc@gmail.com") != 0 || e.count("kimlee@gmail.com") != 1 || e.count("good.one@example.invalid.example.net") != 1 {
 		t.Fatal("only the good rows are stored")
 	}
 
@@ -312,7 +312,7 @@ func TestAddressRulesImport(t *testing.T) {
 	if len(rows) != 8 || rows[0][0] != "Row (header = 1)" {
 		t.Fatalf("csv: %v", rows)
 	}
-	if got := strings.Join(rows[1], "|"); got != "50|x@gone.invalid|No domain or mail server|" {
+	if got := strings.Join(rows[1], "|"); got != "50|x@gone.invalid.example.net|No domain or mail server|" {
 		t.Fatalf("the row the column mapping left out comes first: %s", got)
 	}
 	if got := strings.Join(rows[2], "|"); got != "4|kimlee@gmail.con|Misspelled domain|kimlee@gmail.com" {
@@ -323,16 +323,18 @@ func TestAddressRulesImport(t *testing.T) {
 	}
 	e.a.importer.Stop()
 
-	// Blocklisting takes any address.
+	// Blocklisting takes any address except one that cannot be an address at all (LST-103): a
+	// domain that does not end in an IANA top-level domain (gmail.con) or a bad mailbox name.
+	// A Gmail name under 6 characters and a misspelling of a real domain (gmail.co) still go in.
 	blk := `{"mode":"blocklist","delim":",","lists":[]}`
-	if code := e.importAs(e.as(e.superAdmin), blk, "email,name\nkimlee@gmail.con,X\nabc@gmail.com,Y\n"); code != 200 {
+	if code := e.importAs(e.as(e.superAdmin), blk, "email,name\nkimlee@gmail.con,X\nabc@gmail.com,Y\nkimlee@gmail.co,Z\n"); code != 200 {
 		t.Fatal(code)
 	}
-	if st := e.lastImport; st.Imported != 2 || st.AxmRejectedTotal != 0 {
+	if st := e.lastImport; st.Imported != 2 || st.AxmRejectedTotal != 1 || st.AxmRejected["tld"] != 1 {
 		t.Fatalf("blocklist stats %+v", st)
 	}
 	var n int
-	e.get(&n, `SELECT COUNT(*) FROM subscribers WHERE email IN ('kimlee@gmail.con','abc@gmail.com') AND status = 'blocklisted'`)
+	e.get(&n, `SELECT COUNT(*) FROM subscribers WHERE email IN ('kimlee@gmail.con','abc@gmail.com','kimlee@gmail.co') AND status = 'blocklisted'`)
 	if n != 2 {
 		t.Fatalf("blocklisted %d", n)
 	}

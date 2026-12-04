@@ -17,6 +17,12 @@ FROM campaign_lists cl JOIN campaigns c ON c.id = cl.campaign_id
 WHERE cl.list_id = ANY($1::INT[]) AND c.status IN ('running', 'paused', 'scheduled')
 ORDER BY cl.list_id, c.id;
 
+-- name: axm-trash-lock-lists
+-- The lists $1, locked in ID order before anything is copied: a save of a list locks its row
+-- too, so a delete and a save take turns, and every copy after this reads the list as the save
+-- left it (rule and picks of the same time, LST-101).
+SELECT id FROM lists WHERE id = ANY($1::INT[]) ORDER BY id FOR UPDATE;
+
 -- name: axm-trash-save-lists
 -- Copies the lists $1 into the trash with the user who deletes them ($2 ID, $3 username,
 -- $4 name). Their subscriptions are copied by axm-trash-save-subs. Runs in the transaction

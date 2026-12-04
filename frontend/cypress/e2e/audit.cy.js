@@ -3,7 +3,7 @@
 const stamp = Date.now();
 const listName = `기록시험${stamp}`;
 const renamed = `기록시험개명${stamp}`;
-const email = `audit-${stamp}@example.invalid`;
+const email = `audit-${stamp}@example.invalid.example.net`;
 let listId;
 
 describe('activity log', () => {
@@ -63,7 +63,7 @@ describe('activity log', () => {
 
   it('counts what a bulk action by search reached, not every subscriber', () => {
     ['a', 'b', 'c'].forEach((n) => cy.request('POST', '/api/subscribers', {
-      email: `bulk-${stamp}-${n}@example.invalid`, name: `대량시험${stamp}${n}`, status: 'enabled', lists: [],
+      email: `bulk-${stamp}-${n}@example.invalid.example.net`, name: `대량시험${stamp}${n}`, status: 'enabled', lists: [],
     }));
     cy.request('POST', '/api/subscribers/query/delete', { search: `대량시험${stamp}a`, list_ids: [] });
     cy.request('/api/audit?per_page=all&action=subscriber.delete').then(({ body }) => {
@@ -79,11 +79,11 @@ describe('activity log', () => {
   it('records a change of a user role with both role names', () => {
     cy.request('POST', '/api/roles/users', { name: `기록역할${stamp}`, permissions: ['subscribers:get'] }).then(({ body: role }) => {
       cy.request('POST', '/api/users', {
-        username: `rec${stamp}`, type: 'user', name: '기록 사용자', email: `rec-${stamp}@example.invalid`, status: 'enabled',
+        username: `rec${stamp}`, type: 'user', name: '기록 사용자', email: `rec-${stamp}@example.invalid.example.net`, status: 'enabled',
         password_login: true, password: 'record-pass-1234', user_role_id: role.data.id,
       }).then(({ body: user }) => {
         cy.request('PUT', `/api/users/${user.data.id}`, {
-          username: `rec${stamp}`, type: 'user', name: '기록 사용자', email: `rec-${stamp}@example.invalid`, status: 'enabled',
+          username: `rec${stamp}`, type: 'user', name: '기록 사용자', email: `rec-${stamp}@example.invalid.example.net`, status: 'enabled',
           password_login: true, user_role_id: 1,
         });
         cy.request('/api/audit?per_page=all&area=access').then(({ body }) => {

@@ -318,3 +318,46 @@ test('every message the exclude list screens use exists in both languages', () =
     assert.equal(messages['lists.dynamic.excludeNewDefault'].length > 0, true);
   }
 });
+
+test('a people limit goes to the filter as { n } only and comes back as the form state', () => {
+  const rule = { ...valid(), pick: { n: 500, seed: 7, at: '2026-12-04T00:00:00Z', matched: 900, picked: 500 } };
+  const form = filterToForm(rule);
+  assert.deepEqual(form.pick, { on: true, n: 500 });
+  // What the server drew is never sent back: the client sends N alone.
+  assert.deepEqual(formToFilter(form).pick, { n: 500 });
+  // A rule without a limit has no pick key at all, so its body is what it was before.
+  assert.equal('pick' in formToFilter(filterToForm(valid())), false);
+  assert.deepEqual(filterToForm(valid()).pick, { on: false, n: 500 });
+  // A filter that came out of formToFilter (pick: { n }, no "on") is a rule with the limit on.
+  assert.deepEqual(formToFilter(formToFilter(form)).pick, { n: 500 });
+  assert.deepEqual(filterToForm(formToFilter(form)).pick, { on: true, n: 500 });
+  // Switched off, the form keeps N for later but sends no limit.
+  form.pick.on = false;
+  assert.equal('pick' in formToFilter(form), false);
+});
+
+test('the people limit is a whole number from 1 to 1,000,000', () => {
+  const form = filterToForm(valid());
+  form.base.lists = [1];
+  const check = (n) => { form.pick = { on: true, n }; return validateDynamicForm(form); };
+  assert.equal(check(1), '');
+  assert.equal(check(1000000), '');
+  for (const bad of [0, -3, 1000001, 2.5, '', 'abc']) assert.equal(check(bad), 'pick.invalid', String(bad));
+  form.pick = { on: false, n: '' };
+  assert.equal(validateDynamicForm(form), '');
+  // A limit left empty is not dropped on the way to the server: it goes as 0 and is refused there.
+  form.pick = { on: true, n: '' };
+  assert.deepEqual(formToFilter(form).pick, { n: 0 });
+  assert.equal(validateDynamicForm(formToFilter(form)), 'pick.invalid');
+});
+
+test('every message the people limit screen uses exists in both languages', () => {
+  const keys = ['title', 'off', 'offHelp', 'on', 'n', 'unit', 'onHelp', 'keepTitle', 'need', 'redraw', 'redrawHelp', 'stateTitle', 'stateMeta',
+    'statePicked', 'stateCurrent', 'stateRemoved', 'warnTitle', 'warnRedrawTitle', 'warn', 'offWarn', 'changed', 'needPreview', 'invalid', 'countPick',
+    'countAll', 'countState', 'sampleRandom', 'sampleRandomMore', 'sampleAll', 'sampleAllMore', 'sampleNow', 'sampleNowMore', 'removed',
+    'removedBlock', 'removedOther', ...[1, 2, 3, 4].flatMap((i) => [`keep${i}`, `keep${i}Strong`])];
+  for (const lang of ['en', 'ko']) {
+    const [, has] = language(lang);
+    for (const key of keys) assert.ok(has(`lists.dynamic.pick.${key}`), `${lang} is missing lists.dynamic.pick.${key}`);
+  }
+});
