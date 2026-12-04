@@ -30,11 +30,6 @@ func (c *Core) GetLists(typ, status string, getAll bool, permittedIDs []int) ([]
 		if l.Tags == nil {
 			out[i].Tags = []string{}
 		}
-
-		// Total counts.
-		for _, c := range l.SubscriberCounts {
-			out[i].SubscriberCount += c
-		}
 	}
 
 	return out, nil
@@ -100,12 +95,9 @@ func (c *Core) GetList(id int, uuid string) (models.List, error) {
 	if err := c.dynamicListCounts(res); err != nil {
 		return models.List{}, err
 	}
+	// subscriber_count is already the sum of the per-status counts (SUM() in query-lists, or
+	// dynamicListCounts for a dynamic list). Adding the statuses again doubled it (LST-98).
 	out := res[0]
-	if out.AxmFilter == nil {
-		for _, count := range out.SubscriberCounts {
-			out.SubscriberCount += count
-		}
-	}
 	if out.Tags == nil {
 		out.Tags = []string{}
 	}

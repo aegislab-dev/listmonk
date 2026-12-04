@@ -85,7 +85,7 @@ describe('list draws and exclude lists', () => {
         expect(list.data.optin).to.eq('single');
         expect(list.data.axm_filter).to.eq(null);
         expect(list.data.tags).to.include.members(['team-a', '뽑은-리스트']);
-        expect(list.data.subscriber_count).to.be.at.least(10);
+        expect(list.data.subscriber_count).to.eq(10);
       });
     });
 

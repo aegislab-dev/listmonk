@@ -203,8 +203,8 @@ func (c *Core) DrawList(sourceID int, s models.DrawSettings, o DrawOpts) (models
 	if err != nil {
 		return models.List{}, none, err
 	}
-	// GetList adds the status counts to the total again for a single list; the list is new
-	// and holds exactly the people drawn.
+	// The list is new and holds exactly the people drawn; keep that number even if the
+	// stats refresh above failed and the count read is stale.
 	list.SubscriberCount = counts.WillDraw
 	draw := models.ListDraw{
 		ID: rec.ID, ListID: &newID, SourceListID: &sourceID, SourceName: src.Name, ListName: name,

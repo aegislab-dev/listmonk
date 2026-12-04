@@ -348,13 +348,7 @@ export default Vue.extend({
 
     // Show the edit list form.
     showEditForm(list) {
-      // GET /api/lists/:id adds the status counts to the total again for an ordinary list;
-      // the form (and the draw dialog opened from it) gets the real count whatever the path.
-      const item = { ...list };
-      if (!item.axmFilter && item.subscriberStatuses) {
-        item.subscriberCount = Object.values(item.subscriberStatuses).reduce((a, b) => a + b, 0);
-      }
-      this.curItem = item;
+      this.curItem = { ...list };
       this.isFormVisible = true;
       this.isEditing = true;
     },
