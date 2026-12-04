@@ -157,6 +157,9 @@ func initHTTPHandlers(e *echo.Echo, a *App) {
 			pm(middleware.GzipWithConfig(middleware.GzipConfig{Level: 9})(a.ExportSubscribers), "subscribers:get_all", "subscribers:get"))
 
 		g.GET("/api/import/subscribers", pm(a.GetImportSubscribers, "subscribers:import"))
+		// LST-97: read-only status of the imports. The role "subscribers:import_status" can read this
+		// and nothing else of the import; "subscribers:import" can read it too.
+		g.GET("/api/import/subscribers/status", pm(a.GetImportStatus, "subscribers:import", "subscribers:import_status"))
 		g.GET("/api/import/subscribers/logs", pm(a.GetImportSubscriberStats, "subscribers:import"))
 		g.GET("/api/import/subscribers/rejected", pm(a.GetImportRejected, "subscribers:import"))
 		g.POST("/api/import/subscribers", pm(a.ImportSubscribers, "subscribers:import"))

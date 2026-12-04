@@ -15,6 +15,7 @@
             "subscribers:get_all",
             "subscribers:manage",
             "subscribers:import",
+            "subscribers:import_status",
             "subscribers:sql_query",
             "tx:send"
         ]

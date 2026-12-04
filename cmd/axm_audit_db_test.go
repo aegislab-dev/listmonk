@@ -416,7 +416,7 @@ func TestAuditCampaignsAndImports(t *testing.T) {
 	}
 
 	// An import: start by a user, finish by the importer's callback.
-	e.a.importStarted(e.ctx(admin), subimporter.SessionOpt{Mode: "subscribe", SubStatus: "confirmed", ListIDs: []int{e.listID}, Filename: "people-list.csv"})
+	e.a.importStarted(e.ctx(admin), subimporter.SessionOpt{Mode: "subscribe", SubStatus: "confirmed", ListIDs: []int{e.listID}, Filename: "people-list.csv"}, 0)
 	e.a.auditImportFinish(struct {
 		Name, Status    string
 		Imported, Total int

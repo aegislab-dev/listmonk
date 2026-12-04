@@ -107,11 +107,11 @@ func (a *App) ImportSubscribers(c echo.Context) error {
 	}
 	// Answer for the accepted upload even if the worker finishes before the response is sent.
 	started := a.importer.GetStats()
-	a.importStarted(c, opt)
+	a.importStarted(c, opt, started.AxmImportID)
 	go sess.Start()
 
 	if strings.HasSuffix(strings.ToLower(file.Filename), ".csv") {
-		go sess.LoadCSV(out.Name(), rune(opt.Delim[0]))
+		go a.loadImportCSV(sess, started, out.Name(), rune(opt.Delim[0]))
 	} else {
 		// Only 1 CSV from the ZIP is considered. If multiple files have
 		// to be processed, counting the net number of lines (to track progress),
@@ -121,11 +121,12 @@ func (a *App) ImportSubscribers(c echo.Context) error {
 		// place and upload as one in the first place.
 		dir, files, err := sess.ExtractZIP(out.Name(), 1)
 		if err != nil {
+			a.auditImportFailed(started.AxmImportID, started, "extract")
 			return echo.NewHTTPError(http.StatusInternalServerError,
 				a.i18n.Ts("import.errorProcessingZIP", "error", err.Error()))
 		}
 
-		go sess.LoadCSV(dir+"/"+files[0], rune(opt.Delim[0]))
+		go a.loadImportCSV(sess, started, dir+"/"+files[0], rune(opt.Delim[0]))
 	}
 
 	return c.JSON(http.StatusOK, okResp{started})
@@ -202,7 +203,7 @@ func (a *App) StopImportSubscribers(c echo.Context) error {
 	st, changed := a.importer.StopImport(id)
 	if changed && st.Status == subimporter.StatusStopping {
 		a.audit(c, auditImportStop, auditTarget{Type: auditTargetImport}, auditNoCount, map[string]any{
-			"imported": st.Imported, "total": st.Total,
+			"imported": st.Imported, "total": st.Total, "import_id": st.AxmImportID,
 		})
 	}
 	return c.JSON(http.StatusOK, okResp{st})
