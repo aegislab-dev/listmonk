@@ -313,11 +313,14 @@ func (f DynamicFilter) withDrawn(seed int64, d pickDraw) DynamicFilter {
 }
 
 func (c *Core) storePicks(ctx context.Context, tx *sqlx.Tx, listID int, ids []int64) error {
-	if _, err := tx.Stmtx(c.q.AxmPickClear).ExecContext(ctx, listID); err != nil {
-		return c.pickSaveErr("clearing the pick of a list", err)
-	}
 	if len(ids) == 0 {
+		if _, err := tx.Stmtx(c.q.AxmPickClear).ExecContext(ctx, listID); err != nil {
+			return c.pickSaveErr("clearing the pick of a list", err)
+		}
 		return nil
+	}
+	if _, err := tx.Stmtx(c.q.AxmPickPrune).ExecContext(ctx, listID, pq.Int64Array(ids)); err != nil {
+		return c.pickSaveErr("clearing the pick of a list", err)
 	}
 	if _, err := tx.Stmtx(c.q.AxmPickInsert).ExecContext(ctx, listID, pq.Int64Array(ids)); err != nil {
 		return c.pickSaveErr("storing the pick of a list", err)

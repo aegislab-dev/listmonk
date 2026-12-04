@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -598,4 +599,55 @@ func TestDynamicPickStaleEditorSavesItsOwnCheck(t *testing.T) {
 	if _, err := e.c.UpdateList(l.ID, e.list(f5, pb.Seed, pb.Fingerprint, false)); httpStatus(err) != http.StatusConflict {
 		t.Fatalf("a stale check must be refused with 409, got %v", err)
 	}
+}
+
+// A redraw that shares most people with the saved pick (20 of 30 twice always shares 10) keeps
+// the shared rows and swaps the others: afterwards the stored people are exactly the new draw,
+// each once, and the list reads them (the save no longer deletes and writes every row).
+func TestDynamicPickRedrawKeepsSharedRows(t *testing.T) {
+	e := newPickEnv(t, 30)
+	l := e.create(20, 61)
+	before := e.pins(l.ID)
+	f := e.filter(20)
+	p, err := e.c.PreviewDynamicPick(f, l.ID, 10, PickPreviewOptions{Seed: 62, Redraw: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := e.list(f, p.Seed, p.Fingerprint, true)
+	x.Name = "Redrawn"
+	got, err := e.c.UpdateList(l.ID, x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := e.pins(l.ID)
+	if pickOfList(t, got).Seed != 62 || len(after) != 20 {
+		t.Fatalf("redraw: seed %d, %d rows", pickOfList(t, got).Seed, len(after))
+	}
+	for i := 1; i < len(after); i++ {
+		if after[i] == after[i-1] {
+			t.Fatalf("a person is stored twice: %v", after)
+		}
+	}
+	shared, changed := 0, false
+	for _, id := range after {
+		if slices.Contains(before, id) {
+			shared++
+		} else {
+			changed = true
+		}
+	}
+	if shared < 10 || !changed {
+		t.Fatalf("expected a partial overlap, shared %d of 20, changed %v", shared, changed)
+	}
+	// The draw is the seed's: a fresh preview of the saved list says the same people are stored.
+	d, err := e.c.drawPick(context.Background(), e.c.q.AxmPickDynamic, string(*got.AxmFilter), l.ID, 20, 62)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]int, 0, len(d.IDs))
+	for _, id := range d.IDs {
+		ids = append(ids, int(id))
+	}
+	wantIDs(t, after, ids)
+	wantIDs(t, e.members(l.ID), after)
 }

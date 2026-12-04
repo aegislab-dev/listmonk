@@ -12,6 +12,7 @@ type Queries struct {
 	AxmPickLockList           *sqlx.Stmt `query:"axm-pick-lock-list"`
 	AxmPickOldFilter          *sqlx.Stmt `query:"axm-pick-old-filter"`
 	AxmPickClear              *sqlx.Stmt `query:"axm-pick-clear"`
+	AxmPickPrune              *sqlx.Stmt `query:"axm-pick-prune"`
 	AxmPickInsert             *sqlx.Stmt `query:"axm-pick-insert"`
 	AxmTrashSavePicks         *sqlx.Stmt `query:"axm-trash-save-picks"`
 	AxmTrashClearPicks        *sqlx.Stmt `query:"axm-trash-clear-picks"`

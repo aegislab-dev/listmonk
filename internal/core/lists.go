@@ -77,6 +77,14 @@ func (c *Core) GetList(id int, uuid string) (models.List, error) {
 	return c.getList(id, uuid, nil)
 }
 
+// GetListNoCount reads a list without counting a dynamic list's members (its subscriber_count is
+// 0): for a caller that needs the list's settings, not its size. Counting 400,000 picked people
+// takes seconds, and a save reads the list twice before it writes.
+func (c *Core) GetListNoCount(id int) (models.List, error) {
+	none := 0
+	return c.getList(id, "", &none)
+}
+
 // getList reads a list. A caller that has just written a dynamic list's picks and knows how many
 // people it holds passes the count, which skips counting the members again (counting 400,000
 // picked people takes seconds, about as long as the check that came before the save).
@@ -207,7 +215,7 @@ func (c *Core) CreateList(l models.List) (models.List, error) {
 
 // UpdateList updates a given list.
 func (c *Core) UpdateList(id int, l models.List) (models.List, error) {
-	old, err := c.GetList(id, "")
+	old, err := c.GetListNoCount(id)
 	if err != nil {
 		return models.List{}, err
 	}

@@ -160,7 +160,9 @@ func (a *App) UpdateList(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("lists.invalidName"))
 	}
 
-	old, err := a.core.GetList(id, "")
+	// The list as it is, for its settings; its size is not needed (and is slow to count for a big
+	// dynamic list).
+	old, err := a.core.GetListNoCount(id)
 	if err != nil {
 		return err
 	}

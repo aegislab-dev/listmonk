@@ -33,8 +33,19 @@ SELECT axm_filter::TEXT AS axm_filter FROM lists WHERE id = $1::INT;
 -- name: axm-pick-clear
 DELETE FROM axm_dynamic_picks WHERE list_id = $1::INT;
 
+-- name: axm-pick-prune
+-- A new draw keeps the rows it shares with the one before: only those that are not in it go,
+-- and axm-pick-insert adds the new ones (a redraw of nearly everyone changes few rows).
+-- (NOT EXISTS, not NOT IN: the latter is a repeated scan of the array once it is larger than work_mem.)
+DELETE FROM axm_dynamic_picks p WHERE p.list_id = $1::INT
+    AND NOT EXISTS (SELECT 1 FROM UNNEST($2::INT[]) u(id) WHERE u.id = p.subscriber_id);
+
 -- name: axm-pick-insert
-INSERT INTO axm_dynamic_picks (list_id, subscriber_id) SELECT $1::INT, UNNEST($2::INT[]);
+-- Only the people the list does not have yet (the list row is locked by the save, so nobody
+-- else writes its picks; ON CONFLICT DO NOTHING would cost seconds for 400,000 shared rows).
+INSERT INTO axm_dynamic_picks (list_id, subscriber_id)
+SELECT $1::INT, u.id FROM UNNEST($2::INT[]) u(id)
+WHERE NOT EXISTS (SELECT 1 FROM axm_dynamic_picks p WHERE p.list_id = $1::INT AND p.subscriber_id = u.id);
 
 -- name: axm-trash-save-picks
 INSERT INTO axm_deleted_list_picks (list_id, subscriber_id)
