@@ -8,3 +8,14 @@ export default function newestFirst(lists) {
   };
   return [...lists].sort((a, b) => (time(b) - time(a)) || (b.id - a.id));
 }
+
+// The day a list was made as YYYY-MM-DD in the viewer's time zone, shown beside its name in a
+// picker so the order can be read at a glance. A list without a (valid) created time has none.
+export function createdDay(list) {
+  const d = new Date(list.createdAt);
+  if (!list.createdAt || Number.isNaN(d.getTime())) {
+    return '';
+  }
+  const two = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
