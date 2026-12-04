@@ -8,6 +8,8 @@ const corpus = require('../fixtures/richtext-roundtrip.json');
 
 const stamp = Date.now();
 let listId;
+let subscriberId;
+const made = [];
 const dlg = '.tox-dialog';
 const primary = '.tox-dialog__footer .tox-button:not(.tox-button--secondary)';
 
@@ -20,7 +22,10 @@ const create = (key, body, extra = {}) => cy.request('POST', '/api/campaigns', {
   body,
   lists: [listId],
   ...extra,
-}).then(({ body: b }) => b.data.id);
+}).then(({ body: b }) => {
+  made.push(b.data.id);
+  return b.data.id;
+});
 
 // Opens the content tab and waits for the editor. Console warnings and errors of the page are kept in
 // window.__log, so a test can say that TinyMCE complained about the license, a removed API or a TypeError.
@@ -118,7 +123,18 @@ describe('Richtext editor (TinyMCE)', () => {
       listId = body.data.id;
       cy.request('POST', '/api/subscribers', {
         email: `rt-${stamp}@example.invalid`, name: 'RT', status: 'enabled', lists: [listId], preconfirm_subscriptions: true,
-      });
+      }).then((r) => { subscriberId = r.body.data.id; });
+    });
+  });
+
+  // Leave nothing behind: the campaign table is paged, newest first, and the specs that run after this one look
+  // for their own rows on its first page (reaction-lists, followup).
+  after(() => {
+    cy.loginAndVisit('/admin/campaigns');
+    made.forEach((id) => cy.request({ method: 'DELETE', url: `/api/campaigns/${id}`, failOnStatusCode: false }));
+    cy.then(() => {
+      cy.request({ method: 'DELETE', url: `/api/subscribers/${subscriberId}`, failOnStatusCode: false });
+      cy.request({ method: 'DELETE', url: `/api/lists/${listId}`, failOnStatusCode: false });
     });
   });
 
