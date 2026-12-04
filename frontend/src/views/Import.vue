@@ -496,6 +496,12 @@ export default Vue.extend({
         reason: addressClasses(this.addr.gate).confirmed.find((c) => (this.addr.issues[row] || []).includes(c)),
         suggest: (this.addr.suggest || {})[row] || '',
       })).filter((x) => x.reason);
+      // An address that appears again is left out for the reason of its first row, as the server
+      // refuses each row of an uploaded file (LST-103): the reasons and the CSV count the repeats.
+      const first = new Map(out.map((x) => [x.row, x]));
+      (this.csvDuplicateRows || []).forEach(({ row, email, of }) => {
+        if (first.has(of)) out.push({ ...first.get(of), row, email });
+      });
       (this.csvInvalidRows || []).forEach(({ row, email }) => out.push({
         row, email, reason: 'format', suggest: '',
       }));
@@ -509,15 +515,21 @@ export default Vue.extend({
       const classes = addressClasses(this.addr.gate);
       const reasons = [...classes.confirmed, ...classes.warning];
       const format = [this.$t('addressCheck.class.format')];
+      const checked = (this.csvExclude || []).map((row) => ({
+        row,
+        email: this.addr.emails[row] || '',
+        // The reason of the server is the first of the classes it refuses; a row it takes in
+        // shows its warnings.
+        reasons: this.excludedReasons(row, classes, reasons).map((c) => this.$t(`addressCheck.class.${c}`)),
+        suggest: (this.addr.suggest || {})[row] || '',
+      }));
+      // An address that appears again is listed with its first row's reason (LST-103).
+      const first = new Map(checked.map((x) => [x.row, x]));
+      const repeats = (this.csvDuplicateRows || []).filter(({ of }) => first.has(of))
+        .map(({ row, email, of }) => ({ ...first.get(of), row, email }));
       return [
-        ...(this.csvExclude || []).map((row) => ({
-          row,
-          email: this.addr.emails[row] || '',
-          // The reason of the server is the first of the classes it refuses; a row it takes in
-          // shows its warnings.
-          reasons: this.excludedReasons(row, classes, reasons).map((c) => this.$t(`addressCheck.class.${c}`)),
-          suggest: (this.addr.suggest || {})[row] || '',
-        })),
+        ...checked,
+        ...repeats,
         ...(this.csvInvalidRows || []).map(({ row, email }) => ({
           row, email, reasons: format, suggest: '',
         })),
@@ -616,6 +628,7 @@ export default Vue.extend({
             this.csvBytes = data.bytes;
             this.csvSourceRows = data.sourceRows;
             this.csvInvalidRows = data.invalidRows || [];
+            this.csvDuplicateRows = data.duplicateRows || [];
             Object.assign(this.csv, {
               busy: false,
               ready: !!data.bytes && data.summary.imported > 0,
@@ -1033,6 +1046,9 @@ export default Vue.extend({
         overwrite_subscription_status: this.form.overwriteSubStatus,
         // The rows the column mapping left out: the server counts them with its own refusals.
         axm_excluded: mapped && this.form.mode === 'subscribe' ? this.excludedForServer() : [],
+        // The rows left out because their address came earlier in the file: the server refuses them
+        // for the reason it gives the first row (a blocklist import has no address check on screen).
+        axm_repeats: mapped ? (this.csvDuplicateRows || []).map(({ row, email, of }) => ({ row, email, of })) : [],
         // The row of the chosen file each uploaded row came from, for the numbers in the rejected rows.
         axm_source_rows: mapped ? (this.csvSourceRows || []) : [],
         // The records of the chosen file, for the total the end of the import shows.
@@ -1163,7 +1179,7 @@ export default Vue.extend({
         if (classes.confirmed.includes(name)) kind = 'confirmed';
         else if (classes.warning.includes(name)) kind = 'warning';
         let help = '';
-        if (['provider', 'typo'].includes(name)) help = this.$t(`addressCheck.classHelp.${name}`);
+        if (['provider', 'typo', 'local', 'tld'].includes(name)) help = this.$t(`addressCheck.classHelp.${name}`);
         else if (['suppressed', 'bounced', 'disposable', 'dead', 'nullmx'].includes(name) && kind === 'confirmed') help = this.$t(`import.addr.help.${name}`);
         else if (name === 'role') help = this.$t('import.addr.help.role');
         else if (name === 'unknown') help = this.$t('import.addr.unknownHelp');
@@ -1211,7 +1227,7 @@ export default Vue.extend({
     },
     rejectedLines() {
       const counts = (this.status && this.status.axmRejected) || {};
-      return ['suppressed', 'bounced', 'disposable', 'nullmx', 'dead', 'typo', 'provider', 'format', 'domain']
+      return ['suppressed', 'bounced', 'disposable', 'nullmx', 'dead', 'tld', 'local', 'typo', 'provider', 'format', 'domain']
         .filter((r) => counts[r]).map((r) => ({ reason: r, count: counts[r] }));
     },
     // Rows that came in with a warning (LST-56): the server imported them and only counts them.

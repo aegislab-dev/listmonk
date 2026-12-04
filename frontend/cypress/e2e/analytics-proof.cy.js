@@ -183,7 +183,7 @@ describe('proof summary (a team member, a real server)', () => {
     // The server refuses to start a campaign with nobody to send to (LST-71), so one synthetic
     // subscriber (an address that cannot be delivered) is on the list. The campaign is no longer a draft.
     return cy.request('POST', '/api/subscribers', {
-      email: `proof-${stamp}-${listId}@example.invalid`, name: '증빙 수신자', status: 'enabled', lists: [listId], preconfirm_subscriptions: true,
+      email: `proof-${stamp}-${listId}@example.invalid.example.net`, name: '증빙 수신자', status: 'enabled', lists: [listId], preconfirm_subscriptions: true,
     }).then(({ body: sub }) => { made.subscribers.push(sub.data.id); })
       .then(() => cy.request('PUT', `/api/campaigns/${body.data.id}/status`, { status: 'running' }))
       .then(() => cy.request(`/api/campaigns/${body.data.id}`)).then(({ body: b }) => b.data);
@@ -198,7 +198,7 @@ describe('proof summary (a team member, a real server)', () => {
     cy.then(() => cy.request('POST', '/api/teams', { name: teamA, user_role_id: roleId })).then(({ body }) => made.teams.push(body.data.id));
     cy.then(() => cy.request('POST', '/api/teams', { name: teamB, user_role_id: roleId })).then(({ body }) => made.teams.push(body.data.id));
     cy.then(() => cy.request('POST', '/api/users', {
-      username: user, email: `${user}@example.invalid`, name: `증빙 ${stamp}`, type: 'user', status: 'enabled',
+      username: user, email: `${user}@example.invalid.example.net`, name: `증빙 ${stamp}`, type: 'user', status: 'enabled',
       password_login: true, password: pass, password2: pass, user_role_id: roleId,
     })).then(({ body }) => { userId = body.data.id; });
     cy.then(() => cy.request('PUT', `/api/teams/${made.teams[0]}/members`, { user_ids: [userId] }));

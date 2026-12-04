@@ -23,7 +23,7 @@ describe('Recent-send exclusion settings', () => {
       sourceListId = body.data.id;
       cy.request('POST', '/api/subscribers', {
         name: 'Synthetic recipient',
-        email: `recent-${stamp}@example.invalid`,
+        email: `recent-${stamp}@example.invalid.example.net`,
         status: 'enabled',
         lists: [body.data.id],
       });
@@ -39,7 +39,7 @@ describe('Recent-send exclusion settings', () => {
       name: `Recent reader ${stamp}`, permissions: ['campaigns:get_all', 'lists:get_all', 'templates:get'],
     }).then(({ body }) => {
       cy.request('POST', '/api/users', {
-        username, type: 'user', name: 'Read only', email: `read-${stamp}@example.invalid`, status: 'enabled',
+        username, type: 'user', name: 'Read only', email: `read-${stamp}@example.invalid.example.net`, status: 'enabled',
         password_login: true, password, user_role_id: body.data.id,
       });
     });
@@ -378,7 +378,7 @@ describe('Recent-send exclusion settings', () => {
       name: long, type: 'private', optin: 'single', no_team: true,
     }).then(({ body }) => {
       cy.request('POST', '/api/subscribers', {
-        name: 'Long list recipient', email: `long-${stamp}@example.invalid`, status: 'enabled', lists: [body.data.id],
+        name: 'Long list recipient', email: `long-${stamp}@example.invalid.example.net`, status: 'enabled', lists: [body.data.id],
       });
       cy.visit(`/admin/campaigns/new?list_id=${body.data.id}`);
     });

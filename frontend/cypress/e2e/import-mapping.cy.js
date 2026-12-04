@@ -68,7 +68,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.request('POST', '/api/lists', { name: listName, type: 'private', optin: 'single', tags: [] }).then(({ body }) => {
       listId = body.data.id;
       cy.request('POST', '/api/subscribers', {
-        email: `key-sample-${listId}@example.invalid`, name: '가상 키 샘플', status: 'enabled', lists: [listId],
+        email: `key-sample-${listId}@example.invalid.example.net`, name: '가상 키 샘플', status: 'enabled', lists: [listId],
         attribs: { 'company-name': '가상 값', 회사명: '가상 값', company_name: '가상 값' },
       });
     });
@@ -122,11 +122,11 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-state-0]').should('contain', '2');
     cy.get('[data-cy=map-count-error]').should('not.exist');
     // Samples, issue examples and the preview show the real values.
-    cy.get('[data-cy=map-row-0] .map-sample').should('have.length', 3).first().should('have.text', 'CSV-CP949-FIRST@EXAMPLE.INVALID');
-    cy.get('[data-cy=map-summary]').should('contain', 'wrong@localhost');
-    cy.get('[data-cy=map-preview]').should('contain', 'csv-cp949-first@example.invalid').and('contain', 'member_code').and('not.contain', '{"');
+    cy.get('[data-cy=map-row-0] .map-sample').should('have.length', 3).first().should('have.text', 'CSV-CP949-FIRST@EXAMPLE.INVALID.example.net');
+    cy.get('[data-cy=map-summary]').should('contain', 'wrong@example.');
+    cy.get('[data-cy=map-preview]').should('contain', 'csv-cp949-first@example.invalid.example.net').and('contain', 'member_code').and('not.contain', '{"');
     importRows(2);
-    subscriber('csv-cp949-first@example.invalid').then((sub) => {
+    subscriber('csv-cp949-first@example.invalid.example.net').then((sub) => {
       expect(sub.name).to.eq('똠 가상 하나');
       expect(sub.attribs).to.deep.eq({ company: '가상 회사', tags: ['개발', 'AI', '마케팅'], member_code: '00123' });
     });
@@ -159,7 +159,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     }).as('upload');
     importRows(2);
     cy.wait('@upload');
-    subscriber('csv-utf8-first@example.invalid').its('attribs.tags').should('deep.eq', ['개발', 'AI']);
+    subscriber('csv-utf8-first@example.invalid.example.net').its('attribs.tags').should('deep.eq', ['개발', 'AI']);
   });
 
   it('allows existing non-English/hyphen keys, and gracefully handles denied sample reads', () => {
@@ -199,7 +199,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.request('POST', '/api/roles/users', { name: username, permissions: ['subscribers:import'] }).then(({ body }) => { roleId = body.data.id; });
     cy.request('POST', '/api/roles/lists', { name: username, lists: [{ id: listId, permissions: ['list:get', 'list:manage'] }] }).then(({ body }) => {
       cy.request('POST', '/api/users', {
-        username, password: 'csv-synthetic-only', password_login: true, email: `${username}@example.invalid`,
+        username, password: 'csv-synthetic-only', password_login: true, email: `${username}@example.invalid.example.net`,
         name: '가상 가져오기 사용자', type: 'user', status: 'enabled', user_role_id: roleId, list_role_id: body.data.id,
       });
     });
@@ -211,21 +211,21 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('.list-selector input').type(listName);
     cy.contains('.list-selector .autocomplete a', listName).click();
     cy.intercept('GET', '/api/subscribers?*list_id=*').as('deniedSample');
-    inlineFile(`이메일,이름,추가 정보\nlimited-${listId}@example.invalid,가상 권한,00123`);
+    inlineFile(`이메일,이름,추가 정보\nlimited-${listId}@example.invalid.example.net,가상 권한,00123`);
     cy.wait('@deniedSample').its('response.statusCode').should('eq', 403);
     turnOnAll();
     setKey(2, 'custom_key');
     importRows(1);
     cy.loginAndVisit('/admin/subscribers/import');
     cy.location('pathname').should('eq', '/admin/subscribers/import');
-    subscriber(`limited-${listId}@example.invalid`).its('attribs.custom_key').should('eq', '00123');
+    subscriber(`limited-${listId}@example.invalid.example.net`).its('attribs.custom_key').should('eq', '00123');
   });
 
   it('rejects truncated multibyte bytes, NUL and oversize input before upload', () => {
     chooseFile('import-map-broken.csv');
     cy.get('[data-cy=map-error]').should('be.visible');
     submit().should('be.disabled');
-    inlineFile('email,name\na@example.invalid,\0');
+    inlineFile('email,name\na@example.invalid.example.net,\0');
     cy.get('[data-cy=map-error]').should('be.visible');
     submit().should('be.disabled');
     cy.window().then((win) => cy.spy(win.File.prototype, 'arrayBuffer').as('readFile'));
@@ -233,15 +233,15 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-error]').should('contain', '10 MB');
     cy.get('@readFile').should('not.have.been.called');
     submit().should('be.disabled');
-    inlineFile(`이메일\n${'too-many@example.invalid\n'.repeat(50001)}`);
+    inlineFile(`이메일\n${'too-many@example.invalid.example.net\n'.repeat(50001)}`);
     cy.get('[data-cy=map-error]').should('contain', '50,000');
     submit().should('be.disabled');
   });
 
   it('blocks the entire mapping when bad quotes make later row boundaries uncertain', () => {
-    const people = Array.from({ length: 10 }, (_, i) => `quote-${i}@example.invalid,가상 ${i}`);
-    for (const bad of ['quote-2@example.invalid,"unclosed', 'quote-2@example.invalid,"홍"길동']) {
-      inlineFile('이메일,이름\nvalid-before@example.invalid,가상');
+    const people = Array.from({ length: 10 }, (_, i) => `quote-${i}@example.invalid.example.net,가상 ${i}`);
+    for (const bad of ['quote-2@example.invalid.example.net,"unclosed', 'quote-2@example.invalid.example.net,"홍"길동']) {
+      inlineFile('이메일,이름\nvalid-before@example.invalid.example.net,가상');
       ready(1);
       const rows = [...people];
       rows[2] = bad;
@@ -252,15 +252,15 @@ describe('CSV column mapping with the real Worker and import API', () => {
       cy.get('[data-cy=map-mode-raw] input').should('be.disabled');
       submit().should('be.disabled');
     }
-    inlineFile('이메일,이름\nquote-good-a@example.invalid,"first\nsecond"\nquote-good-b@example.invalid,"He said ""yes"""');
+    inlineFile('이메일,이름\nquote-good-a@example.invalid.example.net,"first\nsecond"\nquote-good-b@example.invalid.example.net,"He said ""yes"""');
     turnOnAll();
     ready(2);
     importRows(2);
-    subscriber('quote-good-b@example.invalid').its('name').should('eq', 'He said "yes"');
+    subscriber('quote-good-b@example.invalid.example.net').its('name').should('eq', 'He said "yes"');
   });
 
   it('names attributes from the labels and fixes a mistyped name in its own row', () => {
-    inlineFile('이메일,이름,회사명,관심 태그,메모,추가 정보\nletter@example.invalid,가상,회사,AI,메모,00123');
+    inlineFile('이메일,이름,회사명,관심 태그,메모,추가 정보\nletter@example.invalid.example.net,가상,회사,AI,메모,00123');
     turnOnAll([4]);
     // Nothing to fix after turning the columns on: unknown Hangul labels are spelled out.
     ready(1);
@@ -304,7 +304,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
   });
 
   it('uploads a standard 60,000-row CSV unchanged while keeping the mapping row limit', () => {
-    const text = `email;name;attributes\n${Array.from({ length: 60000 }, (_, i) => `raw-rows-${i}@example.invalid;Synthetic;`).join('\n')}`;
+    const text = `email;name;attributes\n${Array.from({ length: 60000 }, (_, i) => `raw-rows-${i}@example.invalid.example.net;Synthetic;`).join('\n')}`;
     inlineFile(text);
     cy.get('[data-cy=map-mode-raw] input').should('be.checked').and('not.be.disabled');
     cy.get('[data-cy=map-busy]').should('not.exist');
@@ -321,12 +321,12 @@ describe('CSV column mapping with the real Worker and import API', () => {
     }).as('largeOriginal');
     importRows(60000, false);
     cy.wait('@largeOriginal');
-    subscriber('raw-rows-59999@example.invalid').its('name').should('eq', 'Synthetic');
+    subscriber('raw-rows-59999@example.invalid.example.net').its('name').should('eq', 'Synthetic');
   });
 
   it('checks all UTF-8 bytes in an original CSV over 10 MiB without applying the mapping size limit', () => {
     const note = 'x'.repeat(900);
-    const text = `email,name,attributes\n${Array.from({ length: 12000 }, (_, i) => `raw-size-${i}@example.invalid,Synthetic,"{""note"":""${note}""}"`).join('\n')}`;
+    const text = `email,name,attributes\n${Array.from({ length: 12000 }, (_, i) => `raw-size-${i}@example.invalid.example.net,Synthetic,"{""note"":""${note}""}"`).join('\n')}`;
     expect(Cypress.Buffer.byteLength(text)).to.be.greaterThan(10 * 1024 * 1024);
     inlineFile(Cypress.Buffer.concat([Cypress.Buffer.from(text), Cypress.Buffer.from([0xe3, 0x81])]));
     cy.get('[data-cy=map-error]', { timeout: 30000 }).should('contain', 'valid UTF-8');
@@ -342,7 +342,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     submit().should('be.disabled');
     cy.get('[data-cy=map-mode-raw]').click();
     importRows(12000, false);
-    subscriber('raw-size-11999@example.invalid').its('attribs.note').should('eq', note);
+    subscriber('raw-size-11999@example.invalid.example.net').its('attribs.note').should('eq', note);
   });
 
   it('lets users override encoding, change the delimiter, or treat the first row as data', () => {
@@ -351,7 +351,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-error]').should('be.visible');
     cy.get('[data-cy=map-encoding]').select('cp949');
     cy.get('[data-cy=map-panel]').should('contain', '똠 가상 하나');
-    inlineFile('이메일;이름;회사명\nsemi@example.invalid;가상 하나;00123');
+    inlineFile('이메일;이름;회사명\nsemi@example.invalid.example.net;가상 하나;00123');
     cy.get('input[name=delim]').should('have.value', ';');
     ready(1);
     cy.get('input[name=delim]').clear();
@@ -364,27 +364,27 @@ describe('CSV column mapping with the real Worker and import API', () => {
         return new Promise((resolve, reject) => setTimeout(() => read.call(this).then(resolve, reject), 200));
       });
     });
-    inlineFile('noheader-a@example.invalid,가상 하나\nnoheader-b@example.invalid,가상 둘');
+    inlineFile('noheader-a@example.invalid.example.net,가상 하나\nnoheader-b@example.invalid.example.net,가상 둘');
     cy.get('[data-cy=map-header]').click();
     cy.get('[data-cy=map-busy]').should('not.exist');
     cy.get('[data-cy=map-row-0] .map-row-name').should('contain', 'Column 1');
-    cy.get('[data-cy=map-row-0] .map-sample').should('have.length', 2).first().should('have.text', 'noheader-a@example.invalid');
+    cy.get('[data-cy=map-row-0] .map-sample').should('have.length', 2).first().should('have.text', 'noheader-a@example.invalid.example.net');
     cy.get('[data-cy=map-role-1]').select('name');
     ready(2);
     importRows(2);
-    subscriber('noheader-a@example.invalid').its('name').should('eq', '가상 하나');
+    subscriber('noheader-a@example.invalid.example.net').its('name').should('eq', '가상 하나');
   });
 
   it('keeps standard UTF-8 CSV in original mode and preserves nested attributes', () => {
-    inlineFile('email,name,attributes\nstandard@example.invalid,가상 표준,"{""nested"":{""code"":""00123""},""tags"":[""AI""]}"');
+    inlineFile('email,name,attributes\nstandard@example.invalid.example.net,가상 표준,"{""nested"":{""code"":""00123""},""tags"":[""AI""]}"');
     cy.get('[data-cy=map-mode-raw] input').should('be.checked');
     submit().should('not.be.disabled').click();
     cy.get('.status .has-text-success', { timeout: 30000 }).should('exist');
-    subscriber('standard@example.invalid').its('attribs').should('deep.eq', { nested: { code: '00123' }, tags: ['AI'] });
+    subscriber('standard@example.invalid.example.net').its('attribs').should('deep.eq', { nested: { code: '00123' }, tags: ['AI'] });
   });
 
   it('preserves both overwrite defaults, replaces attributes only when chosen, and keeps blocklisting', () => {
-    const email = `overwrite-${listId}@example.invalid`;
+    const email = `overwrite-${listId}@example.invalid.example.net`;
     cy.request('POST', '/api/subscribers', {
       email, name: '가상 원본', status: 'enabled', lists: [listId], preconfirm_subscriptions: true,
       attribs: { keep: 'original', legacy: 'value' },
@@ -434,7 +434,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
   });
 
   it('warns when its own completed upload has fewer imported rows', () => {
-    inlineFile('이메일,이름\nmismatch-a@example.invalid,가상 하나\nmismatch-b@example.invalid,가상 둘');
+    inlineFile('이메일,이름\nmismatch-a@example.invalid.example.net,가상 하나\nmismatch-b@example.invalid.example.net,가상 둘');
     ready(2);
     cy.intercept('POST', '/api/import/subscribers', { body: { data: { status: 'importing', axm_import_id: 123 } } }).as('upload');
     cy.intercept('GET', '/api/import/subscribers', { body: { data: { status: 'finished', axm_import_id: 123, imported: 1, total: 2 } } }).as('finished');
@@ -446,7 +446,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
   });
 
   it('checks status after a failed upload without applying its row count to another import', () => {
-    inlineFile('이메일,이름\nmismatch-a@example.invalid,가상 하나\nmismatch-b@example.invalid,가상 둘');
+    inlineFile('이메일,이름\nmismatch-a@example.invalid.example.net,가상 하나\nmismatch-b@example.invalid.example.net,가상 둘');
     ready(2);
     cy.intercept('POST', '/api/import/subscribers', { statusCode: 500, body: { message: 'synthetic upload failure' } }).as('failedUpload');
     cy.intercept('GET', '/api/import/subscribers', { body: { data: { status: 'finished', imported: 1, total: 2 } } }).as('statusAfterFailure');
@@ -458,7 +458,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
   });
 
   it('keeps the UI and preview bounded for 50,000 rows, then imports them all', () => {
-    const text = `이메일,이름,회사명\n${Array.from({ length: 50000 }, (_, i) => `bulk-${i}@example.invalid,가상 ${i},00123`).join('\n')}`;
+    const text = `이메일,이름,회사명\n${Array.from({ length: 50000 }, (_, i) => `bulk-${i}@example.invalid.example.net,가상 ${i},00123`).join('\n')}`;
     inlineFile(text);
     turnOnAll();
     ready(50000);
@@ -466,7 +466,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-row-0] .map-sample').should('have.length', 3);
     cy.get('[data-cy=map-preview] tbody tr').should('have.length', 5);
     importRows(50000);
-    subscriber('bulk-49999@example.invalid').its('attribs.company').should('eq', '00123');
+    subscriber('bulk-49999@example.invalid.example.net').its('attribs.company').should('eq', '00123');
   });
   it('suggests the standard names and stores country codes and follower numbers', () => {
     cy.request('/api/config').then(({ body }) => {
@@ -476,13 +476,13 @@ describe('CSV column mapping with the real Worker and import API', () => {
     });
     inlineFile([
       '이메일,이름,지역,팔로워,회사명,직함,업종',
-      `std-a-${listId}@example.invalid,가상 하나,United States,"14,900", (주)가상 ,대표,뷰티`,
-      `std-b-${listId}@example.invalid,가상 둘,미국,10K,가상 상사,매니저,식품`,
-      `std-c-${listId}@example.invalid,가상 셋,PH,1.2M,,,`,
-      `std-d-${listId}@example.invalid,가상 넷,uk,1만,,,`,
-      `std-e-${listId}@example.invalid,가상 다섯,-,3.5천,,,`,
-      `std-f-${listId}@example.invalid,가상 여섯,EU,약 2만,,,`,
-      `std-g-${listId}@example.invalid,가상 일곱,Philippines/UAE,12.500,,,`,
+      `std-a-${listId}@example.invalid.example.net,가상 하나,United States,"14,900", (주)가상 ,대표,뷰티`,
+      `std-b-${listId}@example.invalid.example.net,가상 둘,미국,10K,가상 상사,매니저,식품`,
+      `std-c-${listId}@example.invalid.example.net,가상 셋,PH,1.2M,,,`,
+      `std-d-${listId}@example.invalid.example.net,가상 넷,uk,1만,,,`,
+      `std-e-${listId}@example.invalid.example.net,가상 다섯,-,3.5천,,,`,
+      `std-f-${listId}@example.invalid.example.net,가상 여섯,EU,약 2만,,,`,
+      `std-g-${listId}@example.invalid.example.net,가상 일곱,Philippines/UAE,12.500,,,`,
     ].join('\n'));
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     turnOnAll();
@@ -523,27 +523,27 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-std-help] summary').click();
     cy.get('[data-cy=map-std-help] tbody tr').should('have.length', 9).first().should('contain', 'country').and('contain', 'region');
     importRows(7);
-    subscriber(`std-a-${listId}@example.invalid`).its('attribs').should('deep.eq', {
+    subscriber(`std-a-${listId}@example.invalid.example.net`).its('attribs').should('deep.eq', {
       country: 'US', follower: 14900, company: '(주)가상', title: '대표', industry: '뷰티',
     });
-    subscriber(`std-b-${listId}@example.invalid`).its('attribs').should('deep.eq', {
+    subscriber(`std-b-${listId}@example.invalid.example.net`).its('attribs').should('deep.eq', {
       country: 'US', follower: 10000, company: '가상 상사', title: '매니저', industry: '식품',
     });
-    subscriber(`std-c-${listId}@example.invalid`).its('attribs').should('deep.eq', { country: 'PH', follower: 1200000 });
-    subscriber(`std-d-${listId}@example.invalid`).its('attribs').should('deep.eq', { country: 'GB', follower: 10000 });
-    subscriber(`std-e-${listId}@example.invalid`).its('attribs').should('deep.eq', { follower: 3500 });
+    subscriber(`std-c-${listId}@example.invalid.example.net`).its('attribs').should('deep.eq', { country: 'PH', follower: 1200000 });
+    subscriber(`std-d-${listId}@example.invalid.example.net`).its('attribs').should('deep.eq', { country: 'GB', follower: 10000 });
+    subscriber(`std-e-${listId}@example.invalid.example.net`).its('attribs').should('deep.eq', { follower: 3500 });
     // Unreadable values were left out, not stored under the standard names.
-    subscriber(`std-f-${listId}@example.invalid`).then((sub) => expect(sub.attribs || {}).to.deep.eq({}));
-    subscriber(`std-g-${listId}@example.invalid`).then((sub) => expect(sub.attribs || {}).to.deep.eq({}));
+    subscriber(`std-f-${listId}@example.invalid.example.net`).then((sub) => expect(sub.attribs || {}).to.deep.eq({}));
+    subscriber(`std-g-${listId}@example.invalid.example.net`).then((sub) => expect(sub.attribs || {}).to.deep.eq({}));
     // The stored number is read as a number by conditions.
     cy.request({
       url: '/api/subscribers',
       qs: { list_id: listId, attrib_filter: JSON.stringify([{ key: 'follower', op: 'gte', value: '1000000' }, { key: 'country', op: 'eq', value: 'PH' }]) },
-    }).then(({ body }) => expect(body.data.results.map(({ email }) => email)).to.deep.eq([`std-c-${listId}@example.invalid`]));
+    }).then(({ body }) => expect(body.data.results.map(({ email }) => email)).to.deep.eq([`std-c-${listId}@example.invalid.example.net`]));
   });
 
   it('keeps a column of Korean regions out of country until it gets another name', () => {
-    inlineFile(`이메일,지역\nkr-a-${listId}@example.invalid,서울\nkr-b-${listId}@example.invalid,경기`);
+    inlineFile(`이메일,지역\nkr-a-${listId}@example.invalid.example.net,서울\nkr-b-${listId}@example.invalid.example.net,경기`);
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     turnOnAll();
     cy.get('[data-cy=map-key-1]').should('have.value', 'country');
@@ -563,12 +563,12 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-twin-1]').should('not.exist');
     cy.get('[data-cy=map-values]').should('not.exist');
     importRows(2);
-    subscriber(`kr-a-${listId}@example.invalid`).its('attribs').should('deep.eq', { region_kr: '서울' });
+    subscriber(`kr-a-${listId}@example.invalid.example.net`).its('attribs').should('deep.eq', { region_kr: '서울' });
   });
 
   it('prefers names in use, also when they arrive after the file, and updates made-up names it remembered', () => {
     cy.request('POST', '/api/subscribers', {
-      email: `names-${listId}@example.invalid`, name: '가상 이름 샘플', status: 'enabled', lists: [listId],
+      email: `names-${listId}@example.invalid.example.net`, name: '가상 이름 샘플', status: 'enabled', lists: [listId],
       attribs: { tiktokerurl: 'u', 성별: '여', region: 'US' },
     });
     cy.window().then((win) => win.localStorage.setItem(storageKey, JSON.stringify({
@@ -581,7 +581,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     })));
     // The names in use come back late: after the file has been read.
     cy.intercept('GET', '/api/subscribers?*list_id=*', (req) => req.on('response', (res) => res.setDelay(1500))).as('lateKeys');
-    inlineFile('이메일,TikTokerURL,성별,지역,팔로워,업종,Followers\nlate@example.invalid,u,여,US,100,뷰티,5');
+    inlineFile('이메일,TikTokerURL,성별,지역,팔로워,업종,Followers\nlate@example.invalid.example.net,u,여,US,100,뷰티,5');
     cy.get('[data-cy=map-list] .map-row').should('have.length', 7);
     cy.wait('@lateKeys');
     // The suggestion with the names in use reaches the columns that are still left out; the
@@ -617,7 +617,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
   });
 
   it('starts with only the email on, keeps the suggested names ready, and turns recognized columns on in one click', () => {
-    inlineFile(`이메일,성함,지역,팔로워,회사명,새로운열\nstarter-${listId}@example.invalid,가상 이름,US,10K,가상 상사,x`);
+    inlineFile(`이메일,성함,지역,팔로워,회사명,새로운열\nstarter-${listId}@example.invalid.example.net,가상 이름,US,10K,가상 상사,x`);
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     cy.get('[data-cy=map-role-0]').should('have.value', 'email');
     [1, 2, 3, 4, 5].forEach((n) => cy.get(`[data-cy=map-role-${n}]`).should('have.value', 'discard').and('be.visible'));
@@ -656,7 +656,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-discard-all]').click();
     settled();
     importRows(1);
-    subscriber(`starter-${listId}@example.invalid`).then((sub) => {
+    subscriber(`starter-${listId}@example.invalid.example.net`).then((sub) => {
       expect(sub.name).to.not.eq('가상 이름');
       expect(sub.attribs || {}).to.deep.eq({});
     });
@@ -667,7 +667,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
       columns: { 지역: { role: 'attribute', key: 'country' }, 회사명: { role: 'attribute', key: 'company' } },
       keys: ['country', 'company'],
     })));
-    inlineFile(`이메일,지역,회사명\nmemory-${listId}@example.invalid,US,가상 상사`);
+    inlineFile(`이메일,지역,회사명\nmemory-${listId}@example.invalid.example.net,US,가상 상사`);
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     cy.get('[data-cy=map-role-1]').should('have.value', 'discard');
     cy.get('[data-cy=map-role-2]').should('have.value', 'discard');
@@ -680,7 +680,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
       expect(columns).not.to.have.property('이메일');
     });
     cy.get('[data-cy=import-done]').click();
-    inlineFile(`이메일,지역,회사명\nmemory-2-${listId}@example.invalid,US,가상 상사`);
+    inlineFile(`이메일,지역,회사명\nmemory-2-${listId}@example.invalid.example.net,US,가상 상사`);
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     cy.get('[data-cy=map-role-1]').should('have.value', 'attribute');
     cy.get('[data-cy=map-role-2]').should('have.value', 'discard');
@@ -693,7 +693,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
 
   it('warns loudly when overwrite is on and no column besides the email is turned on', () => {
     cy.get('[data-cy=overwrite-user-info]').click();
-    inlineFile(`이메일,회사명\noverwrite-warn-${listId}@example.invalid,가상 상사`);
+    inlineFile(`이메일,회사명\noverwrite-warn-${listId}@example.invalid.example.net,가상 상사`);
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     cy.get('[data-cy=map-overwrite-strong]').should('be.visible').and('contain', 'Only the email is imported');
     cy.get('[data-cy=map-overwrite]').should('not.exist');
@@ -708,7 +708,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
   });
 
   it('still sends an explicitly chosen original CSV and reports the server header failure', () => {
-    cy.get('input[type=file]').selectFile({ contents: Cypress.Buffer.from('email,name\nlegacy-failure@example.invalid,가상 구분자'), fileName: 'synthetic.csv', mimeType: 'text/csv' }, { force: true });
+    cy.get('input[type=file]').selectFile({ contents: Cypress.Buffer.from('email,name\nlegacy-failure@example.invalid.example.net,가상 구분자'), fileName: 'synthetic.csv', mimeType: 'text/csv' }, { force: true });
     cy.get('[data-cy=map-mode-raw] input').should('be.checked');
     cy.get('[data-cy=map-mode-raw]').click();
     cy.get('input[name=delim]').clear().type('|');

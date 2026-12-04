@@ -7,7 +7,7 @@ let displayId; // A list of five subscribers with assorted values.
 let bulkId; // A list of 24 matching subscribers and two others, for "select all" actions.
 
 const subscriber = (suffix, attribs, lists) => cy.request('POST', '/api/subscribers', {
-  email: `columns-${run}-${suffix}@example.invalid`, name: `가상 ${suffix}`, status: 'enabled', attribs, lists,
+  email: `columns-${run}-${suffix}@example.invalid.example.net`, name: `가상 ${suffix}`, status: 'enabled', attribs, lists,
 });
 const listSubscribers = (id, qs = {}) => cy.request({ url: '/api/subscribers', qs: { list_id: id, per_page: 100, ...qs } })
   .then(({ body }) => body.data.results);

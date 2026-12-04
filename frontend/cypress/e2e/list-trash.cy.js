@@ -28,7 +28,7 @@ describe('list trash', () => {
     cy.request('POST', '/api/lists', { name: nameB, type: 'private', optin: 'single', no_team: true })
       .then(({ body }) => { idB = body.data.id; });
     cy.request('POST', '/api/subscribers', {
-      email: `trash-${stamp}@example.invalid`, name: '휴지통 구독자', status: 'enabled', lists: [], preconfirm_subscriptions: true,
+      email: `trash-${stamp}@example.invalid.example.net`, name: '휴지통 구독자', status: 'enabled', lists: [], preconfirm_subscriptions: true,
     }).then(({ body }) => {
       subId = body.data.id;
       cy.request('PUT', '/api/subscribers/lists', { ids: [subId], action: 'add', target_list_ids: [idA], status: 'confirmed' });
@@ -102,7 +102,7 @@ describe('list trash', () => {
       }).then(({ body: camp }) => {
         // Scheduling needs somebody on the list: the server refuses a campaign with nobody to send to (LST-71).
         cy.request('POST', '/api/subscribers', {
-          email: `trash-rcpt-${stamp}@example.invalid`, name: 'Synthetic recipient', status: 'enabled', lists: [id], preconfirm_subscriptions: true,
+          email: `trash-rcpt-${stamp}@example.invalid.example.net`, name: 'Synthetic recipient', status: 'enabled', lists: [id], preconfirm_subscriptions: true,
         }).then(({ body: sub }) => { recipientId = sub.data.id; });
         // A draft campaign does not block; scheduling one does.
         cy.request('PUT', `/api/campaigns/${camp.data.id}`, {

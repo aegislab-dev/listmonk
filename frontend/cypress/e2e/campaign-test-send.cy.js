@@ -4,7 +4,7 @@
 const stamp = Date.now();
 const domain = 'corp.example.invalid';
 const listName = `Test send ${stamp}`;
-const subEmail = `kim-${stamp}@partner.example.invalid`;
+const subEmail = `kim-${stamp}@partner.example.invalid.example.net`;
 const internal = `design-${stamp}@${domain}`;
 const outside = `stranger-${stamp}@outside.example.invalid`;
 const body = '<p>Hello {{ .Subscriber.Name }} of {{ .Subscriber.Attribs.company }}</p>';

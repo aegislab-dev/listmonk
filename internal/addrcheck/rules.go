@@ -6,14 +6,17 @@ import (
 	"strings"
 )
 
-// RulesVersion is raised when provider.go or typo_domains.json changes, so an answer
-// stored under older rules can be told from one made under the current rules.
-const RulesVersion = 1
+// RulesVersion is raised when provider.go, typo_domains.json, the mailbox name rule or
+// iana_tlds.txt (tld.go) changes, so an answer stored under older rules can be told from one
+// made under the current rules. 2: the mailbox name and top-level domain rules (LST-103).
+const RulesVersion = 2
 
 // Rule classes: addresses that are certain to bounce, found without the network.
 const (
 	ClassProvider = "provider" // breaks the mailbox name rules of the provider (Gmail)
 	ClassTypo     = "typo"     // the domain is a known misspelling of a popular one
+	ClassLocal    = "local"    // the mailbox name has no letter or digit, or starts or ends with a symbol (LST-103)
+	ClassTLD      = "tld"      // the last label of the domain is not an IANA top-level domain (LST-103)
 )
 
 //go:embed typo_domains.json
@@ -98,9 +101,9 @@ func typoSuggestion(local, domain string) string {
 }
 
 // Rules checks an address against the rules that need no network: the address format,
-// the mailbox name rules of the provider and the table of misspelled domains. It returns
-// the code of the first rule the address breaks ("" when none) and, for a misspelled
-// domain, the address with the domain corrected.
+// the mailbox name rules of the provider, the table of misspelled domains, the mailbox name
+// and the top-level domain (LST-103). It returns the code of the first rule the address
+// breaks ("" when none) and, for a misspelled domain, the address with the domain corrected.
 func Rules(email string) (reason, suggest string) {
 	r := Classify(email)
 	switch {
@@ -110,6 +113,10 @@ func Rules(email string) (reason, suggest string) {
 		return ClassProvider, ""
 	case r.Typo:
 		return ClassTypo, r.Suggest
+	case r.Local:
+		return ClassLocal, ""
+	case r.TLD:
+		return ClassTLD, ""
 	}
 	return "", ""
 }

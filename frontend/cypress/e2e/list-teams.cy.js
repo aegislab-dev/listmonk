@@ -73,7 +73,7 @@ describe('teams', () => {
     // A second team by the API, then a member through the members screen.
     cy.request('POST', '/api/teams', { name: teamB, user_role_id: memberRoleId });
     cy.request('POST', '/api/users', {
-      username: memberUser, email: `${memberUser}@example.invalid`, name: `팀원 ${stamp}`, type: 'user', status: 'enabled',
+      username: memberUser, email: `${memberUser}@example.invalid.example.net`, name: `팀원 ${stamp}`, type: 'user', status: 'enabled',
       password_login: true, password: memberPass, password2: memberPass, user_role_id: memberRoleId,
     }).then(({ body }) => { memberId = body.data.id; });
     cy.reload();
@@ -128,15 +128,15 @@ describe('teams', () => {
   it('shows a team member only their own team, lets them make a list of it, and marks shared subscribers', () => {
     // A subscriber on a list of each team.
     cy.request('POST', '/api/subscribers', {
-      email: `shared-${stamp}@example.invalid`, name: `공유 ${stamp}`, status: 'enabled', lists: [listAId, listBId],
+      email: `shared-${stamp}@example.invalid.example.net`, name: `공유 ${stamp}`, status: 'enabled', lists: [listAId, listBId],
       attribs: { customer_id: 'c-1', follower_count: 12 },
     });
     // Somebody on the member's list only, and somebody who unsubscribed from the other team's list.
     cy.request('POST', '/api/subscribers', {
-      email: `shared-${stamp}-own@example.invalid`, name: `우리 팀만 ${stamp}`, status: 'enabled', lists: [listAId],
+      email: `shared-${stamp}-own@example.invalid.example.net`, name: `우리 팀만 ${stamp}`, status: 'enabled', lists: [listAId],
     });
     cy.request('POST', '/api/subscribers', {
-      email: `shared-${stamp}-unsub@example.invalid`, name: `해지 기록 ${stamp}`, status: 'enabled', lists: [listAId, listBId],
+      email: `shared-${stamp}-unsub@example.invalid.example.net`, name: `해지 기록 ${stamp}`, status: 'enabled', lists: [listAId, listBId],
     }).then(({ body }) => cy.request('PUT', '/api/subscribers/lists', {
       ids: [body.data.id], action: 'unsubscribe', target_list_ids: [listBId],
     }));
@@ -156,22 +156,22 @@ describe('teams', () => {
 
     // A shared subscriber carries the mark; the other team's list name is not on the page.
     cy.visit('/admin/subscribers');
-    cy.contains('tr', `shared-${stamp}@example.invalid`).find('[data-cy=other-teams]').should('contain', teamB);
+    cy.contains('tr', `shared-${stamp}@example.invalid.example.net`).find('[data-cy=other-teams]').should('contain', teamB);
     cy.contains('B 리스트').should('not.exist');
 
     // The shared person is locked for the member (LST-42): a lock where the delete button is,
     // and the person who is on the member's lists only keeps the button.
-    cy.contains('tr', `shared-${stamp}@example.invalid`).find('[data-cy=btn-delete]').should('not.exist');
-    cy.contains('tr', `shared-${stamp}@example.invalid`).find('[data-cy=btn-delete-locked]').should('exist');
-    cy.contains('tr', `shared-${stamp}-own@example.invalid`).find('[data-cy=btn-delete-locked]').should('not.exist');
-    cy.contains('tr', `shared-${stamp}-own@example.invalid`).find('[data-cy=btn-delete]').should('exist');
+    cy.contains('tr', `shared-${stamp}@example.invalid.example.net`).find('[data-cy=btn-delete]').should('not.exist');
+    cy.contains('tr', `shared-${stamp}@example.invalid.example.net`).find('[data-cy=btn-delete-locked]').should('exist');
+    cy.contains('tr', `shared-${stamp}-own@example.invalid.example.net`).find('[data-cy=btn-delete-locked]').should('not.exist');
+    cy.contains('tr', `shared-${stamp}-own@example.invalid.example.net`).find('[data-cy=btn-delete]').should('exist');
     // Somebody with only an unsubscribe record on the other team's list is locked too, with a mark of its own.
-    cy.contains('tr', `shared-${stamp}-unsub@example.invalid`).find('[data-cy=locked-record]').should('exist');
-    cy.contains('tr', `shared-${stamp}-unsub@example.invalid`).find('[data-cy=btn-delete-locked]').should('exist');
+    cy.contains('tr', `shared-${stamp}-unsub@example.invalid.example.net`).find('[data-cy=locked-record]').should('exist');
+    cy.contains('tr', `shared-${stamp}-unsub@example.invalid.example.net`).find('[data-cy=btn-delete-locked]').should('exist');
   });
 
   it('locks the profile of a shared subscriber in the edit form and still saves the member\'s lists', () => {
-    cy.contains('tr', `shared-${stamp}@example.invalid`).find('[data-cy=btn-edit]').click();
+    cy.contains('tr', `shared-${stamp}@example.invalid.example.net`).find('[data-cy=btn-edit]').click();
     cy.get('[data-cy=locked-notice]').should('be.visible').and('contain', teamB);
     cy.get('.modal-card input[name=email]').should('be.disabled');
     cy.get('.modal-card input[name=name]').should('be.disabled');
@@ -183,12 +183,12 @@ describe('teams', () => {
     cy.contains('.modal-card .list-selector .autocomplete a', `멤버 리스트 ${stamp}`).click();
     cy.get('.modal-card-foot button[type=submit]').click();
     cy.get('.modal-card').should('not.exist');
-    cy.contains('tr', `shared-${stamp}@example.invalid`).should('contain', `멤버 리스트 ${stamp}`);
-    cy.contains('tr', `shared-${stamp}@example.invalid`).find('[data-cy=other-teams]').should('contain', teamB);
+    cy.contains('tr', `shared-${stamp}@example.invalid.example.net`).should('contain', `멤버 리스트 ${stamp}`);
+    cy.contains('tr', `shared-${stamp}@example.invalid.example.net`).find('[data-cy=other-teams]').should('contain', teamB);
 
     // The server refuses what the form does not offer.
     cy.request('/api/subscribers?per_page=all').then(({ body }) => {
-      const sub = body.data.results.find((r) => r.email === `shared-${stamp}@example.invalid`);
+      const sub = body.data.results.find((r) => r.email === `shared-${stamp}@example.invalid.example.net`);
       expect(sub.edit_locked).to.eq(true);
       expect(body.data.results.filter((r) => r.id === sub.id)).to.have.length(1);
       cy.request({ method: 'DELETE', url: `/api/subscribers/${sub.id}`, failOnStatusCode: false }).its('status').should('eq', 403);
@@ -219,21 +219,21 @@ describe('teams', () => {
     const pick = (email) => cy.contains('tr', email).find('td.checkbox-cell .checkbox').click();
 
     // Only shared people: nothing to do, one button.
-    pick(`shared-${stamp}@example.invalid`);
-    pick(`shared-${stamp}-unsub@example.invalid`);
+    pick(`shared-${stamp}@example.invalid.example.net`);
+    pick(`shared-${stamp}-unsub@example.invalid.example.net`);
     cy.get('[data-cy=btn-manage-blocklist]').click();
     cy.get('[data-cy=warn-box]').should('be.visible');
     cy.get('.dialog .modal-card-foot button').should('have.length', 1).click();
 
     // With one of the member's own people: the dialog counts the one who goes and the two left out.
-    pick(`shared-${stamp}-own@example.invalid`);
+    pick(`shared-${stamp}-own@example.invalid.example.net`);
     cy.get('[data-cy=btn-manage-blocklist]').click();
     cy.get('.dialog .modal-card-title').should('contain', '1');
     cy.get('[data-cy=warn-box]').should('contain', '3').and('contain', '2');
     cy.get('.dialog .modal-card-foot button.is-danger').click();
-    cy.contains('tr', `shared-${stamp}-own@example.invalid`).find('[data-cy=blocklisted]').should('exist');
-    cy.contains('tr', `shared-${stamp}@example.invalid`).find('[data-cy=blocklisted]').should('not.exist');
-    cy.contains('tr', `shared-${stamp}-unsub@example.invalid`).find('[data-cy=blocklisted]').should('not.exist');
+    cy.contains('tr', `shared-${stamp}-own@example.invalid.example.net`).find('[data-cy=blocklisted]').should('exist');
+    cy.contains('tr', `shared-${stamp}@example.invalid.example.net`).find('[data-cy=blocklisted]').should('not.exist');
+    cy.contains('tr', `shared-${stamp}-unsub@example.invalid.example.net`).find('[data-cy=blocklisted]').should('not.exist');
   });
 
   // "Select all" with no list chosen reaches nobody for a member with two lists (LST-69): the page
@@ -248,7 +248,7 @@ describe('teams', () => {
     cy.intercept('PUT', '/api/subscribers/query/blocklist', { data: { done: 3, skipped: 1 } }).as('blocklistAll');
 
     cy.visit('/admin/subscribers');
-    cy.contains('tr', `shared-${stamp}-own@example.invalid`).find('td.checkbox-cell .checkbox').click();
+    cy.contains('tr', `shared-${stamp}-own@example.invalid.example.net`).find('td.checkbox-cell .checkbox').click();
     cy.contains('a', 'Select all 60').click();
     cy.get('[data-cy=btn-delete-subscribers]').click();
     cy.get('.dialog .modal-card-title').should('contain', 'Choose a list first');
@@ -263,14 +263,14 @@ describe('teams', () => {
 
     // With a list chosen the request goes, and the answer says how many.
     cy.visit(`/admin/subscribers/lists/${listAId}`);
-    cy.contains('tr', `shared-${stamp}-own@example.invalid`).find('td.checkbox-cell .checkbox').click();
+    cy.contains('tr', `shared-${stamp}-own@example.invalid.example.net`).find('td.checkbox-cell .checkbox').click();
     cy.contains('a', 'Select all 60').click();
     cy.get('[data-cy=btn-manage-blocklist]').click();
     cy.get('.dialog .modal-card-foot button.is-danger').click();
     cy.wait('@blocklistAll');
     cy.contains('3 people processed').should('be.visible').and('contain', '1 people who are also on other teams');
     cy.visit(`/admin/subscribers/lists/${listAId}`);
-    cy.contains('tr', `shared-${stamp}-own@example.invalid`).find('td.checkbox-cell .checkbox').click();
+    cy.contains('tr', `shared-${stamp}-own@example.invalid.example.net`).find('td.checkbox-cell .checkbox').click();
     cy.contains('a', 'Select all 60').click();
     cy.get('[data-cy=btn-delete-subscribers]').click();
     cy.get('.dialog .modal-card-foot button.is-danger').click();
@@ -287,7 +287,7 @@ describe('teams', () => {
     }).then(({ body }) => {
       opRoleId = body.data.id;
       return cy.request('POST', '/api/users', {
-        username: opUser, email: `${opUser}@example.invalid`, name: `운영 ${stamp}`, type: 'user', status: 'enabled',
+        username: opUser, email: `${opUser}@example.invalid.example.net`, name: `운영 ${stamp}`, type: 'user', status: 'enabled',
         password_login: true, password: memberPass, password2: memberPass, user_role_id: opRoleId,
       });
     }).then(({ body }) => { opId = body.data.id; });
@@ -371,7 +371,7 @@ describe('teams', () => {
       }).then(({ body: role }) => {
         readerRoleId = role.data.id;
         return cy.request('POST', '/api/users', {
-          username: readerUser, email: `${readerUser}@example.invalid`, name: `읽기 ${stamp}`, type: 'user', status: 'enabled',
+          username: readerUser, email: `${readerUser}@example.invalid.example.net`, name: `읽기 ${stamp}`, type: 'user', status: 'enabled',
           password_login: true, password: memberPass, password2: memberPass, user_role_id: readerRoleId, list_role_id: teamAId,
         });
       });
