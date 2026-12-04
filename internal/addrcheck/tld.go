@@ -4,6 +4,8 @@ import (
 	_ "embed"
 	"strings"
 	"unicode"
+
+	"github.com/knadh/listmonk/internal/utils"
 )
 
 // Two rules that look at the address alone and give no way round them (LST-103):
@@ -45,35 +47,46 @@ func knownTLD(domain string) bool {
 // localIssue reports whether the mailbox name cannot belong to a mailbox: it must start with a
 // letter or a digit (so one with no letter or digit at all fails too) and end with a letter, a
 // digit or a combining mark (the vowel signs that close a word of Hindi or Thai are marks of
-// category M and belong to the letter before them). Everything else is a symbol: - + . _ and
+// category M and belong to the letter before them; a mark that follows a symbol does not make it
+// a letter). Everything else is a symbol: - + . _ and
 // also ・ or an emoji. The part after + is not cut off: -+news@ is as wrong as -news@.
 func localIssue(local string) bool {
 	rs := []rune(local)
 	if len(rs) == 0 {
 		return true
 	}
-	first, last := rs[0], rs[len(rs)-1]
-	if !unicode.IsLetter(first) && !unicode.IsNumber(first) {
+	if !unicode.IsLetter(rs[0]) && !unicode.IsNumber(rs[0]) {
 		return true
 	}
-	return !unicode.IsLetter(last) && !unicode.IsNumber(last) && !unicode.IsMark(last)
+	// A combining mark belongs to the character before it: the end of the name is the last
+	// character that is not a mark, so a symbol with a mark on it (abc-U+0301) is still a symbol.
+	i := len(rs) - 1
+	for i > 0 && unicode.IsMark(rs[i]) {
+		i--
+	}
+	return !unicode.IsLetter(rs[i]) && !unicode.IsNumber(rs[i])
 }
 
 // SyntaxIssue is the part of the rules that no mailbox can get round: "local" for a mailbox
 // name that cannot be one, "tld" for a domain whose last label is not an IANA top-level
 // domain, "" for the rest. It does not look at the Gmail rules or at misspelled domains
-// (an address that is added as blocklisted is held to this and nothing else), and it leaves a
-// malformed address to the format check.
+// (an address that is added as blocklisted is held to this and nothing else). An address that
+// listmonk cannot read at all is left to the format check; one whose domain has a bad label
+// (-mx.secrett, foo_bar.secrett) is still held to the mailbox and top-level domain rules, since
+// the blocklist import does not run the label check and would otherwise store it.
 func SyntaxIssue(email string) string {
-	r := Classify(email)
-	if r.Format {
+	clean, err := utils.SanitizeEmail(email)
+	if err != nil {
 		return ""
 	}
-	local := r.Email[:strings.LastIndexByte(r.Email, '@')]
+	at := strings.LastIndexByte(clean, '@')
+	local, host := clean[:at], clean[at+1:]
 	switch {
 	case localIssue(local):
 		return ClassLocal
-	case !r.Literal && !knownTLD(r.Domain):
+	case strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]"):
+		return ""
+	case !knownTLD(asciiDomain(host)):
 		return ClassTLD
 	}
 	return ""

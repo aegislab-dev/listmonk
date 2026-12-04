@@ -1046,6 +1046,9 @@ export default Vue.extend({
         overwrite_subscription_status: this.form.overwriteSubStatus,
         // The rows the column mapping left out: the server counts them with its own refusals.
         axm_excluded: mapped && this.form.mode === 'subscribe' ? this.excludedForServer() : [],
+        // The rows left out because their address came earlier in the file: the server refuses them
+        // for the reason it gives the first row (a blocklist import has no address check on screen).
+        axm_repeats: mapped ? (this.csvDuplicateRows || []).map(({ row, email, of }) => ({ row, email, of })) : [],
         // The row of the chosen file each uploaded row came from, for the numbers in the rejected rows.
         axm_source_rows: mapped ? (this.csvSourceRows || []) : [],
         // The records of the chosen file, for the total the end of the import shows.

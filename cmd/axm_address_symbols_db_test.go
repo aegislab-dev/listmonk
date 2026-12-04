@@ -348,3 +348,88 @@ func TestAddressCheckPanelsKeepTheirNumbers(t *testing.T) {
 		t.Fatalf("the review of a file: %s", data)
 	}
 }
+
+// A subscriber stored with a hidden character keeps it when only the name is edited: the screen
+// sends the address back as stored (PUT) or the PATCH carries the name alone, and neither is a
+// new address. A different address is still cleaned (LST-103, review).
+func TestGateNameOnlyEditKeepsTheStoredAddress(t *testing.T) {
+	e := newGateEnv(t)
+	var id int
+	e.get(&id, `INSERT INTO subscribers (uuid, email, name, status) VALUES (gen_random_uuid(), 'zw' || chr(8203) || '@ok.test.example.net', 'Zero', 'enabled') RETURNING id`)
+	e.db.MustExec(`INSERT INTO subscriber_lists (subscriber_id, list_id, status) VALUES ($1, $2, 'confirmed')`, id, e.aList)
+	stored := func() string {
+		var s string
+		e.get(&s, `SELECT email FROM subscribers WHERE id = $1`, id)
+		return s
+	}
+	want := "zw​@ok.test.example.net"
+	if stored() != want {
+		t.Fatalf("setup %q", stored())
+	}
+	put := e.do(e.a.UpdateSubscriber, "PUT", id, `{"email":"zw​@ok.test.example.net","name":"Renamed","status":"enabled","lists":[`+itoa(e.aList)+`]}`)
+	if put.code != http.StatusOK || stored() != want {
+		t.Errorf("PUT of the stored address: %+v, stored %q", put, stored())
+	}
+	patch := e.do(e.a.PatchSubscriber, "PATCH", id, `{"name":"Renamed again"}`)
+	if patch.code != http.StatusOK || stored() != want {
+		t.Errorf("PATCH of the name: %+v, stored %q", patch, stored())
+	}
+	// An address that differs from the stored one is cleaned as before.
+	put = e.do(e.a.UpdateSubscriber, "PUT", id, `{"email":"changed​@ok.test.example.net","name":"Renamed","status":"enabled","lists":[`+itoa(e.aList)+`]}`)
+	if put.code != http.StatusOK || stored() != "changed@ok.test.example.net" {
+		t.Errorf("PUT of a new address: %+v, stored %q", put, stored())
+	}
+}
+
+// A blocklist import is held to the mailbox and top-level domain rules whatever the labels of
+// the domain look like, and a repeat of a refused address that the column mapping took out is
+// refused with it (axm_repeats): the counts and the CSV are those of a raw upload.
+func TestGateBlocklistImportSyntaxAndRepeats(t *testing.T) {
+	e := newGateEnv(t)
+	csvIn := "email,name\n" + // row 1
+		"-abc@-mx.secrett,A\n" + // 2 local
+		"kim@-host.secrett,B\n" + // 3 tld
+		"kim@foo_bar.secrett,C\n" + // 4 tld
+		"normal@brunaa.secrett,D\n" + // 5 tld
+		"abc-́@ok.test.example.net,E\n" + // 6 local: a mark on a symbol
+		"kim+news@ok.test.example.net,F\n" // 7 in
+	params := `{"mode":"blocklist","delim":","}`
+	if code := e.importAs(e.as(e.superAdmin), params, csvIn); code != 200 {
+		t.Fatal(code)
+	}
+	st := e.lastImport
+	if st.Imported != 1 || st.AxmRejectedTotal != 5 || st.AxmRejected["local"] != 2 || st.AxmRejected["tld"] != 3 {
+		t.Fatalf("stats %+v", st)
+	}
+	for _, out := range []string{"-abc@-mx.secrett", "kim@-host.secrett", "kim@foo_bar.secrett", "normal@brunaa.secrett", "abc-́@ok.test.example.net"} {
+		if e.count(out) != 0 {
+			t.Errorf("%s was stored", out)
+		}
+	}
+
+	// The column mapping uploads each address once and names the rows it took out: rows 4, 5 and 6
+	// repeat the address of row 2 or 3, row 7 repeats a good address (not refused), row 9 has no
+	// first row in the upload.
+	mapped := "email,name\n-abc@-mx.secrett,A\nkim@-host.secrett,B\nkim+news@ok.test.example.net,F\n"
+	params = `{"mode":"blocklist","delim":",","axm_source_rows":[2,3,8],"axm_file_rows":9,"axm_repeats":[` +
+		`{"row":4,"email":"-abc@-mx.secrett","of":2},{"row":5,"email":"kim@-host.secrett","of":3},` +
+		`{"row":6,"email":"kim@-host.secrett","of":3},{"row":7,"email":"kim+news@ok.test.example.net","of":8},` +
+		`{"row":9,"email":"nobody","of":99}]}`
+	if code := e.importAs(e.as(e.superAdmin), params, mapped); code != 200 {
+		t.Fatal(code)
+	}
+	st = e.lastImport
+	if st.AxmRejectedTotal != 5 || st.AxmRejected["local"] != 2 || st.AxmRejected["tld"] != 3 || st.AxmExcluded != 3 {
+		t.Fatalf("mapped stats %+v", st)
+	}
+	got := e.rejectedCSV(st.AxmImportID)
+	for row, reason := range map[string]string{"2": "Name starts or ends with a symbol", "3": "Top-level domain does not exist",
+		"4": "Name starts or ends with a symbol", "5": "Top-level domain does not exist", "6": "Top-level domain does not exist"} {
+		if len(got[row]) < 3 || got[row][2] != reason {
+			t.Errorf("row %s: %v, want %q", row, got[row], reason)
+		}
+	}
+	if len(got) != 5 {
+		t.Errorf("rejected rows %v", got)
+	}
+}

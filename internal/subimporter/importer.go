@@ -119,6 +119,8 @@ type Session struct {
 	log      *log.Logger
 
 	opt SessionOpt
+	// repeats are the AxmRepeats by the row of their first appearance.
+	repeats map[int][]ExcludedRow
 }
 
 // SessionOpt represents the options for an importer session.
@@ -147,6 +149,11 @@ type SessionOpt struct {
 	// mapping uploads a converted file: the total of the import, as the raw upload of the
 	// same file would count it (rows of the wrong width and repeated rows included).
 	AxmFileRows int `json:"axm_file_rows"`
+	// AxmRepeats are the rows the column mapping took out because their address appeared in an
+	// earlier row (Of is that row in the file the person chose). A raw upload of the same file
+	// is refused row by row; so when the server refuses the first row it refuses its repeats
+	// for the same reason (LST-103). The reason is the server's own: nothing is read from here.
+	AxmRepeats []ExcludedRow `json:"axm_repeats"`
 }
 
 // ExcludedRow is a row the column mapping left out. Row is its row in the file the person chose.
@@ -155,6 +162,8 @@ type ExcludedRow struct {
 	Email   string `json:"email"`
 	Reason  string `json:"reason"`
 	Suggest string `json:"suggest"`
+	// Of is, for a repeat (AxmRepeats), the row of the first appearance of the address.
+	Of int `json:"of,omitempty"`
 }
 
 // Status represents statistics from an ongoing import session.
@@ -347,6 +356,15 @@ func (im *Importer) NewSession(opt SessionOpt) (*Session, error) {
 		subQueue: make(chan SubReq, commitBatchSize),
 		opt:      opt,
 		id:       seq,
+	}
+	if len(opt.AxmRepeats) > 0 {
+		s.repeats = make(map[int][]ExcludedRow, len(opt.AxmRepeats))
+		for i, r := range opt.AxmRepeats {
+			if i >= MaxRepeatRows {
+				break
+			}
+			s.repeats[r.Of] = append(s.repeats[r.Of], r)
+		}
 	}
 
 	s.log.Printf("processing '%s'", opt.Filename)
@@ -908,7 +926,7 @@ func (s *Session) LoadCSV(srcPath string, delim rune) error {
 					flush()
 				}
 			} else {
-				s.im.reject(s.id, row)
+				s.reject(row)
 			}
 			continue
 		}
@@ -921,13 +939,13 @@ func (s *Session) LoadCSV(srcPath string, delim rune) error {
 			if reason, suggest := addrcheck.Rules(sub.Email); reason != "" {
 				// The log is shown to everyone who may import: the address is not written to it.
 				s.log.Printf("skipping line %d: address refused (%s)", i, reason)
-				s.im.reject(s.id, RejectedRow{Row: s.rowOf(rec, fileLine), Email: sub.Email, Reason: reason, Suggest: suggest})
+				s.reject(RejectedRow{Row: s.rowOf(rec, fileLine), Email: sub.Email, Reason: reason, Suggest: suggest})
 				continue
 			}
 		} else if s.opt.Mode == ModeBlocklist {
 			if reason := addrcheck.SyntaxIssue(sub.Email); reason != "" {
 				s.log.Printf("skipping line %d: address refused (%s)", i, reason)
-				s.im.reject(s.id, RejectedRow{Row: s.rowOf(rec, fileLine), Email: sub.Email, Reason: reason})
+				s.reject(RejectedRow{Row: s.rowOf(rec, fileLine), Email: sub.Email, Reason: reason})
 				continue
 			}
 		}
@@ -1004,7 +1022,7 @@ func (s *Session) decide(rows []gateRow) {
 	}
 	for i, r := range rows {
 		if r.pre != nil {
-			s.im.reject(s.id, *r.pre)
+			s.reject(*r.pre)
 			continue
 		}
 		var v AxmVerdict
@@ -1013,7 +1031,7 @@ func (s *Session) decide(rows []gateRow) {
 		}
 		if v.Reject != "" {
 			s.log.Printf("skipping line %d: address refused (%s)", r.line, v.Reject)
-			s.im.reject(s.id, RejectedRow{Row: r.row, Email: r.sub.Email, Reason: v.Reject, Suggest: v.Suggest})
+			s.reject(RejectedRow{Row: r.row, Email: r.sub.Email, Reason: v.Reject, Suggest: v.Suggest})
 			continue
 		}
 		r.sub.AxmWarn = v.Warn
@@ -1046,6 +1064,18 @@ func countLineBreaks(cols []string) int {
 		n += strings.Count(c, "\n")
 	}
 	return n
+}
+
+// MaxRepeatRows is how many repeated rows of a mapped file are taken from the request.
+const MaxRepeatRows = 50000
+
+// reject counts a row the server refuses and, for each row of the file that repeated its address
+// and was left out by the column mapping, the same refusal (LST-103).
+func (s *Session) reject(row RejectedRow) {
+	s.im.reject(s.id, row)
+	for _, r := range s.repeats[row.Row] {
+		s.im.rejectExcluded(s.id, ExcludedRow{Row: r.Row, Email: r.Email, Reason: row.Reason, Suggest: row.Suggest})
+	}
 }
 
 // rowOf is the row number a refused record is reported under: its row in the file the person

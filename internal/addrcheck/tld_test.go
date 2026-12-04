@@ -13,6 +13,7 @@ func TestLocalPartSymbols(t *testing.T) {
 		"・abc@company.com", "abc・@company.com", // U+30FB KATAKANA MIDDLE DOT: a symbol of category Po
 		"😀@company.com", "abc😀@company.com",
 		"-x@[192.0.2.1]",
+		"abc-\u0301@example.net", "abc-\u0301\u0323@example.net", // a mark on a symbol does not make it a letter
 	} {
 		r := Classify(e)
 		if r.Format || !r.Local {
@@ -98,6 +99,16 @@ func TestUnknownTLD(t *testing.T) {
 	}
 	if got := SyntaxIssue("not-an-address"); got != "" {
 		t.Errorf("SyntaxIssue of a malformed address %q", got)
+	}
+	// A bad domain label does not hide the two rules: a blocklist import has no label check, so
+	// these are refused here or they are stored (-abc@-mx.secrett and the like).
+	for e, want := range map[string]string{
+		"-abc@-mx.secrett": ClassLocal, "kim@-host.secrett": ClassTLD, "kim@foo_bar.secrett": ClassTLD,
+		"normal@brunaa.secrett": ClassTLD, "kim@foo_bar.com": "", "kim@-host.com": "",
+	} {
+		if got := SyntaxIssue(e); got != want {
+			t.Errorf("%s: SyntaxIssue %q, want %q", e, got, want)
+		}
 	}
 	// A misspelled domain is a typo with its suggestion, not a missing top-level domain.
 	r := Classify("kim@company.con")

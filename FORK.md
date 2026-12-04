@@ -1632,18 +1632,24 @@ DB(4·5)를 DNS(7·8)보다 먼저 본다: 차단·반송이면 DNS를 기다리
 
 운영 가져오기에서 `-@a6.nyc`·`++@brunaa.secrett`·`-abc@icloud.com`처럼 로컬부분이 기호뿐이거나 기호로 시작하는 값, 실재하지 않는 TLD가 유효한 주소로 들어왔다(`net/mail`은 이를 받는다). 두 규칙을 더했다. 둘 다 주소만 보므로 `typo` 다음, DB·DNS 앞(판정 순서 `format provider typo local tld suppressed bounced disposable nullmx dead`)이고, **끌 수 있는 설정이 없다**. 거절 사유 코드는 `local`·`tld`다: 가져오기 결과(`axm_rejected`)·거절 CSV 사유 칸·감사 `import.finish`의 `rejected`·400의 `X-Axm-Address-Rule`·`POST /api/subscribers/address-check`의 `issues`에 나온다.
 
-- **`local`** (`addrcheck.localIssue`): `+태그`를 떼지 않은 로컬부분 전체를 글자(유니코드 L)·숫자(N)·결합 표지(M)로 본다. **첫 글자가 글자·숫자**여야 하고 **끝 글자가 글자·숫자·결합 표지**여야 한다(데바나가리 `नमस्ते`처럼 글자에 붙는 모음 표기를 허용하려고 끝에서만 M을 받는다). 그러니 글자·숫자가 하나도 없는 값, `- + . _`뿐 아니라 `・`(U+30FB)·이모지 같은 비ASCII 기호로 시작하거나 끝나는 값도 걸린다. `kim+news@`·`john_smith@`·`o'brien@`·`a@`·`1@`·`홍길동@`는 통과한다. Gmail 규칙(`provider`)이 먼저 걸리는 주소는 `provider`로만 센다.
+- **`local`** (`addrcheck.localIssue`): `+태그`를 떼지 않은 로컬부분 전체를 글자(유니코드 L)·숫자(N)·결합 표지(M)로 본다. **첫 글자가 글자·숫자**여야 하고 **끝이 글자·숫자**여야 한다. 끝의 결합 표지(M)는 앞 글자에 붙는 것으로 보고 건너뛴다: 데바나가리 `नमस्ते`는 통과하고, 기호에 표지가 붙은 `abc-` + U+0301은 기호로 끝나므로 걸린다. 그러니 글자·숫자가 하나도 없는 값, `- + . _`뿐 아니라 `・`(U+30FB)·이모지 같은 비ASCII 기호로 시작하거나 끝나는 값도 걸린다. `kim+news@`·`john_smith@`·`o'brien@`·`a@`·`1@`·`홍길동@`는 통과한다. Gmail 규칙(`provider`)이 먼저 걸리는 주소는 `provider`로만 센다.
 - **`tld`** (`addrcheck.knownTLD`): `asciiDomain`(punycode·소문자)의 마지막 라벨이 `internal/addrcheck/iana_tlds.txt`에 없으면 거절한다. 점 없는 도메인(`kim@localhost`, `kim@con`)은 그 라벨이 TLD다. **예약 이름(`test` `example` `invalid` `localhost` `local` `internal`)도 거절한다**: 우회 설정은 없다. 주소 리터럴(`[192.0.2.1]`)은 TLD를 보지 않는다. 오타 도메인(`typo`)에 걸리는 주소는 `typo`로만 센다(`gmail.con`은 `typo`).
 - 로컬부분이 틀린 주소의 오타 도메인은 제안하지 않는다(`-abc@gmail.con`을 `-abc@gmail.com`으로 고치라 해도 다시 거절되므로 `local`로 알린다).
-- **모든 길에 같은 규칙**: 가져오기(CSV·API, 구독 모드·차단 모드), 관리자·API 단건 추가·수정(`status: blocklisted`도, 주소가 바뀔 때만), 공개 구독 폼, `basic`·`nodns`·`full` 모두. 차단 모드는 `addrcheck.SyntaxIssue`로 `local`·`tld`만 본다.
+- **모든 길에 같은 규칙**: 가져오기(CSV·API, 구독 모드·차단 모드), 관리자·API 단건 추가·수정(`status: blocklisted`도, 주소가 바뀔 때만), 공개 구독 폼, `basic`·`nodns`·`full` 모두. 차단 모드는 `addrcheck.SyntaxIssue`로 `local`·`tld`만 본다. 차단 가져오기는 도메인 라벨 검사(`format`)를 하지 않으므로 `SyntaxIssue`는 도메인 라벨이 틀린 주소(`-abc@-mx.secrett`, `kim@foo_bar.secrett`)도 로컬·TLD 규칙으로 판정한다(라벨만 틀리고 TLD는 실재하는 `kim@-host.com`은 전과 같다).
 - **보이지 않는 문자 정리를 세 길이 같이 한다**: 가져오기·단건 추가·수정·공개 폼이 판정·저장 전에 같은 함수 `utils.StripInvisible`(U+FEFF, U+200B–U+200D, U+2060 제거)을 쓴다. 열 맞춤 화면(`frontend/src/lib/csv-import.js` `cleanEmail`)이 지우는 집합과 같다. 한 길에서만 바뀐 주소가 다른 구독자와 맞아 막히거나 덮어쓰이는 일이 없다. `Importer.SanitizeEmail`(반송·트랜잭션 메일 공용)은 바꾸지 않았다.
-- **열 맞춤 화면도 서버와 같게**: `validEmail`이 점 없는 도메인을 서버 판정에 맡긴다(`kim@localhost` → `tld`). 열 맞춤이 `duplicate`로 빼는 반복 주소는 첫 행이 사유로 빠졌으면 같은 사유로 함께 센다(원본 업로드가 행마다 세는 것과 같다). 점검 API가 `local`·`tld`를 `issues`에 낸다.
+- **열 맞춤 화면도 서버와 같게**: `validEmail`이 점 없는 도메인을 서버 판정에 맡긴다(`kim@localhost` → `tld`). 열 맞춤이 `duplicate`로 빼는 반복 주소는 첫 행이 사유로 빠졌으면 같은 사유로 함께 센다(원본 업로드가 행마다 세는 것과 같다). 구독 모드는 화면이 `axm_excluded`로 보내고, 서버가 거절하는 첫 행(차단 모드의 `local`·`tld` 포함)의 반복 행은 업로드 요청의 `axm_repeats`(행 번호·주소·첫 행 번호 `of`)로 보내 서버가 첫 행과 같은 사유로 센다(`Session.reject`; 사유는 서버가 정하고 요청에서 읽지 않는다). 점검 API가 `local`·`tld`를 `issues`에 낸다.
 - **패널은 그대로**: 캠페인·리스트 주소 검사 패널(`CheckListAddresses`)은 `Provider`·`Typo`처럼 `Local`·`TLD`도 지우고 센다 — 확정·위험 숫자는 DNS·일회용·역할 판정만으로 전과 같다. 열 맞춤 검토(`CheckImportAddresses`)는 새 분류를 낸다.
-- **기존 구독자는 건드리지 않는다**(정리는 별도 일). 주소를 바꾸지 않는 수정(이름·속성)은 관문을 거치지 않아 기호 주소의 옛 구독자도 편집된다. 이미 있는 구독자의 행이 가져오기에서 걸리면 새 리스트에 붙지 않는다.
+- **기존 구독자는 건드리지 않는다**(정리는 별도 일). 주소를 바꾸지 않는 수정(이름·속성)은 관문도 보이지 않는 문자 정리도 거치지 않는다: 화면이 저장된 주소를 그대로 보내는 PUT과 이름만 담은 PATCH는 주소를 그대로 둔다(저장된 주소에 제로폭 공백이 있어도 지워지지 않는다). 저장된 주소와 다른 주소가 올 때만 정리하고 관문을 거친다. 이미 있는 구독자의 행이 가져오기에서 걸리면 새 리스트에 붙지 않는다.
 - **테스트 주소**: 예약 TLD도 거절하므로 관문을 지나는 시험 주소는 실재 TLD를 쓴다. 규칙은 `<도메인>.example.net`(`ok.test` → `ok.test.example.net`; `example.net`은 RFC 2606 예약 2단계 도메인이고 `net`은 IANA에 있다). 한 파일에서는 관문 입력·SQL·단언·가짜 DNS 키를 같이 바꾼다. 자리표시 판정 시험(`senders_test.go`, `axm_preflight*_test.go`, `axm_test_send*_test.go`, Cypress `sender-addresses`·`from-addresses`·`campaign-test-send`)은 `.test`·`.invalid` 자체를 비교하므로 관문 주소만 바꿨다.
 - **롤백**: DB 변경이 없다. 이전 이미지로 되돌리면 거절이 사라진다. `LISTMONK_app__axm_address_gate=basic`으로는 꺼지지 않는다(`basic`도 이 두 규칙을 본다).
 - **오탐**: `john_@`·`kim-@`처럼 기호로 끝나는 실제 사서함이 드물게 있을 수 있다(요구대로 거절).
 - 시험: `internal/addrcheck/tld_test.go`·`gate_test.go`, `cmd/axm_address_symbols_db_test.go`(모든 길·강도·가져오기 두 모드·보이지 않는 문자 세 길·패널 불변), `TestImportFinishAuditHasNewReasons`, `address-gate.cy.js`.
+
+#### 재검토 수정 (2건 critical, 2건 major)
+1. **[critical] 이름만 수정하면 제로폭 공백이 지워짐**: `UpdateSubscriber`(PUT)·`PatchSubscriber`는 보낸 주소가 저장된 주소와 같으면(대소문자·공백 무시) 정리·관문을 건너뛰고 저장값을 그대로 둔다. 다른 주소일 때만 `StripInvisible`로 정리한다. 시험 `TestGateNameOnlyEditKeepsTheStoredAddress`.
+2. **[critical] 차단 모드가 라벨이 틀린 도메인의 기호·가짜 TLD 주소를 저장함**: `SyntaxIssue`가 `Classify`의 `Format`에서 먼저 빈 값을 돌려주던 것을 `SanitizeEmail` 뒤 로컬·TLD 판정으로 바꿨다(`-abc@-mx.secrett`=local, `kim@-host.secrett`·`kim@foo_bar.secrett`=tld). 시험 `TestUnknownTLD`, `TestGateBlocklistImportSyntaxAndRepeats`.
+3. **[major] 차단 모드 열 맞춤에서 반복된 local·tld 행 누락**: 위 `axm_repeats`. Cypress `address-gate`에 차단 모드 raw·mapping 쌍 시험(행 [2,3,5,6,7]·local 3·tld 2 동일).
+4. **[major] 기호 뒤 결합 문자가 local을 통과함**: `localIssue`가 끝의 결합 표지를 건너뛴 마지막 글자로 판정한다. 시험 `TestLocalPartSymbols`(`abc-` + U+0301 등).
 
 ### 목록의 출처와 갱신 방법
 

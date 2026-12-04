@@ -562,4 +562,41 @@ describe('Address rules', () => {
       cy.request({ url: '/api/subscribers', qs: { query: "email = '-@a6.nyc' OR email = 'kim@localhost'" } }).its('body.data.results').should('have.length', 0);
     });
   });
+
+  // A blocklist import is held to the same two rules, and the column mapping gives the same
+  // rows and counts as the raw upload even when the wrong address is repeated.
+  ['raw', 'mapping'].forEach((mode) => {
+    it(`refuses symbol names and unknown top-level domains in a blocklist import, ${mode} upload, repeats included`, () => {
+      const stamp = Date.now();
+      cy.loginAndVisit('/admin/subscribers/import');
+      cy.request('DELETE', '/api/import/subscribers');
+      cy.visit('/admin/subscribers/import');
+      cy.get('[data-cy=check-blocklist]').click();
+      const csv = 'email,name\n'
+        + '-@a6.nyc,Dash\n' // 2 local
+        + 'kim@brunaa.secrett,Fake\n' // 3 tld
+        + `kim+news-${stamp}-${mode}@example.com,Tag\n` // 4 in
+        + '-@a6.nyc,Dash again\n' // 5 local: a repeat
+        + 'kim@brunaa.secrett,Fake again\n' // 6 tld: a repeat
+        + '-@a6.nyc,Dash once more\n'; // 7 local: a repeat
+      cy.get('input[type=file]').selectFile({ contents: Cypress.Buffer.from(csv), fileName: `blocklist-${mode}.csv`, mimeType: 'text/csv' }, { force: true });
+      cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+      cy.get(`[data-cy=map-mode-${mode}]`).click();
+      cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+      submit().should('not.be.disabled').click();
+      cy.get('.status .has-text-success', { timeout: 120000 }).should('contain', 'finished');
+      cy.get('[data-cy=import-rejected-local]').should('contain', '3');
+      cy.get('[data-cy=import-rejected-tld]').should('contain', '2');
+      cy.request('/api/import/subscribers').its('body.data').should((d) => {
+        expect(d.axm_rejected_total).to.eq(5);
+        expect(d.axm_rejected.local).to.eq(3);
+        expect(d.axm_rejected.tld).to.eq(2);
+      });
+      cy.request('/api/import/subscribers').its('body.data.axm_import_id')
+        .then((id) => cy.request(`/api/import/subscribers/rejected?id=${id}`))
+        .then(({ body }) => body.split(/\r?\n/).slice(1).filter(Boolean).map((line) => Number(line.split(',')[0])).sort((a, b) => a - b))
+        .should('deep.equal', [2, 3, 5, 6, 7]);
+      cy.request({ url: '/api/subscribers', qs: { query: "email = '-@a6.nyc' OR email = 'kim@brunaa.secrett'" } }).its('body.data.results').should('have.length', 0);
+    });
+  });
 });
