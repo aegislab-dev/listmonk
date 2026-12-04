@@ -15,7 +15,7 @@
 
     <b-field :message="message" :label="label + (selectedItems ? ` (${selectedItems.length})` : '')"
       label-position="on-border">
-      <b-autocomplete v-model="query" :placeholder="placeholder" clearable dropdown-position="top"
+      <b-autocomplete ref="autocomplete" v-model="query" :placeholder="placeholder" clearable dropdown-position="top"
         :disabled="all.length === 0 || $props.disabled" :keep-first="true" :clear-on-select="true" :open-on-focus="true"
         :data="visibleLists" :max-height="maxHeight" check-infinite-scroll
         @infinite-scroll="showMore" @select="selectList" field="name">
@@ -78,7 +78,19 @@ export default {
 
   methods: {
     showMore() {
+      // Buefy moves the highlight back to the first row whenever its data changes (keep-first).
+      // Adding the next rows while the person walks down the box with the arrow keys must leave the
+      // highlight where it is: Enter would add a list that is out of sight.
+      const ac = this.$refs.autocomplete;
+      const hovered = ac ? ac.hovered : null;
       this.shown += PAGE;
+      // Buefy puts the highlight on the first row two ticks after the data changed (a tick that
+      // schedules another): restore ours after those, in a timer.
+      setTimeout(() => {
+        if (ac && hovered) {
+          ac.setHovered(hovered);
+        }
+      }, 0);
     },
 
     selectList(l) {

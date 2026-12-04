@@ -347,6 +347,22 @@ describe('Clone window: the copy picks its own lists', () => {
     cy.contains('.list-selector .autocomplete a.dropdown-item', listName('A')).should('exist');
   });
 
+  it('keeps the highlight on the row it was on when more rows are drawn, so Enter adds that list (LST-100)', () => {
+    cy.loginAndVisit('/admin/campaigns/new');
+    cy.get('.list-selector input').type('Clone many');
+    cy.get('.list-selector .autocomplete a.dropdown-item').should('have.length', 60);
+    // 60 steps down from the first row: the 61st, which is drawn only after the box is scrolled to its end.
+    cy.get('.list-selector input').type('{downarrow}'.repeat(60), { delay: 30 });
+    cy.get('.list-selector .autocomplete a.dropdown-item').should('have.length.greaterThan', 60);
+    cy.get('.list-selector .autocomplete a.dropdown-item.is-hovered').should('have.length', 1)
+      .invoke('text').then((text) => {
+        expect(text).to.contain(`Clone many 4 ${stamp}`);
+      });
+    cy.get('.list-selector input').type('{enter}');
+    cy.get('.list-selector .list-tags .tag.list').should('have.length', 1)
+      .invoke('text').then((text) => expect(text.trim()).to.equal(`Clone many 4 ${stamp}`));
+  });
+
   it('keeps the list chosen by hand in the list role window when the lists read again arrive late (LST-100)', () => {
     cy.loginAndVisit('/admin/users/roles/lists');
     cy.request('POST', '/api/lists', {
