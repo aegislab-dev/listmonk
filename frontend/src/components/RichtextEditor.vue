@@ -58,25 +58,22 @@ import { mapState } from 'vuex';
 import TinyMce from '@tinymce/tinymce-vue';
 import 'tinymce';
 import 'tinymce/icons/default';
+import 'tinymce/models/dom';
 import 'tinymce/plugins/anchor';
 import 'tinymce/plugins/autolink';
 import 'tinymce/plugins/autoresize';
 import 'tinymce/plugins/charmap';
-import 'tinymce/plugins/colorpicker';
-import 'tinymce/plugins/contextmenu';
 import 'tinymce/plugins/emoticons';
 import 'tinymce/plugins/emoticons/js/emojis';
 import 'tinymce/plugins/fullscreen';
 import 'tinymce/plugins/help';
-import 'tinymce/plugins/hr';
+// The help window reads its keyboard-navigation text from this resource; TinyMCE 7 does not bundle it with the plugin.
+import 'tinymce/plugins/help/js/i18n/keynav/en';
 import 'tinymce/plugins/image';
-import 'tinymce/plugins/imagetools';
 import 'tinymce/plugins/link';
 import 'tinymce/plugins/lists';
-import 'tinymce/plugins/paste';
 import 'tinymce/plugins/searchreplace';
 import 'tinymce/plugins/table';
-import 'tinymce/plugins/textcolor';
 import 'tinymce/plugins/visualblocks';
 import 'tinymce/plugins/visualchars';
 import 'tinymce/plugins/wordcount';
@@ -144,6 +141,15 @@ export default {
         urlconverter_callback: this.onEditorURLConvert,
 
         setup: (editor) => {
+          // The editor, for the places below that used window.tinymce.editors[0] (gone in TinyMCE 7).
+          this.editor = editor;
+
+          // @tinymce/tinymce-vue 3.2.8 (the last Vue 2 release) calls editor.setMode() when its disabled prop
+          // changes, and TinyMCE 7 has no setMode (editor.mode.set() replaces it). Without this line that
+          // watcher throws a TypeError.
+          // eslint-disable-next-line no-param-reassign
+          editor.setMode = (mode) => editor.mode.set(mode);
+
           editor.addShortcut('ctrl+s', 'Save content', () => {
             this.$events.$emit('campaign.update', {});
           });
@@ -182,17 +188,35 @@ export default {
         relative_urls: false,
         remove_script_host: false,
         extended_valid_elements: 'img[*]',
+
+        // TinyMCE 7 (GPL): the open-source license and no upgrade promotion.
+        license_key: 'gpl',
+        promotion: false,
+        // Keep what 5.10.9 did, so saved bodies stay the same: XHTML-style tags (<br />), table settings as
+        // HTML attributes (border, cellpadding, cellspacing) with no <colgroup>, no pasted base64 images and
+        // no Markdown-like typing shortcuts. The security defaults of 7 (sanitizing, sandboxed iframes) stay.
+        element_format: 'xhtml',
+        paste_data_images: false,
+        table_use_colgroups: false,
+        table_style_by_css: false,
+        table_default_attributes: { border: '1' },
+        table_default_styles: { 'border-collapse': 'collapse', width: '100%' },
+        text_patterns: false,
+        highlight_on_focus: false,
+        help_accessibility: false,
+        toolbar_mode: 'wrap',
+
         plugins: [
           'anchor', 'autoresize', 'autolink', 'charmap', 'emoticons', 'fullscreen',
-          'help', 'hr', 'image', 'imagetools', 'link', 'lists', 'paste', 'searchreplace',
+          'help', 'image', 'link', 'lists', 'searchreplace',
           'table', 'visualblocks', 'visualchars', 'wordcount',
         ],
-        toolbar: `undo redo | formatselect styleselect fontsizeselect |
+        toolbar: `undo redo | blocks styles fontsize |
                   bold italic underline strikethrough forecolor backcolor subscript superscript |
                   alignleft aligncenter alignright alignjustify |
                   bullist numlist table image insert-html | outdent indent | link hr removeformat |
                   html fullscreen help`,
-        fontsize_formats: '10px 11px 12px 14px 15px 16px 18px 24px 36px',
+        font_size_formats: '10px 11px 12px 14px 15px 16px 18px 24px 36px',
         skin: false,
         content_css: false,
         content_style: `
@@ -239,7 +263,7 @@ export default {
 
     onInsertHTML() {
       this.isInsertHTMLVisible = false;
-      window.tinymce.editors[0].execCommand('mceInsertContent', false, this.insertHTMLSnippet);
+      this.editor.execCommand('mceInsertContent', false, this.insertHTMLSnippet);
       this.insertHTMLSnippet = '';
     },
 
@@ -253,7 +277,7 @@ export default {
 
     onSaveRichTextSource() {
       this.computedValue = this.richTextSourceBody;
-      window.tinymce.editors[0].setContent(this.computedValue);
+      this.editor.setContent(this.computedValue);
       this.richTextSourceBody = '';
       this.isRichtextSourceVisible = false;
     },
@@ -309,7 +333,7 @@ export default {
             } else {
               node.removeAttribute('data-embed');
             }
-            ed.fire('change');
+            ed.dispatch('change');
             ed.save();
             this.computedValue = ed.getContent();
           };

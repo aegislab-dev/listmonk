@@ -6,6 +6,7 @@ WORKDIR /listmonk
 COPY listmonk .
 COPY config.toml.sample config.toml
 COPY LICENSE README.md FORK.md ./
+COPY licenses/tinymce/ ./licenses/tinymce/
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 EXPOSE 9000

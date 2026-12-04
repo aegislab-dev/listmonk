@@ -611,9 +611,9 @@ export default Vue.extend({
     },
 
     onTab(tab) {
-      if (tab === 'content' && window.tinymce && window.tinymce.editors.length > 0) {
+      if (tab === 'content' && window.tinymce && window.tinymce.get().length > 0) {
         this.$nextTick(() => {
-          window.tinymce.editors[0].focus();
+          window.tinymce.get()[0].focus();
         });
       }
 
