@@ -65,6 +65,10 @@ func TestDynamicDBExcludedCountsMatchPerSubscriberForm(t *testing.T) {
 	other := testList(db, nil, "single")
 	exA := testList(db, nil, "single")
 	exB := testList(db, nil, "double")
+	// A list ID of ten digits is in the range of the ID column and must count as an exclude list.
+	exC := testList(db, nil, "single")
+	db.MustExec(`UPDATE lists SET id=1000000000 WHERE id=$1`, exC)
+	exC = 1000000000
 	pro := func() *string { s := "pro"; return &s }()
 	base := DynamicFilter{Version: 1, Base: DynamicBase{Type: "lists", Lists: []int{single, double}}, Match: "all",
 		Conditions: []DynamicCondition{{Key: "plan", Op: "eq", Value: pro}}}
@@ -75,7 +79,7 @@ func TestDynamicDBExcludedCountsMatchPerSubscriberForm(t *testing.T) {
 	rng := rand.New(rand.NewSource(101))
 	statuses := []string{"enabled", "enabled", "enabled", "blocklisted"}
 	subStatuses := []string{"unconfirmed", "confirmed", "unsubscribed"}
-	lists := []int{single, double, other, exA, exB, dynamic}
+	lists := []int{single, double, other, exA, exB, exC, dynamic}
 	for i := 0; i < 400; i++ {
 		plan := "pro"
 		if rng.Intn(4) == 0 {
@@ -108,6 +112,7 @@ func TestDynamicDBExcludedCountsMatchPerSubscriberForm(t *testing.T) {
 		"v1 all":   all,
 		"v2 one exclude list":  v2(base, exA),
 		"v2 two exclude lists": v2(base, exA, exB),
+		"v2 ten-digit exclude": v2(base, exC),
 		"v2 all, exclude":      v2(all, exB),
 		"v2 no conditions":     noConditions,
 		"v2 empty exclude":     v2(base),
@@ -127,6 +132,9 @@ func TestDynamicDBExcludedCountsMatchPerSubscriberForm(t *testing.T) {
 			}
 			if old.Blocklisted+old.Unsubscribed == 0 {
 				t.Fatalf("%s: the data must exercise the counts: %+v", name, old)
+			}
+			if name == "v2 ten-digit exclude" && old.ExcludeList == 0 {
+				t.Fatalf("%s: the exclude list must take people out: %+v", name, old)
 			}
 		}
 	}

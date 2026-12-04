@@ -219,6 +219,9 @@ describe('dynamic list people limit', () => {
       // reason in the form and no error toast.
       cy.get('[data-cy=dynamic-count]').should(($count) => expect($count.text()).not.to.eq(before));
       cy.get('[data-cy=pick-changed]').should('contain', '→');
+      // The sample says it was checked again, and a pick shown whole has no hint under it.
+      cy.get('[data-cy=dynamic-sample-title]').should('contain', 'newly checked');
+      cy.get('[data-cy=dynamic-sample] .sample-more').should('not.exist');
       cy.get('.notices .toast').should('not.exist');
       submit().should('not.be.disabled');
     });

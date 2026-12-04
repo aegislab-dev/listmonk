@@ -51,9 +51,11 @@ opted AS (
 on_excl AS (
     SELECT DISTINCT xl.subscriber_id FROM subscriber_lists xl
     WHERE xl.list_id IN (
-        SELECT (e.value #>> '{}')::INT FROM f,
-            jsonb_array_elements(CASE WHEN jsonb_typeof(f.excl) = 'array' THEN f.excl ELSE '[]'::JSONB END) e
-        WHERE jsonb_typeof(e.value) = 'number' AND (e.value #>> '{}') ~ '^[0-9]{1,9}$')
+        SELECT t.n::INT FROM (
+            SELECT (e.value #>> '{}')::BIGINT AS n FROM f,
+                jsonb_array_elements(CASE WHEN jsonb_typeof(f.excl) = 'array' THEN f.excl ELSE '[]'::JSONB END) e
+            WHERE jsonb_typeof(e.value) = 'number' AND (e.value #>> '{}') ~ '^[0-9]{1,10}$'
+        ) t WHERE t.n BETWEEN 1 AND 2147483647)
 ),
 c AS (
     SELECT s.status = 'blocklisted' AS blocked,

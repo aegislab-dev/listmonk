@@ -239,7 +239,8 @@
             </tbody>
           </table>
         </div>
-        <p class="sample-more">
+        <!-- A drawn pick that is shown whole has nothing more to say. -->
+        <p v-if="!(form.pick.on && drawn) || count > sample.length" class="sample-more">
           <span v-if="count > sample.length">{{ $t('lists.dynamic.sampleMore', { num: $utils.formatNumber(count - sample.length) }) }} · </span>
           <router-link v-if="isSaved" :to="`/subscribers/lists/${listId}`" data-cy="dynamic-sample-all">
             {{ $t('lists.dynamic.sampleViewAll') }}
@@ -410,7 +411,11 @@ export default {
         return this.$t(this.count > shown ? 'lists.dynamic.pick.sampleNowMore' : 'lists.dynamic.pick.sampleNow', { num: num(this.count), shown });
       }
       const all = this.pickMatched < Number(this.form.pick.n);
-      const key = `lists.dynamic.pick.sample${all ? 'All' : 'Random'}${this.pickPicked > shown ? 'More' : ''}`;
+      // A draw that replaces the saved one, and the check made again after a refused save, say so.
+      let kind = all ? 'All' : 'Random';
+      if (!all && this.pickChanged) kind = 'Changed';
+      else if (!all && this.savedPick) kind = 'Redraw';
+      const key = `lists.dynamic.pick.sample${kind}${this.pickPicked > shown ? 'More' : ''}`;
       return this.$t(key, { picked: num(this.pickPicked), shown });
     },
   },

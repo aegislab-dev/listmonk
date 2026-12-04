@@ -75,12 +75,21 @@ func (a *App) PreviewDynamicList(c echo.Context) error {
 		if err := user.HasListPerm(auth.PermTypeManage, req.ListID); err != nil {
 			return err
 		}
-		l, err := a.core.GetList(req.ListID, "")
+		// Whether the list is dynamic is asked without reading the list: GetList counts a dynamic
+		// list's members, which takes seconds for a list of 400,000 and is no part of a preview.
+		dynamic, err := a.core.DynamicListIDs([]int{req.ListID})
 		if err != nil {
 			return err
 		}
-		if l.AxmFilter == nil {
-			return echo.NewHTTPError(http.StatusBadRequest, "List is not dynamic")
+		if len(dynamic) == 0 {
+			// Not dynamic, or not there: the list read gives the usual answer for either.
+			l, err := a.core.GetList(req.ListID, "")
+			if err != nil {
+				return err
+			}
+			if l.AxmFilter == nil {
+				return echo.NewHTTPError(http.StatusBadRequest, "List is not dynamic")
+			}
 		}
 	} else if !a.canMakeLists(user) {
 		return auth.ErrPermDenied
