@@ -195,6 +195,8 @@ describe('Richtext editor (TinyMCE)', () => {
     create('typed', '<p>Typed</p>').then((id) => {
       open(id);
       cy.get('iframe.tox-edit-area__iframe').its('0.contentDocument.body').then((b) => cy.wrap(b).type('{selectall}SAVED-104'));
+      // The typed text is in the editor, and the form has it, before Save is pressed.
+      cy.window().should((w) => expect(w.tinymce.get()[0].getContent(), 'editor').to.contain('SAVED-104'));
       save().should('contain', 'SAVED-104');
       cy.reload();
       cy.get('.tox-tinymce', { timeout: 20000 }).should('be.visible');
@@ -206,6 +208,7 @@ describe('Richtext editor (TinyMCE)', () => {
     create('preview', '<p>STORED-104</p>').then((id) => {
       open(id);
       cy.get('iframe.tox-edit-area__iframe').its('0.contentDocument.body').then((b) => cy.wrap(b).type('{selectall}EDIT-104'));
+      cy.window().should((w) => expect(w.tinymce.get()[0].getContent(), 'editor').to.contain('EDIT-104'));
       cy.intercept('POST', '/api/campaigns/*/preview').as('pv');
       cy.get('[data-cy=btn-preview]').click();
       cy.wait('@pv').then(({ request, response }) => {
