@@ -73,7 +73,7 @@
           <div v-if="form.mode === 'subscribe'" class="target-lists" data-cy="import-target">
             <div class="target-row">
               <div class="target-field">
-                <list-selector :label="$t('import.targetLists')"
+                <list-selector refresh :label="$t('import.targetLists')"
                   :placeholder="$t('import.listSubHelp')" :message="$t('import.targetListsHelp')" v-model="form.lists"
                   :selected="form.lists" :all="(lists.results || []).filter(l => !l.axmFilter)" :disabled="isUpdatingLists" />
               </div>

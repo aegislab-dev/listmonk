@@ -266,5 +266,13 @@ func (c *Core) DeleteLists(ids []int, query string, getAll bool, permittedIDs []
 		return echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("globals.messages.errorDeleting", "name", "{globals.terms.lists}", "error", pqErrMsg(err)))
 	}
+	// Answers kept for the dashboard's country card (LST-99) of lists that are gone.
+	if len(ids) > 0 {
+		for _, id := range ids {
+			c.ForgetCountryCounts(id)
+		}
+	} else {
+		c.ResetCountryCounts()
+	}
 	return nil
 }

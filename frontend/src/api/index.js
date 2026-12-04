@@ -118,6 +118,10 @@ export const getDashboardCharts = () => http.get(
   { loading: models.dashboard },
 );
 
+// Subscribers per country (LST-99). Not stored in the lists store: the choices are their own call.
+export const getDashboardCountryLists = () => http.get('/api/dashboard/countries/lists', { disableToast: true });
+export const getDashboardCountries = (params) => http.get('/api/dashboard/countries', { params, disableToast: true });
+
 // Statistics dashboard (LST-64).
 export const getStatsCampaigns = (params) => http.get('/api/stats/campaigns', { params, disableToast: true });
 export const getStatsRecipients = (params) => http.get('/api/stats/recipients', { params, disableToast: true });

@@ -89,6 +89,11 @@ async function initConfig(app) {
   Vue.prototype.$userListCount = () => ((profile.listRole && profile.listRole.lists) || [])
     .filter((list) => list.permissions.some((perm) => perm === 'list:get' || perm === 'list:manage')).length;
 
+  // $canGetSomeList() tells whether the user's list role gives list:get on at least one list: the
+  // dashboard's country card (LST-99) counts the lists the server's GetPermittedLists(get) names.
+  Vue.prototype.$canGetSomeList = () => ((profile.listRole && profile.listRole.lists) || [])
+    .some((list) => list.permissions.includes('list:get'));
+
   // The user's team tag ("팀:이름") when their list role is a team role, else ''.
   Vue.prototype.$teamTag = () => (profile.listRole && profile.listRole.teamTag) || '';
 
