@@ -1722,3 +1722,58 @@ DB(4·5)를 DNS(7·8)보다 먼저 본다: 차단·반송이면 DNS를 기다리
 - **설치는 두 번의 트랜잭션**이다. ① `schema.sql`과 표시 행(`axm.install_pending`), ② 샘플 목록·구독자·템플릿·캠페인·관리자 계정·표시 행 삭제·마이그레이션 버전 기록. 버전은 맨 마지막에 같이 기록되므로 중간에 멈춘 설치가 "최신 버전"으로 남지 않는다. 다시 실행하면 표시 행이 있고 데이터가 한 줄도 없는 DB만 ②부터 이어 하고, 샘플 데이터가 중복되지 않는다. `LISTMONK_ADMIN_*` 값이 잘못됐으면 아무것도 쓰기 전에 실패한다.
 - **`--upgrade`·시작 점검**: `settings` 표는 있는데 기록된 마이그레이션이 하나도 없으면 v0.4.0부터 전부 돌리지 않고 멈춘다(`errNoMigrationRecord`). 중단된 설치면 `--install --idempotent`로 끝내고, 기록이 사라진 DB면 `settings.migrations`를 백업이나 알려진 버전으로 복구한다. `settings`가 아예 없던 v0.7.0 이전 DB는 예전처럼 업그레이드된다.
 - **그대로인 것**: `--idempotent` 없는 `--install`은 문서화된 초기화(전부 지우고 새로 설치)다. 시험(`cmd/install_db_test.go`)은 시험마다 따로 만든 DATABASE 안에서만 돌아 `public`의 표·데이터가 지켜지는지 직접 확인한다.
+
+## 가져오기 상태 API (LST-97)
+
+NEWS-67 조사에서 드러난 구멍: 가져오기 진행 상태는 앱 메모리에만 있어, 재시작·이미지 교체 뒤에는 늘 `none`이다. 그래서 교체 뒤의 「가져오기 없음」은 교체 직전 상태의 증거가 아니다. 상태 API 는 포크에 새로 넣는 기능이다(「보안·결함 패치만」 원칙의 예외, 이강주 결정 2026-12-03). 스키마·마이그레이션 변경은 없다.
+
+### API 와 권한
+- `GET /api/import/subscribers/status` → `{"data": {…}}`. 권한은 **`subscribers:import_status` 또는 `subscribers:import`**(Super Admin 은 늘 통과)다.
+- `subscribers:import_status`(새 권한, `permissions.json` 의 subscribers 묶음, 역할 화면에 체크박스로 나온다)는 **이것 하나만** 읽는다. 가져오기 시작(`POST /api/import/subscribers`)·중지/지움(`DELETE`)·진행 `GET /api/import/subscribers`·`/logs`·`/rejected`·`POST /api/subscribers/address-check`는 그대로 `subscribers:import`만 받는다 — 조회 전용 권한으로는 403. 조회 전용 API 사용자는 이 권한 하나만 가진 역할로 만든다(리스트 권한 없음).
+- 응답에 **파일 이름·리스트 이름·주소·가져오기 로그·거절된 행은 없다**(리스트는 개수만). 감사 행이 파일 이름을 안 담는 원칙과 같다.
+
+### 응답
+```
+checked_at                      확인한 시각(UTC, RFC 3339. 아래 시각은 모두 UTC)
+app.version, app.booted_at      이 프로세스의 버전·시작 시각
+current                         이 프로세스 메모리의 상태(재시작하면 비어 none 이 된다)
+  status      none|importing|stopping|stopped|finished|failed
+  running     importing 또는 stopping 이면 true
+  import_id, imported, total, started_at, finished_at
+last                            감사 기록(axm_audit_log)에서 읽은 마지막 가져오기. 시작 행이 없으면(12개월 보존 밖·한 번도 없음) null
+  outcome     finished|stopped|failed|interrupted|running|no_end_row
+  started_before_boot   시작 시각이 app.booted_at 보다 앞이면 true
+  start   {audit_id, at, username, mode, lists(개수), overwrite_userinfo, overwrite_subscription_status}
+  stop    {audit_id, at, imported, total} 또는 null     (중지 요청)
+  finish  {audit_id, at, status, imported, total, reason} 또는 null   (끝 행)
+audit_error                     감사 기록을 못 읽었을 때만 `audit_query_failed`(이때 last 는 null, current 는 채워진다. 호출은 200)
+```
+`outcome` 은 이 순서로 정한다: ① 끝 행(`import.finish`)이 있으면 그 `status`. ② 끝 행이 없고 이 프로세스가 가져오기를 돌리는 중이며 시작이 `booted_at` 이후면 `running`. ③ 그 밖은 `no_end_row` — `started_before_boot=true`이면 「이 프로세스가 뜨기 전에 시작됐고 끝 기록이 없다 = 재시작·종료로 끊겼을 가능성」, `false`이면 「이 프로세스에서 시작됐는데 끝 기록도 진행 상태도 없다」 — 메모리 상태가 `finished`인데 끝 행이 아직 안 쓰인 아주 짧은 순간(끝 행은 통계 뷰 갱신보다 먼저 쓴다)이거나 이상이다. 몇 초 뒤 다시 읽어 같으면 이상으로 본다. `last`는 가장 최근 `import.start` 행과 그 뒤(id 가 더 큰) 중 **같은 가져오기 번호(`detail.import_id`)를 가진** `import.stop`·`import.finish` 행이다. start·stop·finish 행 모두 `import_id`를 담는다(이 변경 전 행은 번호가 없어 순서로만 짝짓는다). 앞 가져오기의 끝 행이 늦게 쓰여 다음 가져오기의 시작 행 뒤에 오더라도 다음 가져오기의 끝으로 읽지 않는다. 감사 시각은 DB 시계, `booted_at` 은 앱 시계다.
+
+### 끝 행 구멍 메우기
+끝 행(`import.finish`)은 예전에 importer 의 `PostCB`에서만 썼다. 그래서 ZIP 풀기·CSV 열기·읽기 실패(importer 는 `failed`로만 바꾸고 `PostCB`를 부르지 않는다)와 가져오기 도중 앱이 내려가는 경우에 끝 행이 없었다. 지금은:
+- ZIP 풀기 실패 → `{status: failed, total: 0, reason: extract}`, CSV 열기·읽기 실패(`cmd/import.go`의 `loadImportCSV`) → `{status: failed, reason: load}`. 사유는 고정 단어이고 경로·파일 이름·오류 원문을 넣지 않는다.
+- 앱 종료·설정 저장에 따른 재적재(`closeApp`)에서 가져오기가 `importing`·`stopping`이면 `{status: interrupted, reason: shutdown}` 한 행. `mgr.Close()` 뒤 `db.Close()` 앞에서 쓰고 2초 시한을 둔다(8초 종료 창을 잡아먹지 않게). 가져오기 고루틴을 멈추거나 기다리지는 않는다. `imported`는 종료 시점까지 확정(커밋)된 수이고 그때 열려 있던 배치는 들어 있지 않다.
+- **한 가져오기에 끝 행은 한 번만** 쓴다(`App.importEndedID`). importer 의 `PostCB`·위 두 경로가 모두 `auditImportEnd`를 거치고, 가져오기 번호가 같으면 두 번째는 쓰지 않는다. `PostCB`로 가는 `importStatusTpl`에 `AxmImportID`를 더했다(메일 템플릿은 안 쓴다).
+- PostCB 는 끝 행을 **통계 뷰 갱신(`RefreshMatViews`)보다 먼저** 쓴다. 뷰 갱신이 오래 걸려도 끝 행이 그동안 비지 않게 하려는 것이다.
+- 끝 행을 쓰는 시점의 행위자는 그때의 `importBy`(가장 나중에 가져오기를 시작한 사용자)다. 늦게 쓰인 끝 행은 다음 가져오기를 시작한 사용자 이름으로 남을 수 있다(upstream 이전부터 있던 한계, 이 변경에서 고치지 않았다).
+- 새 감사 action 은 없다(`import.finish`의 status 값이 `interrupted`로 늘었다). 감사 화면의 「가져오기」 영역 필터에 그대로 잡히고, 라벨은 i18n `audit.value.interrupted`(en·ko)·`audit.detail.reason` 등을 추가했다(`stopped`·`failed`도 라벨이 없어 영어로 보이던 것을 함께 채웠다).
+
+### 한계
+- **SIGKILL·종료 대기 0초**(Railway 기본)로 SIGTERM 직후 죽으면 `interrupted` 행이 안 남는다. 이 경우를 `no_end_row`+`started_before_boot=true`가 잡는다. DB 가 이미 닫혔거나 2초 안에 못 쓴 경우도 같다.
+- 이미지 교체는 새 컨테이너가 뜬 뒤 옛 것을 내린다. 그 겹치는 몇 초 동안 옛 프로세스에서 시작된 가져오기는 새 프로세스에서 `no_end_row`+`started_before_boot=false`(「이상」)로 보일 수 있다. 잠시 뒤 다시 읽어 같으면 끊긴 것으로 본다.
+- 종료 때 가져오기를 마무리하거나(이미 읽은 행 커밋) 끊긴 가져오기를 되돌리지는 않는다. `current`는 재시작하면 `none`이다(메모리) — 증거는 `last`다.
+- LoadCSV 가 실패하면 `Session.Start` 고루틴이 `subQueue`를 기다린 채 남는 upstream 동작은 그대로다(이 변경이 건드리지 않았다).
+
+### 기존 응답이 늘어난 칸, 롤백
+- `subimporter.Status`에 `started_at`·`finished_at`(시작·끝 시각, 메모리)을 더했으므로 기존 `GET /api/import/subscribers`와 `DELETE` 응답에도 두 칸이 같이 나간다. 화면(`Import.vue`)은 모르는 칸을 쓰지 않아 화면은 그대로다. 새 칸일 뿐 기존 칸의 모양·뜻은 바꾸지 않았다.
+- 이전 이미지로 되돌리면 status 라우트가 없어 404 다. 역할에 저장된 `subscribers:import_status` 문자열은 해가 없지만, **이전 이미지에서 그 역할을 편집해 저장하면 「모르는 권한」으로 400**일 수 있다(`cmd/roles.go`가 `permissions.json`으로 검증). 롤백하면 그 역할에서 권한을 빼거나 역할을 그대로 둔다. 감사 화면은 `interrupted`를 라벨 없이 영어로 보일 뿐이다.
+
+### upstream 을 따라갈 때
+포크 줄: `permissions.json` 한 줄, `internal/auth/models.go`의 상수 한 개, `cmd/handlers.go` 라우트 한 줄, `cmd/import.go`의 `loadImportCSV`·ZIP 실패 한 줄, `cmd/main.go`의 `importEndedID`·`bootedAt`·`closeApp` 한 줄, `internal/subimporter/importer.go`의 `StartedAt`·`FinishedAt`·`markEndedLocked`·`AxmImportID`(템플릿). 새 파일은 `cmd/axm_import_status.go`·`cmd/axm_import_audit.go`다.
+
+### 조회 전용 API 사용자 만들기(운영 작업, 별도 승인)
+설정 → 사용자 → 역할에서 「가져오기 상태 조회」 역할을 `subscribers:import_status` 하나만 체크해 만들고, API 사용자 한 명에 그 역할을 준다(리스트 역할 없음). 토큰은 금고에 보관한다.
+
+### 검증
+`cmd/axm_import_status_test.go`(`outcome` 판정·감사 행 읽기, DB 없음), `cmd/axm_import_status_db_test.go`(권한 — 라우트 표를 읽어 조회 전용 권한이 status 외 6개 라우트에서 403, 실제 가져오기 뒤 `finished`, 진행·중지, 깨진 ZIP·CSV 끝 행 한 개, 종료 때 `interrupted` 한 개, 끝 행 없음·`started_before_boot`, 감사 읽기 실패 시 200, 응답에 파일·리스트 이름·주소 없음), `internal/subimporter/axm_status_time_test.go`.
