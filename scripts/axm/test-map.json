@@ -376,7 +376,8 @@
     "bounce-filter-delete.cy.js",
     "sender-addresses.cy.js",
     "from-addresses.cy.js",
-    "analytics-proof.cy.js"
+    "analytics-proof.cy.js",
+    "richtext-editor.cy.js"
    ]
   },
   {
