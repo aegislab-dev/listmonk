@@ -6,7 +6,7 @@ const listName = `Address check ${stamp}`;
 const importListName = `Address import ${stamp}`;
 const listCheck = '/api/lists/address-check';
 const importCheck = '/api/subscribers/address-check';
-const emails = [0, 1, 2, 3].map((n) => `addr-${stamp}-${n}@example.invalid`);
+const emails = [0, 1, 2, 3].map((n) => `addr-${stamp}-${n}@example.invalid.example.net`);
 
 let listId;
 let campaignId;
@@ -259,7 +259,7 @@ describe('Address check before sending and on import', () => {
   });
 
   it('counts risky rows in the import review, leaves them out by the switches, and checks the list when the import ends', () => {
-    const rows = [0, 1, 2, 3, 4, 5].map((n) => `import-${stamp}-${n}@example.invalid`);
+    const rows = [0, 1, 2, 3, 4, 5].map((n) => `import-${stamp}-${n}@example.invalid.example.net`);
     cy.intercept('POST', importCheck, (req) => {
       expect(req.body.emails).to.deep.equal(rows);
       req.reply({
@@ -371,7 +371,7 @@ describe('Address check before sending and on import', () => {
       });
       if (confirmed) cy.get('[data-cy=check-confirmed] .check').click();
       cy.get('input[type=file]').selectFile({
-        contents: Cypress.Buffer.from(`email,name,attributes\n${scenario}-${stamp}@example.invalid,Synthetic,{}\n`),
+        contents: Cypress.Buffer.from(`email,name,attributes\n${scenario}-${stamp}@example.invalid.example.net,Synthetic,{}\n`),
         fileName: 'optin.csv',
         mimeType: 'text/csv',
       }, { force: true });
@@ -394,7 +394,7 @@ describe('Address check before sending and on import', () => {
 
   it('checks the audience of an opt-in campaign: the unconfirmed subscribers of its double opt-in lists', () => {
     const name = `Address optin ${stamp}`;
-    const pending = `optin-${stamp}@example.invalid`;
+    const pending = `optin-${stamp}@example.invalid.example.net`;
     cy.request('POST', '/api/lists', {
       name, type: 'private', optin: 'double', no_team: true,
     }).then(({ body }) => {
@@ -424,8 +424,8 @@ describe('Address check before sending and on import', () => {
       fileName: name,
       mimeType: 'text/csv',
     });
-    const first = [0, 1, 2].map((n) => `first-${stamp}-${n}@example.invalid`);
-    const second = [`second-${stamp}@example.invalid`, `info+second-${stamp}@example.invalid`, `ok-second-${stamp}@example.invalid`];
+    const first = [0, 1, 2].map((n) => `first-${stamp}-${n}@example.invalid.example.net`);
+    const second = [`second-${stamp}@example.invalid.example.net`, `info+second-${stamp}@example.invalid.example.net`, `ok-second-${stamp}@example.invalid.example.net`];
     // Row 2 (the second address) of each file is dead, row 3 is a role address.
     cy.intercept('POST', importCheck, (req) => {
       req.reply({
@@ -484,7 +484,7 @@ describe('Address check before sending and on import', () => {
     cy.get('.list-selector input').type(importListName);
     cy.contains('.list-selector .autocomplete a', importListName).click();
     cy.get('input[type=file]').selectFile({
-      contents: Cypress.Buffer.from(`email,name\nfail-${stamp}@example.invalid,Synthetic\n`), fileName: 'fail.csv', mimeType: 'text/csv',
+      contents: Cypress.Buffer.from(`email,name\nfail-${stamp}@example.invalid.example.net,Synthetic\n`), fileName: 'fail.csv', mimeType: 'text/csv',
     }, { force: true });
     // A file with the standard header starts in as-is mode, which has no review and no check.
     cy.get('[data-cy=map-mode-raw] input').should('be.checked').and('not.be.disabled');
@@ -511,8 +511,8 @@ describe('Address check before sending and on import', () => {
     .its('body.data.results').should('have.length', count);
 
   it('cannot be uploaded before the check has answered', () => {
-    const bad = `early-${stamp}-bad@example.invalid`;
-    const good = `early-${stamp}-good@example.invalid`;
+    const bad = `early-${stamp}-bad@example.invalid.example.net`;
+    const good = `early-${stamp}-good@example.invalid.example.net`;
     let release;
     const held = new Promise((resolve) => { release = resolve; });
     cy.intercept('POST', importCheck, (req) => held.then(() => req.reply({
@@ -537,8 +537,8 @@ describe('Address check before sending and on import', () => {
 
   it('checks again when another column becomes the address, and leaves out the rows of that column', () => {
     // The same two addresses, one row lower in the second column.
-    const bad = `shift-${stamp}-bad@example.invalid`;
-    const good = `shift-${stamp}-good@example.invalid`;
+    const bad = `shift-${stamp}-bad@example.invalid.example.net`;
+    const good = `shift-${stamp}-good@example.invalid.example.net`;
     cy.intercept('POST', importCheck, (req) => req.reply({
       data: {
         total: req.body.emails.length,
@@ -573,13 +573,13 @@ describe('Address check before sending and on import', () => {
   });
 
   it('leaves out a row that is both confirmed and a role address without a switch', () => {
-    const both = `info@both-${stamp}.invalid`;
+    const both = `info@both-${stamp}.invalid.example.net`;
     cy.intercept('POST', importCheck, {
       data: {
         total: 2, risky: 1, confirmed: 1, warning: 0, unknown: 0, pending: 0, classes: {}, issues: { 0: ['dead', 'role'] },
       },
     }).as('importCheck');
-    openImport(`Mail,Person\n${both},Synthetic\nboth-${stamp}@example.invalid,Synthetic\n`, 'both.csv');
+    openImport(`Mail,Person\n${both},Synthetic\nboth-${stamp}@example.invalid.example.net,Synthetic\n`, 'both.csv');
     cy.wait('@importCheck');
     cy.get('[data-cy=map-summary] .map-counts strong').eq(0).should('have.text', '1');
     // The row is confirmed, so it is out and the warning switch has nothing to add: it is not shown.

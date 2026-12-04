@@ -118,7 +118,7 @@ func TestClassify(t *testing.T) {
 		{"a@Sub.Mailinator.com", "a@sub.mailinator.com", "sub.mailinator.com", false, false, true},
 		{"support@mailinator.com", "support@mailinator.com", "mailinator.com", false, true, true},
 		{"a@mailinator.com.example.org", "a@mailinator.com.example.org", "mailinator.com.example.org", false, false, false},
-		{"a@googlemail.example", "a@googlemail.example", "googlemail.example", false, false, false},
+		{"a@googlemail.example.example.net", "a@googlemail.example.example.net", "googlemail.example.example.net", false, false, false},
 		{"a@한글.kr", "a@한글.kr", "xn--bj0bj06e.kr", false, false, false},
 		{"kim", "kim", "", true, false, false},
 		{"kim@", "kim@", "", true, false, false},
@@ -154,69 +154,69 @@ func TestDisposableListIsLoadedAndSpareOfCommonProviders(t *testing.T) {
 
 func TestResolve(t *testing.T) {
 	f := newFake()
-	f.mx["ok.test."] = mx("mx1.ok.test.", "mx2.ok.test.")
-	f.mx["null.test."] = mx(".")
-	f.mx["mixed.test."] = mx(".", "mx.mixed.test.")
-	f.ip["aonly.test."] = true
-	f.mxErr["slow.test."] = errTimeout
-	f.mxErr["broken.test."] = errServer
-	f.mxErr["plain.test."] = errors.New("connection refused")
-	f.ipErr["ipslow.test."] = errTimeout
+	f.mx["ok.test.example.net."] = mx("mx1.ok.test.example.net.", "mx2.ok.test.example.net.")
+	f.mx["null.test.example.net."] = mx(".")
+	f.mx["mixed.test.example.net."] = mx(".", "mx.mixed.test.example.net.")
+	f.ip["aonly.test.example.net."] = true
+	f.mxErr["slow.test.example.net."] = errTimeout
+	f.mxErr["broken.test.example.net."] = errServer
+	f.mxErr["plain.test.example.net."] = errors.New("connection refused")
+	f.ipErr["ipslow.test.example.net."] = errTimeout
 	// No MX, no A, and the AAAA lookup failed: that is a hiccup, not a dead domain, whichever
 	// family fails (the Go resolver would call it "not found").
-	f.ip6Err["half.test."] = errServer
-	f.ipErr4["half4.test."] = errServer
-	f.ip["v6only.test."] = false
-	f.ip6["v6only.test."] = true
-	f.ip6Err["a-ok.test."] = errServer
-	f.ip["a-ok.test."] = true
+	f.ip6Err["half.test.example.net."] = errServer
+	f.ipErr4["half4.test.example.net."] = errServer
+	f.ip["v6only.test.example.net."] = false
+	f.ip6["v6only.test.example.net."] = true
+	f.ip6Err["a-ok.test.example.net."] = errServer
+	f.ip["a-ok.test.example.net."] = true
 	c := NewChecker(Options{Resolver: f})
 
 	got := c.CheckDomains(context.Background(), []string{
-		"ok.test", "null.test", "mixed.test", "aonly.test", "gone.test",
-		"slow.test", "broken.test", "plain.test", "ipslow.test", "ok.test",
-		"half.test", "half4.test", "v6only.test", "a-ok.test",
+		"ok.test.example.net", "null.test.example.net", "mixed.test.example.net", "aonly.test.example.net", "gone.test.example.net",
+		"slow.test.example.net", "broken.test.example.net", "plain.test.example.net", "ipslow.test.example.net", "ok.test.example.net",
+		"half.test.example.net", "half4.test.example.net", "v6only.test.example.net", "a-ok.test.example.net",
 	}, time.Second)
 	want := map[string]DomainStatus{
-		"ok.test": StatusOK, "null.test": StatusNullMX, "mixed.test": StatusOK,
-		"aonly.test": StatusOK, "gone.test": StatusDead,
-		"slow.test": StatusUnknown, "broken.test": StatusUnknown, "plain.test": StatusUnknown,
-		"ipslow.test": StatusUnknown,
-		"half.test":   StatusUnknown, "half4.test": StatusUnknown, "v6only.test": StatusOK, "a-ok.test": StatusOK,
+		"ok.test.example.net": StatusOK, "null.test.example.net": StatusNullMX, "mixed.test.example.net": StatusOK,
+		"aonly.test.example.net": StatusOK, "gone.test.example.net": StatusDead,
+		"slow.test.example.net": StatusUnknown, "broken.test.example.net": StatusUnknown, "plain.test.example.net": StatusUnknown,
+		"ipslow.test.example.net": StatusUnknown,
+		"half.test.example.net":   StatusUnknown, "half4.test.example.net": StatusUnknown, "v6only.test.example.net": StatusOK, "a-ok.test.example.net": StatusOK,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("statuses\n got %v\nwant %v", got, want)
 	}
 	// A domain with MX is not asked for its address; one without is.
-	if m, i := f.counts("ok.test."); m != 1 || i != 0 {
-		t.Errorf("ok.test looked up %d MX, %d IP", m, i)
+	if m, i := f.counts("ok.test.example.net."); m != 1 || i != 0 {
+		t.Errorf("ok.test.example.net looked up %d MX, %d IP", m, i)
 	}
-	if m, i := f.counts("gone.test."); m != 1 || i != 2 { // both families are asked
-		t.Errorf("gone.test looked up %d MX, %d IP", m, i)
+	if m, i := f.counts("gone.test.example.net."); m != 1 || i != 2 { // both families are asked
+		t.Errorf("gone.test.example.net looked up %d MX, %d IP", m, i)
 	}
 	// A failed MX lookup is not turned into a verdict by an address lookup.
-	if _, i := f.counts("slow.test."); i != 0 {
-		t.Errorf("slow.test address looked up %d times", i)
+	if _, i := f.counts("slow.test.example.net."); i != 0 {
+		t.Errorf("slow.test.example.net address looked up %d times", i)
 	}
 }
 
 func TestCacheTTLAndUnknownCachedBriefly(t *testing.T) {
 	f := newFake()
-	f.mx["ok.test."] = mx("mx.ok.test.")
-	f.mxErr["slow.test."] = errTimeout
+	f.mx["ok.test.example.net."] = mx("mx.ok.test.example.net.")
+	f.mxErr["slow.test.example.net."] = errTimeout
 	now := time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 	advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
 	c := NewChecker(Options{Resolver: f, Now: clock})
 	check := func() map[string]DomainStatus {
-		return c.CheckDomains(context.Background(), []string{"ok.test", "gone.test", "slow.test"}, time.Second)
+		return c.CheckDomains(context.Background(), []string{"ok.test.example.net", "gone.test.example.net", "slow.test.example.net"}, time.Second)
 	}
 	lookups := func(wantOK, wantGone, wantSlow int) {
 		t.Helper()
-		ok, _ := f.counts("ok.test.")
-		gone, _ := f.counts("gone.test.")
-		slow, _ := f.counts("slow.test.")
+		ok, _ := f.counts("ok.test.example.net.")
+		gone, _ := f.counts("gone.test.example.net.")
+		slow, _ := f.counts("slow.test.example.net.")
 		if ok != wantOK || gone != wantGone || slow != wantSlow {
 			t.Fatalf("lookups ok=%d gone=%d slow=%d, want %d %d %d", ok, gone, slow, wantOK, wantGone, wantSlow)
 		}
@@ -235,9 +235,9 @@ func TestCacheTTLAndUnknownCachedBriefly(t *testing.T) {
 
 	advance(25 * time.Hour) // past the 1 day of a dead domain, within the 7 days of a working one
 	f.mu.Lock()
-	f.mx["gone.test."] = mx("mx.gone.test.")
+	f.mx["gone.test.example.net."] = mx("mx.gone.test.example.net.")
 	f.mu.Unlock()
-	if got := check(); got["gone.test"] != StatusOK || got["ok.test"] != StatusOK {
+	if got := check(); got["gone.test.example.net"] != StatusOK || got["ok.test.example.net"] != StatusOK {
 		t.Fatalf("after a day: %v", got)
 	}
 	lookups(1, 2, 3)
@@ -257,12 +257,12 @@ func TestCacheSizeLimit(t *testing.T) {
 		now = now.Add(time.Second)
 		return now
 	}})
-	for _, d := range []string{"a.test", "b.test", "c.test", "d.test", "e.test"} {
+	for _, d := range []string{"a.test.example.net", "b.test.example.net", "c.test.example.net", "d.test.example.net", "e.test.example.net"} {
 		c.CheckDomains(context.Background(), []string{d}, time.Second)
 	}
 	c.mu.Lock()
-	_, hasA := c.cache["a.test"]
-	_, hasE := c.cache["e.test"]
+	_, hasA := c.cache["a.test.example.net"]
+	_, hasE := c.cache["e.test.example.net"]
 	n := len(c.cache)
 	c.mu.Unlock()
 	if n != 3 || hasA || !hasE {
@@ -272,13 +272,13 @@ func TestCacheSizeLimit(t *testing.T) {
 
 func TestBudgetLeavesPendingAndFinishesInBackground(t *testing.T) {
 	f := newFake()
-	f.mx["ok.test."] = mx("mx.ok.test.")
+	f.mx["ok.test.example.net."] = mx("mx.ok.test.example.net.")
 	f.hold = make(chan struct{})
 	c := NewChecker(Options{Resolver: f})
 
 	start := time.Now()
-	got := c.CheckDomains(context.Background(), []string{"ok.test", "gone.test"}, 30*time.Millisecond)
-	if got["ok.test"] != StatusPending || got["gone.test"] != StatusPending {
+	got := c.CheckDomains(context.Background(), []string{"ok.test.example.net", "gone.test.example.net"}, 30*time.Millisecond)
+	if got["ok.test.example.net"] != StatusPending || got["gone.test.example.net"] != StatusPending {
 		t.Fatalf("within budget: %v", got)
 	}
 	if time.Since(start) > 2*time.Second {
@@ -288,8 +288,8 @@ func TestBudgetLeavesPendingAndFinishesInBackground(t *testing.T) {
 	close(f.hold) // the lookups go on after the caller left
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		got = c.CheckDomains(context.Background(), []string{"ok.test", "gone.test"}, 30*time.Millisecond)
-		if got["ok.test"] == StatusOK && got["gone.test"] == StatusDead {
+		got = c.CheckDomains(context.Background(), []string{"ok.test.example.net", "gone.test.example.net"}, 30*time.Millisecond)
+		if got["ok.test.example.net"] == StatusOK && got["gone.test.example.net"] == StatusDead {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -297,8 +297,8 @@ func TestBudgetLeavesPendingAndFinishesInBackground(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if m, _ := f.counts("ok.test."); m != 1 {
-		t.Fatalf("ok.test looked up %d times", m)
+	if m, _ := f.counts("ok.test.example.net."); m != 1 {
+		t.Fatalf("ok.test.example.net looked up %d times", m)
 	}
 }
 
@@ -309,15 +309,15 @@ func TestCancelledContextReturnsPending(t *testing.T) {
 	c := NewChecker(Options{Resolver: f})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	got := c.CheckDomains(ctx, []string{"a.test"}, time.Minute)
-	if got["a.test"] != StatusPending {
+	got := c.CheckDomains(ctx, []string{"a.test.example.net"}, time.Minute)
+	if got["a.test.example.net"] != StatusPending {
 		t.Fatalf("got %v", got)
 	}
 }
 
 func TestConcurrentCallersShareOneLookup(t *testing.T) {
 	f := newFake()
-	f.mx["ok.test."] = mx("mx.ok.test.")
+	f.mx["ok.test.example.net."] = mx("mx.ok.test.example.net.")
 	f.hold = make(chan struct{})
 	c := NewChecker(Options{Resolver: f})
 
@@ -327,13 +327,13 @@ func TestConcurrentCallersShareOneLookup(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = c.CheckDomains(context.Background(), []string{"ok.test"}, 5*time.Second)["ok.test"]
+			results[i] = c.CheckDomains(context.Background(), []string{"ok.test.example.net"}, 5*time.Second)["ok.test.example.net"]
 		}()
 	}
 	// Let every caller join before the lookup answers.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if m, _ := f.counts("ok.test."); m == 1 || time.Now().After(deadline) {
+		if m, _ := f.counts("ok.test.example.net."); m == 1 || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(time.Millisecond)
@@ -346,7 +346,7 @@ func TestConcurrentCallersShareOneLookup(t *testing.T) {
 			t.Fatalf("caller %d got %s", i, st)
 		}
 	}
-	if m, _ := f.counts("ok.test."); m != 1 {
+	if m, _ := f.counts("ok.test.example.net."); m != 1 {
 		t.Fatalf("looked up %d times, want 1", m)
 	}
 }
@@ -355,7 +355,7 @@ func TestConcurrencyAndQueueLimits(t *testing.T) {
 	f := newFake()
 	f.hold = make(chan struct{})
 	c := NewChecker(Options{Resolver: f, Concurrency: 2, MaxQueued: 3})
-	domains := []string{"a.test", "b.test", "c.test", "d.test", "e.test"}
+	domains := []string{"a.test.example.net", "b.test.example.net", "c.test.example.net", "d.test.example.net", "e.test.example.net"}
 	got := c.CheckDomains(context.Background(), domains, 50*time.Millisecond)
 	for _, d := range domains {
 		if got[d] != StatusPending {
@@ -393,21 +393,21 @@ func TestConcurrencyAndQueueLimits(t *testing.T) {
 
 func TestCheckAndSummarize(t *testing.T) {
 	f := newFake()
-	f.mx["ok.test."] = mx("mx.ok.test.")
+	f.mx["ok.test.example.net."] = mx("mx.ok.test.example.net.")
 	f.mx["mailinator.com."] = mx("mx.mailinator.com.")
-	f.mx["null.test."] = mx(".")
-	f.mxErr["slow.test."] = errTimeout
+	f.mx["null.test.example.net."] = mx(".")
+	f.mxErr["slow.test.example.net."] = errTimeout
 	c := NewChecker(Options{Resolver: f})
 	emails := []string{
-		"kim@ok.test",         // 1 fine
-		"not-an-address",      // 2 format
-		"lee@gone.test",       // 3 dead
-		"info@gone.test",      // 4 dead + role: counted once, as confirmed
-		"park@null.test",      // 5 null MX
-		"temp@mailinator.com", // 6 disposable
-		"Sales@ok.test",       // 7 role
-		"choi@slow.test",      // 8 unknown
-		"help@slow.test",      // 9 unknown + role
+		"kim@ok.test.example.net",    // 1 fine
+		"not-an-address",             // 2 format
+		"lee@gone.test.example.net",  // 3 dead
+		"info@gone.test.example.net", // 4 dead + role: counted once, as confirmed
+		"park@null.test.example.net", // 5 null MX
+		"temp@mailinator.com",        // 6 disposable
+		"Sales@ok.test.example.net",  // 7 role
+		"choi@slow.test.example.net", // 8 unknown
+		"help@slow.test.example.net", // 9 unknown + role
 	}
 	ids := []int{1, 2, 3, 4, 5, 6, 7, 8, 9}
 	verdicts := c.Check(context.Background(), emails, time.Second)
@@ -430,13 +430,13 @@ func TestCheckAndSummarize(t *testing.T) {
 	for name, cs := range s.Classes {
 		counts[name] = cs.Count
 	}
-	want := map[string]int{ClassFormat: 1, ClassProvider: 0, ClassTypo: 0, ClassDead: 2, ClassNullMX: 1, ClassDisposable: 1, ClassRole: 3, ClassUnknown: 2}
+	want := map[string]int{ClassFormat: 1, ClassProvider: 0, ClassTypo: 0, ClassLocal: 0, ClassTLD: 0, ClassDead: 2, ClassNullMX: 1, ClassDisposable: 1, ClassRole: 3, ClassUnknown: 2}
 	if !reflect.DeepEqual(counts, want) {
 		t.Fatalf("class counts %v, want %v", counts, want)
 	}
 	role := s.Classes[ClassRole]
 	if !reflect.DeepEqual(role.IDs, []int{4, 7, 9}) ||
-		!reflect.DeepEqual(role.Emails, []string{"info@gone.test", "sales@ok.test", "help@slow.test"}) ||
+		!reflect.DeepEqual(role.Emails, []string{"info@gone.test.example.net", "sales@ok.test.example.net", "help@slow.test.example.net"}) ||
 		!reflect.DeepEqual(role.Samples, role.Emails) || role.Truncated ||
 		!reflect.DeepEqual(role.Direct, []bool{false, true, true}) ||
 		!reflect.DeepEqual(role.Tags, [][]string{{ClassDead, ClassRole}, {ClassRole}, {ClassRole, ClassUnknown}}) {
@@ -457,7 +457,7 @@ func TestSummarizeLimitsDetailAndCountsPending(t *testing.T) {
 	verdicts := make([]Verdict, n)
 	ids := make([]int, n)
 	for i := range verdicts {
-		verdicts[i] = Verdict{Result: Result{Email: "info@x.test", Domain: "x.test", Role: true}, Status: StatusPending}
+		verdicts[i] = Verdict{Result: Result{Email: "info@x.test.example.net", Domain: "x.test.example.net", Role: true}, Status: StatusPending}
 		ids[i] = i + 1
 	}
 	// The last address is also on a dead domain: its tags say so although the role list is cut.
@@ -514,7 +514,7 @@ func TestLookupsAreRateLimited(t *testing.T) {
 	domains := make([]string, 60)
 	for i := range domains {
 		domains[i] = "d" + string(rune('a'+i/26)) + string(rune('a'+i%26)) + ".test"
-		f.mx[domains[i]+"."] = mx("mx.test.")
+		f.mx[domains[i]+"."] = mx("mx.test.example.net.")
 	}
 	c := NewChecker(Options{Resolver: f, MaxPerSecond: 20, Concurrency: 8})
 	start := time.Now()
@@ -548,14 +548,14 @@ func TestLookupsAreRateLimited(t *testing.T) {
 // A domain that does not answer is not asked again by the next batch within UnknownTTL.
 func TestUnknownIsNotAskedAgainWithinTTL(t *testing.T) {
 	f := newFake()
-	f.mxErr["silent.test."] = errTimeout
+	f.mxErr["silent.test.example.net."] = errTimeout
 	c := NewChecker(Options{Resolver: f})
 	for i := 0; i < 3; i++ {
-		if got := c.CheckDomains(context.Background(), []string{"silent.test"}, time.Second); got["silent.test"] != StatusUnknown {
+		if got := c.CheckDomains(context.Background(), []string{"silent.test.example.net"}, time.Second); got["silent.test.example.net"] != StatusUnknown {
 			t.Fatalf("round %d: %v", i, got)
 		}
 	}
-	if mxN, _ := f.counts("silent.test."); mxN != 1 {
-		t.Fatalf("silent.test looked up %d times", mxN)
+	if mxN, _ := f.counts("silent.test.example.net."); mxN != 1 {
+		t.Fatalf("silent.test.example.net looked up %d times", mxN)
 	}
 }

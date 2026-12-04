@@ -15,6 +15,7 @@ import (
 	"github.com/knadh/listmonk/internal/i18n"
 	"github.com/knadh/listmonk/internal/notifs"
 	"github.com/knadh/listmonk/internal/subimporter"
+	"github.com/knadh/listmonk/internal/utils"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v4"
 	"github.com/lib/pq"
@@ -316,8 +317,8 @@ func (a *App) UpdateSubscriber(c echo.Context) error {
 		return err
 	}
 
-	// Sanitize and validate the email field.
-	if em, err := a.importer.SanitizeEmail(req.Email); err != nil {
+	// Sanitize and validate the email field (the same cleaning as every way in: LST-103).
+	if em, err := a.importer.SanitizeEmail(utils.StripInvisible(req.Email)); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	} else {
 		req.Email = em
@@ -407,7 +408,7 @@ func (a *App) PatchSubscriber(c echo.Context) error {
 		return err
 	}
 
-	if em, err := a.importer.SanitizeEmail(req.Email); err != nil {
+	if em, err := a.importer.SanitizeEmail(utils.StripInvisible(req.Email)); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	} else {
 		req.Email = em

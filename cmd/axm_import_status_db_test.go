@@ -40,7 +40,7 @@ func (e *teamsEnv) userWith(name string, perms ...string) auth.User {
 	e.t.Helper()
 	role := e.userRole("role-"+name, perms...)
 	var id int
-	e.get(&id, `INSERT INTO users(username,email,name,user_role_id,status,type) VALUES($1,$1||'@example.invalid',$1,$2,'enabled','user') RETURNING id`, name, role)
+	e.get(&id, `INSERT INTO users(username,email,name,user_role_id,status,type) VALUES($1,$1||'@example.invalid.example.net',$1,$2,'enabled','user') RETURNING id`, name, role)
 	return e.as(id)
 }
 
@@ -212,6 +212,35 @@ func TestImportStatusAfterAnImport(t *testing.T) {
 	for _, s := range []string{"people-secret", "A1", "@", "example.org", "csv"} {
 		if strings.Contains(body, s) {
 			t.Fatalf("the answer has %q: %s", s, body)
+		}
+	}
+}
+
+// LST-103: the end row of an import counts the two new reasons, and holds no address.
+func TestImportFinishAuditHasNewReasons(t *testing.T) {
+	e := newImportStatusEnv(t)
+	e.a.addrGate = "nodns"
+	e.a.importer.SetAxmVerify(e.a.importVerify)
+	if code := e.upload(e.as(e.superAdmin), "people.csv", "email,name\n-@a6.nyc,A\nkim@brunaa.secrett,B\nkim@ok.test.example.net,C\n"); code != 200 {
+		t.Fatalf("import: %d", code)
+	}
+	e.waitEnded(1)
+	rows := e.finishRows()
+	if len(rows) != 1 {
+		t.Fatalf("%d end rows", len(rows))
+	}
+	var detail struct {
+		Rejected map[string]int `json:"rejected"`
+	}
+	if err := json.Unmarshal(rows[0].Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Rejected["local"] != 1 || detail.Rejected["tld"] != 1 {
+		t.Fatalf("rejected in the end row: %s", rows[0].Detail)
+	}
+	for _, s := range []string{"a6.nyc", "brunaa", "@"} {
+		if strings.Contains(string(rows[0].Detail), s) {
+			t.Fatalf("the end row has %q: %s", s, rows[0].Detail)
 		}
 	}
 }

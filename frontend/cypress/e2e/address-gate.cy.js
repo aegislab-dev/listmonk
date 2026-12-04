@@ -83,12 +83,12 @@ describe('Address rules', () => {
     cy.get('.list-selector input').type(listName);
     cy.contains('.list-selector .autocomplete a', listName).click();
     const csv = 'email,name\n'
-      + 'gate-good-one@example.invalid,Good One\n'
+      + 'gate-good-one@example.invalid.example.net,Good One\n'
       + 'gate-typo-a@gmail.con,Typo A\n'
       + 'gate-typo-b@gmaii.com,Typo B\n'
       + 'abc@gmail.com,Short\n'
       + 'gate_under@gmail.com,Underscore\n'
-      + 'gate-good-two@example.invalid,Good Two\n';
+      + 'gate-good-two@example.invalid.example.net,Good Two\n';
     cy.get('input[type=file]').selectFile({ contents: Cypress.Buffer.from(csv), fileName: 'gate.csv', mimeType: 'text/csv' }, { force: true });
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     submit().should('not.be.disabled').click();
@@ -130,10 +130,10 @@ describe('Address rules', () => {
     cy.get('.list-selector input').type(listName);
     cy.contains('.list-selector .autocomplete a', listName).click();
     const csv = 'email,name\n'
-      + `map-good-${stamp}@example.invalid,Good\n`
+      + `map-good-${stamp}@example.invalid.example.net,Good\n`
       + `map-typo-${stamp}@gmail.con,Typo\n`
       + 'abc@gmail.com,Short\n'
-      + `map-dead-${stamp}@example.invalid,Dead\n`
+      + `map-dead-${stamp}@example.invalid.example.net,Dead\n`
       + 'not-an-address,Broken\n'
       + ',Nameonly\n';
     cy.get('input[type=file]').selectFile({ contents: Cypress.Buffer.from(csv), fileName: 'mapped.csv', mimeType: 'text/csv' }, { force: true });
@@ -232,7 +232,7 @@ describe('Address rules', () => {
   it('counts a quoted empty address in a one-column file in both upload modes', () => {
     const stamp = Date.now();
     // 2 address, 3 "" (an empty address), 4 blank line, 5 misspelled domain.
-    const csv = `email\none-col-${stamp}@example.invalid\n""\n\none-col-${stamp}@gmail.con\n`;
+    const csv = `email\none-col-${stamp}@example.invalid.example.net\n""\n\none-col-${stamp}@gmail.con\n`;
     refusedRows(csv, 'raw').should('deep.equal', [3, 5]);
     cy.get('[data-cy=import-rejected]').should('contain', '2');
     refusedRows(csv, 'mapping').should('deep.equal', [3, 5]);
@@ -242,14 +242,14 @@ describe('Address rules', () => {
   it('numbers the rows after a wrong-width row with a line break alike in both upload modes', () => {
     const stamp = Date.now();
     // 2 address, 3 a two-line name and an extra column (skipped), 4 misspelled domain.
-    const csv = `email,name\nwide-${stamp}@example.invalid,A\nwide-b-${stamp}@example.invalid,"two\nlines",extra\nwide-${stamp}@gmail.con,D\n`;
+    const csv = `email,name\nwide-${stamp}@example.invalid.example.net,A\nwide-b-${stamp}@example.invalid.example.net,"two\nlines",extra\nwide-${stamp}@gmail.con,D\n`;
     refusedRows(csv, 'raw').should('deep.equal', [4]);
     refusedRows(csv, 'mapping').should('deep.equal', [4]);
   });
 
   it('gives the same total in both upload modes when cells hold line breaks', () => {
     const stamp = Date.now();
-    const csv = `email,name\nlb-good-${stamp}@example.invalid,"Good\nOne"\nlb-typo-${stamp}@gmail.con,"Typo\nTwo"\nabc@gmail.com,Short\n`;
+    const csv = `email,name\nlb-good-${stamp}@example.invalid.example.net,"Good\nOne"\nlb-typo-${stamp}@gmail.con,"Typo\nTwo"\nabc@gmail.com,Short\n`;
     ['raw', 'mapping'].forEach((mode) => {
       refusedRows(csv, mode).should('deep.equal', [3, 4]);
       cy.request('/api/import/subscribers').its('body.data').should((d) => {
@@ -289,7 +289,7 @@ describe('Address rules', () => {
 
   it('refuses a disposable domain and a blocklisted address under the address field, with no fix button', () => {
     const stamp = Date.now();
-    const blocked = `gate-blocked-${stamp}@example.invalid`;
+    const blocked = `gate-blocked-${stamp}@example.invalid.example.net`;
     blocklistedBefore(blocked);
     cy.loginAndVisit('/admin/subscribers');
     cy.get('[data-cy=btn-new]').click();
@@ -325,15 +325,15 @@ describe('Address rules', () => {
     const stamp = Date.now();
     cy.loginAndVisit('/admin/subscribers');
     cy.get('[data-cy=btn-new]').click();
-    cy.get('input[name=email]').type(`info@gate${stamp}.example.invalid`);
+    cy.get('input[name=email]').type(`info@gate${stamp}.example.invalid.example.net`);
     cy.get('input[name=name]').type('Gate Role');
     cy.get('.modal-card-foot button[type=submit]').click();
     cy.get('.modal-card').should('not.exist');
     cy.get('.toast.is-warning').should('contain', 'role address');
-    cy.request({ url: '/api/subscribers', qs: { query: `email = 'info@gate${stamp}.example.invalid'` } })
+    cy.request({ url: '/api/subscribers', qs: { query: `email = 'info@gate${stamp}.example.invalid.example.net'` } })
       .its('body.data.results').should('have.length', 1);
     cy.request({
-      method: 'POST', url: '/api/subscribers', body: { email: `info@gate-api${stamp}.example.invalid`, name: 'Gate Role Api', status: 'enabled', lists: [] },
+      method: 'POST', url: '/api/subscribers', body: { email: `info@gate-api${stamp}.example.invalid.example.net`, name: 'Gate Role Api', status: 'enabled', lists: [] },
     }).then((resp) => {
       expect(resp.status).to.eq(200);
       expect(resp.headers['x-axm-address-warn']).to.eq('role');
@@ -342,7 +342,7 @@ describe('Address rules', () => {
 
   it('counts the refused rows by the new reasons and the rows that came in with a warning', () => {
     const stamp = Date.now();
-    const blocked = `gate-import-blocked-${stamp}@example.invalid`;
+    const blocked = `gate-import-blocked-${stamp}@example.invalid.example.net`;
     blocklistedBefore(blocked);
     cy.intercept('POST', '/api/subscribers/address-check', (req) => req.reply({
       data: {
@@ -355,11 +355,11 @@ describe('Address rules', () => {
     cy.get('.list-selector input').type(listName);
     cy.contains('.list-selector .autocomplete a', listName).click();
     const csv = 'email,name\n'
-      + `gate-new-a-${stamp}@example.invalid,Good A\n`
+      + `gate-new-a-${stamp}@example.invalid.example.net,Good A\n`
       + `gate-temp-${stamp}@mailinator.com,Disposable\n`
       + `${blocked},Blocked\n`
-      + `info@gate-import${stamp}.example.invalid,Role\n`
-      + `gate-new-b-${stamp}@example.invalid,Good B\n`;
+      + `info@gate-import${stamp}.example.invalid.example.net,Role\n`
+      + `gate-new-b-${stamp}@example.invalid.example.net,Good B\n`;
     cy.get('input[type=file]').selectFile({ contents: Cypress.Buffer.from(csv), fileName: 'gate2.csv', mimeType: 'text/csv' }, { force: true });
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     submit().should('not.be.disabled').click();
@@ -388,7 +388,7 @@ describe('Address rules', () => {
 
   it('shows blocklisted, bounced and disposable rows as left out, and only role rows as a switch, in the review', () => {
     const stamp = Date.now();
-    const rows = ['good', 'blocked', 'bounced', 'temp', 'role', 'silent'].map((n) => `gate-review-${n}-${stamp}@example.invalid`);
+    const rows = ['good', 'blocked', 'bounced', 'temp', 'role', 'silent'].map((n) => `gate-review-${n}-${stamp}@example.invalid.example.net`);
     cy.intercept('POST', '/api/subscribers/address-check', (req) => req.reply({
       data: {
         total: 6, risky: 0, confirmed: 0, warning: 0, unknown: 1, pending: 0, classes: {},
@@ -441,7 +441,7 @@ describe('Address rules', () => {
   // domain, so the column mapping must not leave such a row out either.
   it('treats a disposable domain as a warning in the review when the gate is basic', () => {
     const stamp = Date.now();
-    const rows = [`gate-basic-a-${stamp}@example.invalid`, `gate-basic-b-${stamp}@mailinator.com`];
+    const rows = [`gate-basic-a-${stamp}@example.invalid.example.net`, `gate-basic-b-${stamp}@mailinator.com`];
     cy.intercept('POST', '/api/subscribers/address-check', (req) => req.reply({
       data: {
         total: 2, risky: 0, confirmed: 0, warning: 0, unknown: 0, pending: 0, classes: {}, issues: { 1: ['disposable'] }, suggest: {}, gate: 'basic',
@@ -480,12 +480,86 @@ describe('Address rules', () => {
     cy.get('.list-selector input').type(listName);
     cy.contains('.list-selector .autocomplete a', listName).click();
     cy.get('input[type=file]').selectFile({
-      contents: Cypress.Buffer.from(`email,name\ngate-nodns-${stamp}@gone.test,No DNS\n`), fileName: 'nodns.csv', mimeType: 'text/csv',
+      contents: Cypress.Buffer.from(`email,name\ngate-nodns-${stamp}@gone.test.example.net,No DNS\n`), fileName: 'nodns.csv', mimeType: 'text/csv',
     }, { force: true });
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     cy.get('[data-cy=map-mode-mapping]').click();
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     cy.get('[data-cy=map-address-source]').should('contain', 'No DNS lookup').and('not.contain', 'DNS lookup on the server');
     cy.get('[data-cy=map-address-summary]').should('contain', 'Domains (DNS) were not checked');
+  });
+
+  // LST-103: a mailbox name with no letter or digit or with a symbol at either end, and a domain
+  // that does not end in an IANA top-level domain, are refused like a Gmail name that cannot exist.
+  it('refuses a name that starts with a symbol on a single add, with no suggestion button', () => {
+    cy.loginAndVisit('/admin/subscribers');
+    cy.get('[data-cy=btn-new]').click();
+    cy.get('input[name=email]').type('-abc@icloud.com');
+    cy.get('input[name=name]').type('Gate Symbol');
+    cy.get('.modal-card-foot button[type=submit]').click();
+    cy.get('.modal-card').should('contain', 'start with a letter or digit');
+    cy.get('[data-cy=addr-suggest]').should('not.exist');
+    cy.get('input[name=email]').clear().type('kim@brunaa.secrett');
+    cy.get('.modal-card-foot button[type=submit]').click();
+    cy.get('.modal-card').should('contain', 'top-level domain that does not exist');
+    cy.get('[data-cy=addr-suggest]').should('not.exist');
+    ['-abc@icloud.com', 'kim@brunaa.secrett'].forEach((email) => {
+      cy.request({ url: '/api/subscribers', qs: { query: `email = '${email}'` } }).its('body.data.results').should('have.length', 0);
+    });
+    // The API says the same with the header the form reads, and a name with a tag in the middle goes in.
+    cy.request({
+      method: 'POST', url: '/api/subscribers', failOnStatusCode: false, body: { email: '++@brunaa.secrett', name: 'Gate Api', status: 'enabled', lists: [] },
+    }).then((resp) => {
+      expect(resp.status).to.eq(400);
+      expect(resp.headers['x-axm-address-rule']).to.eq('local');
+    });
+    const stamp = Date.now();
+    cy.request({
+      method: 'POST', url: '/api/subscribers', body: { email: `kim+news-${stamp}@example.com`, name: 'Gate Tag', status: 'enabled', lists: [] },
+    }).its('status').should('eq', 200);
+  });
+
+  // The same file gives the same rows and reasons whether it goes as it is or through the column
+  // mapping, a repeated wrong address and a name with no dot in the domain included.
+  const symbolRows = (stamp, mode) => {
+    cy.loginAndVisit('/admin/subscribers/import');
+    cy.request('DELETE', '/api/import/subscribers');
+    cy.visit('/admin/subscribers/import');
+    cy.get('.list-selector input').type(listName);
+    cy.contains('.list-selector .autocomplete a', listName).click();
+    const csv = 'email,name\n'
+      + '-@a6.nyc,Dash\n' // 2 local
+      + 'kim@brunaa.secrett,Fake\n' // 3 tld
+      + 'kim@localhost,No dot\n' // 4 tld
+      + `kim+news-${stamp}-${mode}@example.com,Tag\n` // 5 in
+      + '-@a6.nyc,Dash again\n'; // 6 local: the same wrong address again is a row of its own
+    cy.get('input[type=file]').selectFile({ contents: Cypress.Buffer.from(csv), fileName: `symbols-${mode}.csv`, mimeType: 'text/csv' }, { force: true });
+    cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+    cy.get(`[data-cy=map-mode-${mode}]`).click();
+    cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+    if (mode === 'mapping') cy.get('[data-cy=map-address-fixed]').should('contain', '3');
+    submit().should('not.be.disabled').click();
+    cy.get('.status .has-text-success', { timeout: 120000 }).should('contain', 'finished');
+    cy.get('[data-cy=import-rejected]').should('contain', '4');
+    cy.get('[data-cy=import-rejected-local]').should('contain', '2');
+    cy.get('[data-cy=import-rejected-tld]').should('contain', '2');
+    cy.get('[data-cy=map-mismatch]').should('not.exist');
+    cy.request('/api/import/subscribers').its('body.data').should((d) => {
+      expect(d.imported).to.eq(1);
+      expect(d.total).to.eq(5);
+      expect(d.axm_rejected_total).to.eq(4);
+      expect(d.axm_rejected.local).to.eq(2);
+      expect(d.axm_rejected.tld).to.eq(2);
+    });
+    return cy.request('/api/import/subscribers').its('body.data.axm_import_id')
+      .then((id) => cy.request(`/api/import/subscribers/rejected?id=${id}`))
+      .then(({ body }) => body.split(/\r?\n/).slice(1).filter(Boolean).map((line) => Number(line.split(',')[0])).sort((a, b) => a - b));
+  };
+
+  ['raw', 'mapping'].forEach((mode) => {
+    it(`leaves out symbol names and unknown top-level domains in the ${mode} upload, each row by its reason`, () => {
+      symbolRows(Date.now(), mode).should('deep.equal', [2, 3, 4, 6]);
+      cy.request({ url: '/api/subscribers', qs: { query: "email = '-@a6.nyc' OR email = 'kim@localhost'" } }).its('body.data.results').should('have.length', 0);
+    });
   });
 });

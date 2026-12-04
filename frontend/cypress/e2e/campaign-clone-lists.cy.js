@@ -17,7 +17,7 @@ let ruledId;
 const ruledName = `Clone ruled ${stamp}`;
 
 const person = (n, lists) => cy.request('POST', '/api/subscribers', {
-  email: `clone-${n}-${stamp}@example.invalid`, name: `Clone ${n}`, status: 'enabled', lists, preconfirm_subscriptions: true,
+  email: `clone-${n}-${stamp}@example.invalid.example.net`, name: `Clone ${n}`, status: 'enabled', lists, preconfirm_subscriptions: true,
 });
 
 const openWindow = (source = origName) => {

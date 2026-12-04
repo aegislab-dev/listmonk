@@ -56,7 +56,7 @@ func TestGateImportTiming(t *testing.T) {
 	const rows, domains = 50000, 2000
 	emails := make([]string, rows)
 	for i := range emails {
-		emails[i] = fmt.Sprintf("user%d@d%d.test", i, (i*7919)%domains)
+		emails[i] = fmt.Sprintf("user%d@d%d.test.example.net", i, (i*7919)%domains)
 	}
 	start := time.Now()
 	var worst time.Duration

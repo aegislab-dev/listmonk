@@ -63,10 +63,10 @@ describe('Saving a scheduled campaign', () => {
     });
     cy.then(() => {
       [1, 2].forEach((n) => cy.request('POST', '/api/subscribers', {
-        email: `resched-${n}-${stamp}@example.invalid`, name: `Resched ${n}`, status: 'enabled', lists: [listOk], preconfirm_subscriptions: true,
+        email: `resched-${n}-${stamp}@example.invalid.example.net`, name: `Resched ${n}`, status: 'enabled', lists: [listOk], preconfirm_subscriptions: true,
       }));
       cy.request('POST', '/api/subscribers', {
-        email: `resched-later-${stamp}@example.invalid`, name: 'Later', status: 'enabled', lists: [listLater], preconfirm_subscriptions: true,
+        email: `resched-later-${stamp}@example.invalid.example.net`, name: 'Later', status: 'enabled', lists: [listLater], preconfirm_subscriptions: true,
       });
     });
     cy.then(() => {

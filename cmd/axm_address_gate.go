@@ -18,6 +18,10 @@ import (
 // bounce or a complaint is on record), the disposable-domain list, and DNS (a domain that does
 // not exist or takes no mail). DNS that does not answer never refuses an address: it comes in
 // with a warning. See FORK.md.
+//
+// LST-103: a mailbox name that cannot be one (-abc@, ++@) and a domain that does not end in an
+// IANA top-level domain (kim@x.secrett) are refused with the codes "local" and "tld", before the
+// database and DNS, in every way in and at every strength of the gate.
 
 // How strict the gate is, from the setting app.axm_address_gate (LISTMONK_app__axm_address_gate).
 const (
@@ -68,7 +72,7 @@ func (a *App) gateAddresses(ctx context.Context, emails []string, opt gateOpt) [
 	for i, e := range emails {
 		verdicts[i].Result = addrcheck.Classify(e)
 		if r, _ := addrcheck.Gate(verdicts[i], addrcheck.Facts{}, false); r == addrcheck.ClassFormat ||
-			r == addrcheck.ClassProvider || r == addrcheck.ClassTypo {
+			r == addrcheck.ClassProvider || r == addrcheck.ClassTypo || r == addrcheck.ClassLocal || r == addrcheck.ClassTLD {
 			out[i].Reject, out[i].Suggest = r, verdicts[i].Suggest
 			continue
 		}

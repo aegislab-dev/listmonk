@@ -53,7 +53,7 @@ func TestLongAddressesAreKeptWhole(t *testing.T) {
 func TestRowNumbersAreSpreadsheetRows(t *testing.T) {
 	// 1 header, 2 address, 3 a name with a line break and an extra column (wrong width),
 	// 4 blank line, 5 a name with a line break, 6 address.
-	in := "email,name\na@x.example,A\nb@x.example,\"two\nlines\",extra\n\nc@x.example,\"also\ntwo\"\nd@gmail.con,D\n"
+	in := "email,name\na@x.example.example.net,A\nb@x.example.example.net,\"two\nlines\",extra\n\nc@x.example.example.net,\"also\ntwo\"\nd@gmail.con,D\n"
 	rd := csv.NewReader(strings.NewReader(in))
 	rows := sheetRows{}
 	hdr, _ := rd.Read()
@@ -317,5 +317,59 @@ func TestStopAfterTheFileWasReadDoesNotLeak(t *testing.T) {
 	case <-im.stop:
 		t.Fatal("the stop request is still waiting for the next import")
 	default:
+	}
+}
+
+// LST-103: the rows of a file with no gate are held to the mailbox name and top-level domain rules
+// in subscribe mode, and in blocklist mode to those two rules only; the invisible characters are
+// taken out of every address first (the column mapping screen does the same).
+func TestNoGateRefusesBadNamesAndTopLevelDomains(t *testing.T) {
+	load := func(mode, body string) (Status, []string) {
+		t.Helper()
+		im := &Importer{status: Status{Status: StatusNone}, importSeq: 1}
+		path := filepath.Join(t.TempDir(), "in.csv")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := im.NewSession(SessionOpt{Mode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		done := make(chan struct{})
+		go func() {
+			for sub := range s.subQueue {
+				got = append(got, sub.Email)
+			}
+			close(done)
+		}()
+		if err := s.LoadCSV(path, ','); err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		return im.GetStats(), got
+	}
+	body := "email,name\n-abc@icloud.com,A\nkim@brunaa.secrett,B\n++@brunaa.secrett,C\nkim+news@example.org,D\nkim\u200b@example.org,E\nabc@gmail.com,F\nkimlee@gmail.co,G\n"
+	st, got := load(ModeSubscribe, body)
+	if st.AxmRejected[RejectLocal] != 2 || st.AxmRejected[RejectTLD] != 1 || st.AxmRejected[RejectProvider] != 1 ||
+		st.AxmRejected[RejectTypo] != 1 || st.AxmRejectedTotal != 5 || !reflect.DeepEqual(got, []string{"kim+news@example.org", "kim@example.org"}) {
+		t.Fatalf("subscribe: %+v %v", st, got)
+	}
+	// Blocklisting: the two rules only, so a short Gmail name and a misspelling of a real domain go in.
+	st, got = load(ModeBlocklist, body)
+	if st.AxmRejected[RejectLocal] != 2 || st.AxmRejected[RejectTLD] != 1 || st.AxmRejectedTotal != 3 ||
+		!reflect.DeepEqual(got, []string{"kim+news@example.org", "kim@example.org", "abc@gmail.com", "kimlee@gmail.co"}) {
+		t.Fatalf("blocklist: %+v %v", st, got)
+	}
+}
+
+// The rows the column mapping left out are kept under the two new reasons too.
+func TestExcludedRowsTakeTheNewReasons(t *testing.T) {
+	im := &Importer{status: Status{AxmRejected: map[string]int{}}, importSeq: 1}
+	im.rejectExcluded(1, ExcludedRow{Row: 4, Email: "-@a6.nyc", Reason: RejectLocal})
+	im.rejectExcluded(1, ExcludedRow{Row: 5, Email: "kim@localhost", Reason: RejectTLD})
+	im.rejectExcluded(1, ExcludedRow{Row: 6, Email: "x@example.org", Reason: "nonsense"})
+	if st := im.status; st.AxmRejected[RejectLocal] != 1 || st.AxmRejected[RejectTLD] != 1 || st.AxmRejectedTotal != 2 || st.AxmExcluded != 2 {
+		t.Fatalf("%+v", st)
 	}
 }

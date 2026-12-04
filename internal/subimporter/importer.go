@@ -206,6 +206,8 @@ const (
 	RejectDomain   = "domain"                // the domain is blocked or not allowed by the settings
 	RejectProvider = addrcheck.ClassProvider // breaks the mailbox name rules of the provider
 	RejectTypo     = addrcheck.ClassTypo     // the domain is a known misspelling
+	RejectLocal    = addrcheck.ClassLocal    // the mailbox name has no letter or digit, or starts or ends with a symbol (LST-103)
+	RejectTLD      = addrcheck.ClassTLD      // the domain does not end in an IANA top-level domain (LST-103)
 
 	// LST-56: what the database and DNS say.
 	RejectSuppressed = addrcheck.ClassSuppressed // blocklisted before
@@ -402,7 +404,7 @@ func (im *Importer) GetRejected(id, userID int, all bool) ([]RejectedRow, error)
 // gives are taken, and the values are cut to what a download can carry.
 func (im *Importer) rejectExcluded(session int, r ExcludedRow) {
 	switch r.Reason {
-	case RejectFormat, RejectProvider, RejectTypo, RejectDead, RejectNullMX,
+	case RejectFormat, RejectProvider, RejectTypo, RejectLocal, RejectTLD, RejectDead, RejectNullMX,
 		RejectSuppressed, RejectBounced, RejectDisposable:
 	default:
 		return
@@ -882,7 +884,9 @@ func (s *Session) LoadCSV(srcPath string, delim rune) error {
 		}
 
 		sub := SubReq{}
-		sub.Email = row["email"]
+		// The invisible characters are taken out first, as every other way a subscriber comes in
+		// does and as the column mapping screen does (utils.StripInvisible, LST-103).
+		sub.Email = utils.StripInvisible(row["email"])
 
 		if v, ok := row["name"]; ok {
 			sub.Name = v
@@ -910,12 +914,20 @@ func (s *Session) LoadCSV(srcPath string, delim rune) error {
 		}
 
 		// An address that cannot receive mail is not added to a list (LST-53). Blocklisting
-		// takes any address: the point there is to keep it out.
+		// takes any address except one that cannot be an address at all (LST-103): a mailbox
+		// name with no letter or digit or with a symbol at either end, and a domain that does
+		// not end in an IANA top-level domain.
 		if s.opt.Mode == ModeSubscribe && s.im.verify == nil {
 			if reason, suggest := addrcheck.Rules(sub.Email); reason != "" {
 				// The log is shown to everyone who may import: the address is not written to it.
 				s.log.Printf("skipping line %d: address refused (%s)", i, reason)
 				s.im.reject(s.id, RejectedRow{Row: s.rowOf(rec, fileLine), Email: sub.Email, Reason: reason, Suggest: suggest})
+				continue
+			}
+		} else if s.opt.Mode == ModeBlocklist {
+			if reason := addrcheck.SyntaxIssue(sub.Email); reason != "" {
+				s.log.Printf("skipping line %d: address refused (%s)", i, reason)
+				s.im.reject(s.id, RejectedRow{Row: s.rowOf(rec, fileLine), Email: sub.Email, Reason: reason})
 				continue
 			}
 		}
@@ -1124,7 +1136,7 @@ func (im *Importer) ValidateFields(s SubReq) (SubReq, error) {
 		return s, errors.New(im.i18n.T("subscribers.invalidEmail"))
 	}
 
-	em, err := im.SanitizeEmail(s.Email)
+	em, err := im.SanitizeEmail(utils.StripInvisible(s.Email))
 	if err != nil {
 		return s, err
 	}
