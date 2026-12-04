@@ -82,7 +82,9 @@ http.interceptors.response.use((resp) => {
     msg = err.toString();
   }
 
-  if (!err.config.disableToast) {
+  // A request can switch the toast off for a 409 only (the screen explains that one itself).
+  const quiet = err.config.disableToast || (err.config.quietConflict && err.response && err.response.status === 409);
+  if (!quiet) {
     Toast.open({
       message: msg,
       type: 'is-danger',
@@ -196,13 +198,13 @@ export const getList = async (id) => http.get(
 export const createList = (data) => http.post(
   '/api/lists',
   data,
-  { loading: models.lists },
+  { loading: models.lists, quietConflict: true },
 );
 
 export const updateList = (data) => http.put(
   `/api/lists/${data.id}`,
   data,
-  { loading: models.lists },
+  { loading: models.lists, quietConflict: true },
 );
 
 export const deleteList = (id) => http.delete(

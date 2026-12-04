@@ -81,6 +81,12 @@ func (c *Core) TrashLists(ids []int, actor TrashActor) ([]models.TrashedList, er
 	if actor.ID > 0 {
 		by = actor.ID
 	}
+	// Take the lists' row locks first, as a save of a list does. Without them a save that
+	// commits while this runs leaves the copy with the rule from before and the picks from after.
+	// Each statement below reads what was committed when it starts, so they see the finished save.
+	if _, err := tx.Stmtx(c.q.AxmTrashLockLists).Exec(pq.Array(ids)); err != nil {
+		return nil, c.trashErr("locking lists", err)
+	}
 	out := []models.TrashedList{}
 	if err := tx.Stmtx(c.q.AxmTrashSaveLists).Select(&out, pq.Array(ids), by, actor.Username, actor.Name); err != nil {
 		c.log.Printf("error copying lists to the trash: %v", err)
@@ -100,6 +106,13 @@ func (c *Core) TrashLists(ids []int, actor TrashActor) ([]models.TrashedList, er
 	}
 	if _, err := tx.Stmtx(c.q.AxmTrashSaveSubs).Exec(pq.Array(saved)); err != nil {
 		return nil, c.trashErr("copying subscriptions to the trash", err)
+	}
+	// The picks of dynamic lists with a size limit (LST-101) go with them.
+	if _, err := tx.Stmtx(c.q.AxmTrashClearPicks).Exec(pq.Array(saved)); err != nil {
+		return nil, c.trashErr("clearing the trash of picks", err)
+	}
+	if _, err := tx.Stmtx(c.q.AxmTrashSavePicks).Exec(pq.Array(saved)); err != nil {
+		return nil, c.trashErr("copying picks to the trash", err)
 	}
 
 	// The unchanged delete query, by the IDs that were copied.
@@ -209,6 +222,9 @@ func (c *Core) RestoreList(id int) (models.RestoredList, error) {
 		return models.RestoredList{}, c.restoreErr(err)
 	}
 	subs, _ := res.RowsAffected()
+	if _, err := tx.Stmtx(c.q.AxmTrashRestorePicks).Exec(id); err != nil {
+		return models.RestoredList{}, c.restoreErr(err)
+	}
 
 	res, err = tx.Stmtx(c.q.AxmTrashRestoreCamps).Exec(id, row.CampaignLinks)
 	if err != nil {

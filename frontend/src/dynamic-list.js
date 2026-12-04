@@ -40,6 +40,9 @@ export function koreanNumberText(text) {
   return `${parts[1] === '-' ? '-' : ''}${words.reverse().filter(Boolean).join(' ')}`;
 }
 
+// The most people a dynamic list may be limited to (the server's DynamicPickMax).
+export const PICK_MAX = 1000000;
+
 export function newDynamicFilter() {
   return {
     version: 1,
@@ -55,6 +58,10 @@ export function newDynamicFilter() {
 export function filterToForm(filter) {
   const form = JSON.parse(JSON.stringify(filter || newDynamicFilter()));
   form.exclude = { lists: [...new Set((form.exclude || {}).lists || [])] };
+  // The size limit: the form keeps only on/off and N; what the server drew (seed, time,
+  // counts) is read from the list when it is needed.
+  const pick = filter && filter.pick;
+  form.pick = { on: !!pick && pick.on !== false, n: pick ? pick.n : 500 };
   form.conditions = form.conditions.map((c) => (isNumberOp(c.op) ? {
     ...c,
     value: formatNumberText(c.value),
@@ -85,6 +92,9 @@ export function formToFilter(form) {
   };
   // Only a version 2 rule has exclude lists; a version 1 rule stays exactly as before.
   if (filter.version === 2) filter.exclude = { lists: exclude };
+  // The client sends only N; the server draws and writes the rest.
+  // (A rule that came out of this function has `pick: { n }` and no `on`: it is on.)
+  if (form.pick && form.pick.on !== false) filter.pick = { n: Number(form.pick.n) };
   return filter;
 }
 
@@ -131,6 +141,10 @@ export function summarizeFilter(form, lists, t, te) {
 
 export function validateDynamicForm(form) {
   if (!['all', 'lists'].includes(form.base.type) || !['all', 'any'].includes(form.match)) return 'invalid';
+  if (form.pick && form.pick.on !== false) {
+    const n = Number(form.pick.n);
+    if (!Number.isInteger(n) || n < 1 || n > PICK_MAX) return 'pick.invalid';
+  }
   if (form.base.type === 'lists' && (!(form.base.lists || []).length
     || form.base.lists.length > 20 || form.base.lists.some((id) => !Number.isInteger(id) || id < 1))) return 'baseRequired';
   const exclude = (form.exclude || {}).lists || [];
