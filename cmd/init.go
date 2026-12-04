@@ -731,6 +731,8 @@ func initImporter(q *models.Queries, db *sqlx.DB, core *core.Core, i *i18n.I18n,
 
 				// Refresh cached subscriber counts and stats.
 				core.RefreshMatViews(true)
+				// The dashboard's country counts kept before the import are out of date (LST-99).
+				core.ResetCountryCounts()
 
 				// Send admin notification.
 				notifs.NotifySystem(subject, notifs.TplImport, data, nil)

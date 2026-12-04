@@ -113,6 +113,9 @@ func (c *Core) TrashLists(ids []int, actor TrashActor) ([]models.TrashedList, er
 	if err := tx.Commit(); err != nil {
 		return nil, c.trashErr("committing a list delete", err)
 	}
+	for _, id := range saved {
+		c.ForgetCountryCounts(id)
+	}
 	return out, nil
 }
 
@@ -225,6 +228,8 @@ func (c *Core) RestoreList(id int) (models.RestoredList, error) {
 	if err := tx.Commit(); err != nil {
 		return models.RestoredList{}, c.restoreErr(err)
 	}
+	// The list is back with its subscriptions: an answer kept before the delete is out of date.
+	c.ForgetCountryCounts(id)
 	return models.RestoredList{ID: id, Subscriptions: int(subs), Campaigns: int(camps)}, nil
 }
 

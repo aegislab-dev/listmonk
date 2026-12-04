@@ -1169,6 +1169,193 @@ describe('Flow chart on the campaign analytics screen (fixed answers)', () => {
   });
 });
 
+// Subscribers per country (LST-99). The numbers are synthetic and the answers fixed; the last test asks the server.
+describe('Subscribers per country (fixed answers)', () => {
+  const lists = [
+    { id: 41, name: 'Teaser list', status: 'active', dynamic: false },
+    { id: 39, name: 'Dormant US', status: 'active', dynamic: true },
+    { id: 9, name: 'Old promo', status: 'archived', dynamic: false },
+  ];
+  const choices = { overall: true, lists };
+  const answerFor = (id, over = {}) => {
+    const sub = id === 0;
+    const dynamic = id === 39;
+    const cols = sub ? ['enabled', 'disabled', 'blocklisted'] : dynamic ? [] : ['confirmed', 'unconfirmed', 'unsubscribed'];
+    const row = (key, total, by = [0, 0, 0]) => ({ key, total, by_status: Object.fromEntries(cols.map((c, i) => [c, by[i]])) });
+    const total = { 0: 900000, 41: 495251, 39: 120000, 9: 4000 }[id] || 100;
+    return {
+      data: {
+        list_id: id,
+        list_name: id ? lists.find((l) => l.id === id).name : '',
+        list_status: id ? lists.find((l) => l.id === id).status : '',
+        dynamic,
+        basis: sub ? 'subscriber_status' : dynamic ? 'dynamic_members' : 'subscription_status',
+        computed_at: '2026-11-25T00:00:00Z',
+        total,
+        by_status: Object.fromEntries(cols.map((c, i) => [c, [total - 50, 30, 20][i]])),
+        rows: [row('US', total - 300, [total - 400, 250, 150]), row('KR', 200, [150, 30, 20]), row('UK', 60, [50, 5, 5]), row('FI', 30, [28, 1, 1]), row('__invalid__', 10, [8, 1, 1]), row('', 5, [4, 1, 0])],
+        ...over,
+      },
+    };
+  };
+  const open = () => {
+    cy.get('[data-cy=countries-toggle]').click();
+    cy.get('[data-cy=countries-card]').should('be.visible');
+  };
+  const setup = () => {
+    stub();
+    cy.intercept('GET', '/api/dashboard/countries/lists', { data: choices }).as('choices');
+    cy.intercept('GET', /\/api\/dashboard\/countries(\?.*)?$/, (req) => req.reply(answerFor(Number(req.query.list_id || 0)))).as('countries');
+  };
+
+  it('asks for nothing until the card is opened, then once for the choices and once for the numbers', () => {
+    setup();
+    visitWithFixedClock();
+    cy.wait('@stats');
+    cy.get('[data-cy=countries-toggle]').should('be.visible');
+    cy.get('[data-cy=countries-card]').should('not.exist');
+    cy.get('@choices.all').should('have.length', 0);
+    cy.get('@countries.all').should('have.length', 0);
+    open();
+    cy.wait('@choices');
+    cy.wait('@countries');
+    cy.get('@choices.all').should('have.length', 1);
+    cy.get('@countries.all').should('have.length', 1);
+  });
+
+  it('counts all subscribers by subscriber status, codes by size, the special rows last', () => {
+    setup();
+    visitWithFixedClock();
+    open();
+    cy.get('[data-cy=countries-basis]').should('contain', 'all subscribers').and('contain', 'whatever their subscriber status')
+      .and('contain', 'Same basis as the subscriber count under "Status"');
+    cy.get('[data-cy=countries-table] thead th').then(($th) => {
+      expect([...$th].map((th) => th.textContent.trim()).filter(Boolean)).to.deep.equal(['Country', 'Subscribers', 'Share', 'Enabled', 'Disabled', 'Blocklisted']);
+    });
+    cy.get('[data-cy=countries-table] tbody tr').then(($tr) => {
+      const keys = [...$tr].map((tr) => tr.getAttribute('data-cy'));
+      expect(keys).to.deep.equal(['country-US', 'country-KR', 'country-UK', 'country-FI', 'country-__invalid__', 'country-none', 'countries-sum']);
+    });
+    // Six-digit numbers with separators, the whole equal to the "Status" figure.
+    cy.get('[data-cy=country-US]').should('contain', '899,700').and('contain', 'United States');
+    cy.get('[data-cy=countries-sum]').should('contain', '900,000');
+    cy.get('[data-cy=country-UK]').should('contain', 'Unlisted code');
+    cy.get('[data-cy=country-__invalid__]').should('contain', 'Not a country code');
+    cy.get('[data-cy=countries-asof]').should('contain', 'Counted');
+    cy.get('[data-cy=countries-foot]').should('contain', 'up to 10 minutes old');
+  });
+
+  it('shows the figures of a list with its own words, an archived list in its own group, and no status for a dynamic list', () => {
+    setup();
+    visitWithFixedClock();
+    open();
+    cy.get('select[data-cy=countries-scope] optgroup').should('have.attr', 'label', 'Archived').find('option').should('have.length', 1);
+    cy.get('select[data-cy=countries-scope] option').then(($o) => expect([...$o].map((o) => o.textContent.trim())).to.deep.equal(['All subscribers', 'Teaser list', 'Dormant US · dynamic', 'Old promo']));
+
+    cy.get('select[data-cy=countries-scope]').select('41');
+    cy.get('[data-cy=countries-basis]').should('contain', 'every subscription of this list').and('contain', 'unsubscribed');
+    cy.get('[data-cy=countries-table] thead').should('contain', 'Confirmed').and('contain', 'Unconfirmed').and('contain', 'Unsubscribed');
+    cy.get('[data-cy=countries-sum]').should('contain', '495,251');
+
+    cy.get('select[data-cy=countries-scope]').select('9');
+    cy.get('[data-cy=countries-sum]').should('contain', '4,000');
+
+    cy.get('select[data-cy=countries-scope]').select('39');
+    cy.get('[data-cy=countries-basis]').should('contain', 'current members').and('contain', 'Blocklisted subscribers');
+    cy.get('[data-cy=countries-table] thead').should('not.contain', 'Confirmed').and('not.contain', 'Enabled');
+    cy.get('[data-cy=countries-sum]').should('contain', '120,000');
+  });
+
+  // The slower answer of the list picked first must not replace the answer of the list picked last (also for failures).
+  it('keeps the last pick when an earlier answer arrives later', () => {
+    stub();
+    cy.intercept('GET', '/api/dashboard/countries/lists', { data: choices });
+    cy.intercept('GET', /\/api\/dashboard\/countries(\?.*)?$/, (req) => {
+      const id = Number(req.query.list_id || 0);
+      if (id === 41) req.reply({ delay: 1500, body: answerFor(41) });
+      else if (id === 9) req.reply({ delay: 1200, statusCode: 500, body: { message: 'x' } });
+      else req.reply(answerFor(id));
+    }).as('countries');
+    visitWithFixedClock();
+    open();
+    cy.get('[data-cy=countries-sum]').should('contain', '900,000');
+    cy.get('select[data-cy=countries-scope]').select('41');
+    cy.get('select[data-cy=countries-scope]').select('39'); // picked after, answered first
+    cy.get('[data-cy=countries-sum]').should('contain', '120,000');
+    cy.wait(2000); // the answer of 41 is in by now
+    cy.get('[data-cy=countries-sum]').should('contain', '120,000').and('not.contain', '495,251');
+    cy.get('[data-cy=countries-basis]').should('contain', 'current members');
+
+    cy.get('select[data-cy=countries-scope]').select('9'); // fails late
+    cy.get('select[data-cy=countries-scope]').select('39');
+    cy.wait(1800);
+    cy.get('[data-cy=countries-failed]').should('not.exist');
+    cy.get('[data-cy=countries-sum]').should('contain', '120,000');
+  });
+
+  it('says it failed, is busy or lost the list, and never shows zeros for that', () => {
+    stub();
+    let mode = 500;
+    cy.intercept('GET', '/api/dashboard/countries/lists', { data: choices }).as('choices');
+    cy.intercept('GET', /\/api\/dashboard\/countries(\?.*)?$/, (req) => {
+      if (mode) req.reply({ statusCode: mode, body: { message: 'x' } });
+      else req.reply(answerFor(Number(req.query.list_id || 0)));
+    }).as('countries');
+    visitWithFixedClock();
+    open();
+    cy.get('[data-cy=countries-failed]').should('contain', 'Could not load').and('contain', 'Try again');
+    cy.get('[data-cy=countries-table]').should('not.exist');
+    cy.get('[data-cy=countries-sum]').should('not.exist');
+
+    cy.then(() => { mode = 503; });
+    cy.get('[data-cy=countries-retry]').click();
+    cy.get('[data-cy=countries-failed]').should('contain', 'Another count is running');
+
+    cy.then(() => { mode = 0; });
+    cy.get('[data-cy=countries-retry]').click();
+    cy.get('[data-cy=countries-sum]').should('contain', '900,000');
+
+    // A list that is gone: say so, ask for the choices again, no retry button.
+    cy.then(() => { mode = 404; });
+    cy.get('select[data-cy=countries-scope]').select('41');
+    cy.get('[data-cy=countries-failed]').should('contain', 'no longer exists');
+    cy.get('[data-cy=countries-retry]').should('not.exist');
+    cy.get('@choices.all').should('have.length', 2);
+  });
+
+  it('offers only their own lists to a user of a list role, and nothing to a user without any', () => {
+    stub();
+    cy.intercept('GET', '/api/profile', (request) => {
+      request.continue(({ body }) => {
+        body.data.user_role = { id: 9, permissions: ['campaigns:get'] };
+        body.data.list_role = { id: 5, name: 'Own', lists: [{ id: 41, name: 'Teaser list', permissions: ['list:get'] }] };
+      });
+    });
+    cy.intercept('GET', '/api/dashboard/countries/lists', { data: { overall: false, lists: [lists[0]] } }).as('choices');
+    cy.intercept('GET', /\/api\/dashboard\/countries(\?.*)?$/, (req) => req.reply(answerFor(Number(req.query.list_id || 0)))).as('countries');
+    cy.loginAndVisit('/');
+    open();
+    cy.get('select[data-cy=countries-scope] option').should('have.length', 1).and('contain', 'Teaser list');
+    cy.get('[data-cy=countries-sum]').should('contain', '495,251');
+    cy.get('@countries.all').should('have.length', 1);
+  });
+
+  it('shows no card and asks for nothing when the user may count nothing', () => {
+    stub();
+    cy.intercept('GET', '/api/profile', (request) => {
+      request.continue(({ body }) => {
+        body.data.user_role = { id: 9, permissions: ['campaigns:get', 'subscribers:get'] };
+        body.data.list_role = { id: 5, name: 'Manage only', lists: [{ id: 41, name: 'Teaser list', permissions: ['list:manage'] }] };
+      });
+    });
+    cy.intercept('GET', '/api/dashboard/countries*').as('any');
+    cy.loginAndVisit('/');
+    cy.get('[data-cy=stats-noperm]').should('be.visible');
+    cy.get('[data-cy=countries-toggle]').should('not.exist');
+    cy.get('@any.all').should('have.length', 0);
+  });
+});
+
 describe('Statistics against the server', () => {
   it('answers the statistics API for an administrator and keeps the dashboard counts', () => {
     cy.loginAndVisit('/');
@@ -1182,5 +1369,27 @@ describe('Statistics against the server', () => {
     cy.get('[data-cy=lists] .title').should('exist');
     cy.get('[data-cy=counts-toggle]').click();
     cy.get('[data-cy=lists]').should('be.visible');
+  });
+
+  // LST-99: the numbers come from the same counts as the other screens.
+  it('counts subscribers per country the way the lists screen and the dashboard counts do', () => {
+    cy.loginAndVisit('/');
+    cy.request('/api/dashboard/countries').then(({ body: { data } }) => {
+      expect(data.basis).to.eq('subscriber_status');
+      expect(data.rows.reduce((n, r) => n + r.total, 0)).to.eq(data.total);
+      cy.request('/api/dashboard/counts').its('body.data.subscribers.total').should('eq', data.total);
+    });
+    cy.request('/api/dashboard/countries/lists').then(({ body: { data } }) => {
+      expect(data.overall).to.eq(true);
+      const plain = data.lists.find((l) => !l.dynamic);
+      expect(plain, 'a static list').to.exist;
+      cy.request(`/api/dashboard/countries?list_id=${plain.id}`).then(({ body: { data: counted } }) => {
+        expect(counted.list_id).to.eq(plain.id);
+        expect(counted.rows.reduce((n, r) => n + r.total, 0)).to.eq(counted.total);
+        cy.request(`/api/lists/${plain.id}`).its('body.data.subscriber_count').should('eq', counted.total);
+      });
+    });
+    cy.request({ url: '/api/dashboard/countries?list_id=x', failOnStatusCode: false }).its('status').should('eq', 400);
+    cy.request({ url: '/api/dashboard/countries?list_id=99999999', failOnStatusCode: false }).its('status').should('eq', 404);
   });
 });
