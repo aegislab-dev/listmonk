@@ -607,7 +607,11 @@
     "cmd/axm_dashboard*.go",
     "internal/core/axm_stats*.go",
     "models/axm_stats.go",
-    "queries/axm_stats.sql"
+    "queries/axm_stats.sql",
+    "internal/core/axm_subscriber_countries*.go",
+    "internal/core/core.go",
+    "models/axm_dashboard.go",
+    "queries/axm_dashboard.sql"
    ],
    "specs": [
     "stats-dashboard.cy.js",

@@ -2070,6 +2070,21 @@ th.role-toggle-select a {
 .st .st-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .st .st-chips button { border: 1px solid #cfd4db; border-radius: 14px; padding: 2px 11px; font-size: 12.5px; background: #fff; cursor: pointer; }
 .st .st-chips button.on { background: #eef3fb; border-color: #9db8ee; color: #0055d4; }
+/* Subscribers per country (LST-99). Figures stay on one line, Korean breaks between words only (LST-81). */
+.st .st-co .st-co-scope { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 16px 4px; }
+.st .st-co .st-co-basis { margin: 4px 16px 8px; padding: 8px 12px; background: #f3f5f8; border-radius: 6px; font-size: 12.5px; color: #3c4350; word-break: keep-all; overflow-wrap: anywhere; }
+.st .st-co .st-co-fail { margin: 8px 16px 12px; padding: 10px 12px; border: 1px dashed #c4c9d1; border-radius: 6px; background: #fbfbfc; font-size: 13px; }
+.st .st-co .st-co-wrap.busy { opacity: .55; }
+.st .st-co .st-co-table td:first-child { word-break: keep-all; overflow-wrap: anywhere; }
+.st .st-co .st-co-table td:not(:first-child), .st .st-co .st-co-table th { white-space: nowrap; }
+.st .st-co .st-co-table td:first-child, .st .st-co .st-co-table th:first-child { width: 30%; }
+.st .st-co .st-co-table td:not(:first-child):not(.bar), .st .st-co .st-co-table th:not(:first-child):not(.bar) { width: 1%; padding-left: 22px; }
+.st .st-co .st-co-table td.bar { min-width: 90px; padding-left: 22px; }
+.st .st-co .st-co-table td.bar .tr { display: block; height: 10px; background: #eef0f4; border-radius: 2px; position: relative; }
+.st .st-co .st-co-table td.bar .fl { position: absolute; left: 0; top: 0; bottom: 0; background: #b9c1cf; border-radius: 2px; }
+.st .st-co .st-co-table td.bar .fl.best { background: #0055d4; }
+.st .st-co .st-co-table .code { display: inline-block; min-width: 2em; }
+.st .st-co .foot { padding: 7px 16px; font-size: 11.5px; color: #6b7280; border-top: 1px solid #e5e7eb; word-break: keep-all; overflow-wrap: anywhere; }
 .st .st-fold { border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 16px; font-size: 13px; color: #6b7280; margin-bottom: 16px; cursor: pointer; }
 .st .st-ms { display: flex; gap: 10px; flex-wrap: wrap; }
 .st .st-m { flex: 1; min-width: 150px; border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px 11px; background: #fff; }

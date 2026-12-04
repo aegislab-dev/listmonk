@@ -40,6 +40,9 @@ type Core struct {
 	db                 *sqlx.DB
 	q                  *models.Queries
 	log                *log.Logger
+
+	// countries keeps the answers of the dashboard's subscribers-per-country card (LST-99).
+	countries *countryCache
 }
 
 // Constants represents constant config.
@@ -80,7 +83,7 @@ var (
 
 // New returns a new instance of the core.
 func New(o *Opt, h *Hooks) *Core {
-	return &Core{
+	c := &Core{
 		h:      h,
 		consts: o.Constants,
 		i18n:   o.I18n,
@@ -88,6 +91,8 @@ func New(o *Opt, h *Hooks) *Core {
 		q:      o.Queries,
 		log:    o.Log,
 	}
+	c.countries = newCountryCache(c.countCountries)
+	return c
 }
 
 // RefreshMatViews refreshes all materialized views.

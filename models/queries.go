@@ -166,14 +166,19 @@ type Queries struct {
 	AxmTrashDrop         *sqlx.Stmt `query:"axm-trash-drop"`
 	AxmTrashPurge        *sqlx.Stmt `query:"axm-trash-purge"`
 
-	AxmStatsCampaigns       *sqlx.Stmt `query:"axm-stats-campaigns"`
-	AxmStatsFlow            *sqlx.Stmt `query:"axm-stats-flow"`
-	AxmStatsFlowDaily       *sqlx.Stmt `query:"axm-stats-flow-daily"`
-	AxmStatsFlowTarget      *sqlx.Stmt `query:"axm-stats-flow-target"`
-	AxmStatsFollowupVersion *sqlx.Stmt `query:"axm-stats-followup-version"`
-	AxmStatsOverlap         *sqlx.Stmt `query:"axm-stats-overlap"`
-	AxmStatsRecipients      *sqlx.Stmt `query:"axm-stats-recipients"`
-	AxmStatsTeams           *sqlx.Stmt `query:"axm-stats-teams"`
+	AxmSubscriberCountriesAll      *sqlx.Stmt `query:"axm-subscriber-countries-all"`
+	AxmSubscriberCountriesList     *sqlx.Stmt `query:"axm-subscriber-countries-list"`
+	AxmSubscriberCountriesDynamic  *sqlx.Stmt `query:"axm-subscriber-countries-dynamic"`
+	AxmSubscriberCountriesListHead *sqlx.Stmt `query:"axm-subscriber-countries-list-head"`
+	AxmSubscriberCountriesChoices  *sqlx.Stmt `query:"axm-subscriber-countries-choices"`
+	AxmStatsCampaigns              *sqlx.Stmt `query:"axm-stats-campaigns"`
+	AxmStatsFlow                   *sqlx.Stmt `query:"axm-stats-flow"`
+	AxmStatsFlowDaily              *sqlx.Stmt `query:"axm-stats-flow-daily"`
+	AxmStatsFlowTarget             *sqlx.Stmt `query:"axm-stats-flow-target"`
+	AxmStatsFollowupVersion        *sqlx.Stmt `query:"axm-stats-followup-version"`
+	AxmStatsOverlap                *sqlx.Stmt `query:"axm-stats-overlap"`
+	AxmStatsRecipients             *sqlx.Stmt `query:"axm-stats-recipients"`
+	AxmStatsTeams                  *sqlx.Stmt `query:"axm-stats-teams"`
 
 	GetDashboardCharts *sqlx.Stmt `query:"get-dashboard-charts"`
 	GetDashboardCounts *sqlx.Stmt `query:"get-dashboard-counts"`
