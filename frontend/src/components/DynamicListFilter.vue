@@ -577,6 +577,9 @@ export default {
       this.count = null;
       this.drawn = null;
       this.pickState = null;
+      // A new draw is asked for: a saved list whose rule is as saved would otherwise answer with
+      // the saved pick (that of the other editor), not with the people that would be saved now.
+      this.redrawRequested = true;
       await this.preview(true);
       if (this.count === null) return;
       this.pickChanged = true;

@@ -7,6 +7,7 @@ let baseName;
 let listName;
 let listId;
 let pickAt;
+let otherId;
 
 const people = (id) => cy.request({ url: '/api/subscribers', qs: { list_id: id, per_page: 'all' } })
   .then(({ body }) => body.data.results.map((s) => s.id).sort((a, b) => a - b));
@@ -30,7 +31,7 @@ describe('dynamic list people limit', () => {
       const adds = [];
       for (let i = 0; i < 8; i += 1) {
         adds.push(cy.request('POST', '/api/subscribers', {
-          email: `pick-${baseId}-${i}@example.invalid`, name: `가상 뽑기 ${i}`, status: 'enabled',
+          email: `pick-${baseId}-${i}@example.invalid.example.net`, name: `가상 뽑기 ${i}`, status: 'enabled',
           attribs: { plan: 'pro' }, lists: [baseId],
         }));
       }
@@ -41,7 +42,7 @@ describe('dynamic list people limit', () => {
   // The lists page shows 20 lists in id order: leave nothing behind that could push the lists of
   // the specs that follow off its first page.
   after(() => {
-    [listId, baseId].filter(Boolean).forEach((id) => cy.request({ method: 'DELETE', url: `/api/lists/${id}`, failOnStatusCode: false }));
+    [listId, otherId, baseId].filter(Boolean).forEach((id) => cy.request({ method: 'DELETE', url: `/api/lists/${id}`, failOnStatusCode: false }));
   });
 
   beforeEach(() => {
@@ -110,7 +111,7 @@ describe('dynamic list people limit', () => {
   it('keeps the picked people when others start to match, and only takes people out', () => {
     // A new person who matches does not enter.
     cy.request('POST', '/api/subscribers', {
-      email: `pick-${baseId}-late@example.invalid`, name: '가상 늦게 합류', status: 'enabled', attribs: { plan: 'pro' }, lists: [baseId],
+      email: `pick-${baseId}-late@example.invalid.example.net`, name: '가상 늦게 합류', status: 'enabled', attribs: { plan: 'pro' }, lists: [baseId],
     });
     people(listId).should('have.length', 3).then((ids) => {
       // A picked person who is blocklisted leaves, and nobody takes the place.
@@ -205,7 +206,7 @@ describe('dynamic list people limit', () => {
     cy.get('[data-cy=dynamic-count]').invoke('text').then((before) => {
       // Someone who matches joins after the check.
       cy.request('POST', '/api/subscribers', {
-        email: `pick-${baseId}-refused@example.invalid`, name: '가상 확인 뒤 합류', status: 'enabled', attribs: { plan: 'pro' }, lists: [baseId],
+        email: `pick-${baseId}-refused@example.invalid.example.net`, name: '가상 확인 뒤 합류', status: 'enabled', attribs: { plan: 'pro' }, lists: [baseId],
       });
       submit().should('not.be.disabled').click();
       cy.wait('@create').its('response.statusCode').should('eq', 409);
@@ -218,5 +219,44 @@ describe('dynamic list people limit', () => {
       submit().should('not.be.disabled');
     });
     cy.request({ url: '/api/lists', qs: { query: 'Pick refused' } }).its('body.data.results').should('have.length', 0);
+  });
+
+  it('shows a new draw after a 409 when another editor saved the same limit first', () => {
+    const rule = (n) => ({
+      version: 1, base: { type: 'lists', lists: [baseId] }, match: 'all', conditions: [{ key: 'plan', op: 'eq', value: 'pro' }], pick: { n },
+    });
+    const name = `Pick shared ${Date.now()}`;
+    cy.request('POST', '/api/lists/dynamic/preview', { filter: rule(2) }).its('body.data').then((p) => cy.request('POST', '/api/lists', {
+      name, type: 'private', optin: 'single', tags: [], no_team: true, axm_filter: rule(2), pick_seed: p.seed, pick_fingerprint: p.fingerprint,
+    })).then(({ body }) => { otherId = body.data.id; });
+
+    // Editor B opens the list and asks for 3 people.
+    openList(name);
+    cy.get('[data-cy=pick-n]').clear().type('3');
+    cy.get('[data-cy=dynamic-preview]').click();
+    cy.get('[data-cy=dynamic-count]').invoke('text').then((before) => {
+      // Editor A saves the same limit first, and then someone who matches joins.
+      cy.request('POST', '/api/lists/dynamic/preview', { filter: rule(3), list_id: otherId }).its('body.data').then((p) => cy.request('PUT', `/api/lists/${otherId}`, {
+        name, type: 'private', optin: 'single', tags: [], axm_filter: rule(3), pick_seed: p.seed, pick_fingerprint: p.fingerprint,
+      }));
+      cy.request('POST', '/api/subscribers', {
+        email: `pick-${baseId}-shared@example.invalid.example.net`, name: '가상 동시 편집 합류', status: 'enabled', attribs: { plan: 'pro' }, lists: [baseId],
+      });
+      submit().should('not.be.disabled').click();
+      cy.wait('@update').its('response.statusCode').should('eq', 409);
+      // The check is made again with a new draw (not the other editor's saved people), so there is
+      // a check to save and a way to draw once more.
+      see('[data-cy=pick-changed]').should('contain', '→');
+      cy.get('[data-cy=pick-redraw]').should('exist');
+      cy.get('[data-cy=pick-state]').should('not.exist');
+      cy.get('[data-cy=dynamic-count]').should(($count) => expect($count.text()).not.to.eq(before));
+      cy.get('.notices .toast').should('not.exist');
+      submit().should('not.be.disabled').click();
+      cy.wait('@update').its('response.statusCode').should('eq', 200);
+    });
+    // B's save stored B's new draw, not A's people.
+    cy.request({ url: '/api/lists', qs: { query: name } }).its('body.data.results.0').should((list) => {
+      expect(list.axm_filter.pick).to.include({ n: 3, picked: 3 });
+    });
   });
 });
