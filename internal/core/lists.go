@@ -74,6 +74,13 @@ func (c *Core) QueryLists(searchStr, typ, optin, status string, tags []string, o
 
 // GetList gets a list by its ID or UUID.
 func (c *Core) GetList(id int, uuid string) (models.List, error) {
+	return c.getList(id, uuid, nil)
+}
+
+// getList reads a list. A caller that has just written a dynamic list's picks and knows how many
+// people it holds passes the count, which skips counting the members again (counting 400,000
+// picked people takes seconds, about as long as the check that came before the save).
+func (c *Core) getList(id int, uuid string, count *int) (models.List, error) {
 	var uu any
 	if uuid != "" {
 		uu = uuid
@@ -92,7 +99,9 @@ func (c *Core) GetList(id int, uuid string) (models.List, error) {
 			c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.list}"))
 	}
 
-	if err := c.dynamicListCounts(res); err != nil {
+	if count != nil && res[0].AxmFilter != nil {
+		res[0].SubscriberCount = *count
+	} else if err := c.dynamicListCounts(res); err != nil {
 		return models.List{}, err
 	}
 	// subscriber_count is already the sum of the per-status counts (SUM() in query-lists, or

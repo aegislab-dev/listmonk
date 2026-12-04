@@ -237,6 +237,7 @@
     "lists.dynamic.pick.warnRedrawTitle": "다시 뽑기를 눌렀습니다.",
     "lists.dynamic.pick.warn": "저장하면 새로 뽑습니다. 지금 뽑힌 {picked}명은 풀리고 아래 인원 확인의 사람이 고정됩니다. (조건을 되돌리면 지금 뽑힌 사람이 그대로입니다.)",
     "lists.dynamic.pick.offWarn": "제한을 없애고 저장하면 뽑힌 사람이 풀리고, 조건에 맞는 사람 모두가 다시 들어갑니다.",
+    "lists.dynamic.pick.changedCount": "인원 확인 뒤에 조건에 맞는 사람이 바뀌어 저장하지 않았습니다({from}명 → {to}명). 새로 확인한 결과를 보고 다시 저장하세요.",
     "lists.dynamic.pick.changed": "인원 확인 뒤에 조건에 맞는 사람이 바뀌어 저장하지 않았습니다. 새로 확인한 결과를 보고 다시 저장하세요.",
     "lists.dynamic.pick.needPreview": "인원 제한을 바꾸려면 먼저 「인원 확인」으로 뽑힐 사람을 확인하세요.",
     "lists.dynamic.pick.invalid": "뽑을 인원은 1명 이상 1,000,000명 이하의 정수로 입력하세요.",

@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -344,12 +345,12 @@ func TestDynamicPickUpdateRules(t *testing.T) {
 	if err != nil || redraw.PickState != nil || redraw.Fingerprint == "" {
 		t.Fatalf("redraw preview: %+v %v", redraw, err)
 	}
-	// Saved without the redraw flag nothing changes...
-	if _, err := save(fc, "Renamed", redraw.Seed, redraw.Fingerprint, false); err != nil {
+	// Saved with no check and no redraw flag nothing changes...
+	if _, err := save(fc, "Renamed", 0, "", false); err != nil {
 		t.Fatal(err)
 	}
 	wantIDs(t, e.pins(l.ID), before)
-	// ...with it the people are drawn again.
+	// ...a save that carries the check, flagged or not, stores the people that check showed.
 	if _, err := save(fc, "Renamed", redraw.Seed, redraw.Fingerprint, true); err != nil {
 		t.Fatal(err)
 	}
@@ -437,10 +438,16 @@ func TestDynamicPickTrashRoundTrip(t *testing.T) {
 	}
 	wantIDs(t, e.pins(l.ID), saved)
 	wantIDs(t, e.members(l.ID), saved)
-	// Purging the trash leaves no picks behind.
+	// A subscriber deleted while the list is in the trash leaves no kept pick behind either.
 	if _, err := e.c.TrashLists([]int{l.ID}, TrashActor{Username: "tester"}); err != nil {
 		t.Fatal(err)
 	}
+	e.db.MustExec(`DELETE FROM subscribers WHERE id=$1`, saved[0])
+	e.get(&trashed, `SELECT COUNT(*) FROM axm_deleted_list_picks WHERE list_id=$1`, l.ID)
+	if trashed != 3 {
+		t.Fatalf("kept picks after a subscriber delete in the trash: %d", trashed)
+	}
+	// Purging the trash leaves no picks behind.
 	e.db.MustExec(`DELETE FROM axm_deleted_lists WHERE list_id=$1`, l.ID)
 	e.get(&trashed, `SELECT COUNT(*) FROM axm_deleted_list_picks WHERE list_id=$1`, l.ID)
 	if trashed != 0 {
@@ -544,4 +551,51 @@ func TestDynamicPickConcurrentSaves(t *testing.T) {
 		drawn = append(drawn, s.ID)
 	}
 	wantIDs(t, pins, drawn)
+}
+
+// Two editors opened the same list with N = 3 and both changed it to N = 5, each after a check
+// that showed different people. The first save makes N = 5 the saved rule; the second, made
+// against the old view, must still save the people its own check showed, not keep the first's.
+func TestDynamicPickStaleEditorSavesItsOwnCheck(t *testing.T) {
+	e := newPickEnv(t, 12)
+	l := e.create(3, 1)
+	f5 := e.filter(5)
+	pa := e.preview(f5, l.ID, 100)
+	pb := e.preview(f5, l.ID, 101)
+	var a, b []int
+	for _, s := range pa.Sample {
+		a = append(a, s.ID)
+	}
+	for _, s := range pb.Sample {
+		b = append(b, s.ID)
+	}
+	sort.Ints(a)
+	sort.Ints(b)
+	if fmt.Sprint(a) == fmt.Sprint(b) {
+		t.Fatalf("the two checks must show different people: %v", a)
+	}
+	if _, err := e.c.UpdateList(l.ID, e.list(f5, pa.Seed, pa.Fingerprint, false)); err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, e.pins(l.ID), a)
+	if _, err := e.c.UpdateList(l.ID, e.list(f5, pb.Seed, pb.Fingerprint, false)); err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, e.pins(l.ID), b)
+	wantIDs(t, e.members(l.ID), b)
+	if got := pickOfList(t, mustGet(t, e.c, l.ID)); got.Seed != pb.Seed {
+		t.Fatalf("stored seed %d, want %d", got.Seed, pb.Seed)
+	}
+	// A save that carries no check keeps the pick (a rename).
+	x := e.list(f5, 0, "", false)
+	x.Name = "Renamed"
+	if _, err := e.c.UpdateList(l.ID, x); err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, e.pins(l.ID), b)
+	// A check that no longer matches the people is refused whatever the saved rule is.
+	e.db.MustExec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, b[0])
+	if _, err := e.c.UpdateList(l.ID, e.list(f5, pb.Seed, pb.Fingerprint, false)); httpStatus(err) != http.StatusConflict {
+		t.Fatalf("a stale check must be refused with 409, got %v", err)
+	}
 }

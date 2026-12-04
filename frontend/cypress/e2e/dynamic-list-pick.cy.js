@@ -46,6 +46,8 @@ describe('dynamic list people limit', () => {
 
   beforeEach(() => {
     cy.viewport(1440, 1000);
+    cy.intercept('POST', '/api/lists').as('create');
+    cy.intercept('PUT', '/api/lists/*').as('update');
     cy.loginAndVisit('/admin/lists');
     cy.location('pathname').should('eq', '/admin/lists');
   });
@@ -72,22 +74,24 @@ describe('dynamic list people limit', () => {
     see('[data-cy=pick-keep]');
     cy.get('[data-cy=pick-n]').should('not.be.disabled').clear().type('3');
     see('[data-cy=pick-need]');
-    // Saving without the check is refused on the screen, and nothing is made.
-    submit().click();
-    see('[data-cy=list-filter-error]');
+    // Until the check is made the save button is off, and the usual help is replaced by the need.
+    submit().should('be.disabled');
+    cy.get('[data-cy=dynamic-count]').should('not.exist');
     cy.request({ url: '/api/lists', qs: { query: listName } }).its('body.data.results').should('have.length', 0);
 
-    // A wrong number is refused before any check.
+    // A wrong number is refused by the check, and the button stays off.
     cy.get('[data-cy=pick-n]').clear().type('0');
-    submit().click();
-    see('[data-cy=list-filter-error]');
+    cy.get('[data-cy=dynamic-preview]').click();
+    cy.get('[data-cy=dynamic-count]').should('not.exist');
+    submit().should('be.disabled');
     cy.get('[data-cy=pick-n]').clear().type('3');
 
     cy.get('[data-cy=dynamic-preview]').click();
     cy.get('[data-cy=dynamic-count]').should('contain', '3').and('contain', '8');
     see('[data-cy=pick-redraw]');
     cy.get('[data-cy=dynamic-sample] tbody tr').should('have.length', 3);
-    submit().click();
+    submit().should('not.be.disabled').click();
+    cy.wait('@create').its('response.statusCode').should('eq', 200);
 
     listRow().then((list) => {
       listId = list.id;
@@ -128,6 +132,7 @@ describe('dynamic list people limit', () => {
     cy.get('input[name=name]').clear().type(`${listName} renamed`);
     // No check is needed: the rule and the number are those of the saved pick.
     submit().click();
+    cy.wait('@update').its('response.statusCode').should('eq', 200);
     listName = `${listName} renamed`;
     listRow().then((list) => {
       expect(list.axm_filter.pick.at).to.eq(pickAt);
@@ -145,12 +150,12 @@ describe('dynamic list people limit', () => {
     cy.get('[data-cy=dynamic-value-1]').type('pro');
     see('[data-cy=pick-redraw-warn]');
     cy.get('[data-cy=pick-state]').should('not.exist');
-    submit().click();
-    see('[data-cy=list-filter-error]');
+    submit().should('be.disabled');
     cy.get('[data-cy=dynamic-preview]').click();
     // 8 people in the source + the late one, minus the blocklisted one: 8 of them match now.
     cy.get('[data-cy=dynamic-count]').should('contain', '3');
-    submit().click();
+    submit().should('not.be.disabled').click();
+    cy.wait('@update').its('response.statusCode').should('eq', 200);
     listRow().then((list) => {
       expect(list.axm_filter.pick.at).not.to.eq(pickAt);
       expect(list.axm_filter.pick).to.include({ n: 3, picked: 3 });
@@ -166,6 +171,7 @@ describe('dynamic list people limit', () => {
     see('[data-cy=pick-redraw-warn]');
     cy.get('[data-cy=dynamic-count]').should('contain', '3');
     submit().click();
+    cy.wait('@update').its('response.statusCode').should('eq', 200);
     listRow().then((list) => {
       expect(list.axm_filter.pick.at).not.to.eq(pickAt);
     });
@@ -175,10 +181,42 @@ describe('dynamic list people limit', () => {
     see('[data-cy=pick-off-warn]');
     cy.get('[data-cy=pick-need]').should('not.exist');
     submit().click();
+    cy.wait('@update').its('response.statusCode').should('eq', 200);
     listRow().then((list) => {
       expect(list.axm_filter.pick).to.be.undefined;
       // 8 matching people minus the blocklisted one, plus the one who joined later.
       expect(list.subscriber_count).to.eq(8);
     });
+  });
+
+  it('refuses a save when the matching people changed after the check, and checks again at once', () => {
+    cy.get('[data-cy=btn-new]').click();
+    cy.get('[data-cy=list-composition]').select('dynamic');
+    cy.get('input[name=name]').type(`Pick refused ${Date.now()}`);
+    cy.get('[data-cy=dynamic-base]').select('lists');
+    cy.get('[data-cy=dynamic-base-lists] input').type(baseName);
+    cy.contains('[data-cy=dynamic-base-lists] .autocomplete a', baseName).click();
+    cy.get('[data-cy=dynamic-key-0]').type('plan');
+    cy.get('[data-cy=dynamic-op-0]').select('eq');
+    cy.get('[data-cy=dynamic-value-0]').type('pro');
+    cy.get('[data-cy=pick-on]').check();
+    cy.get('[data-cy=pick-n]').clear().type('2');
+    cy.get('[data-cy=dynamic-preview]').click();
+    cy.get('[data-cy=dynamic-count]').invoke('text').then((before) => {
+      // Someone who matches joins after the check.
+      cy.request('POST', '/api/subscribers', {
+        email: `pick-${baseId}-refused@example.invalid`, name: '가상 확인 뒤 합류', status: 'enabled', attribs: { plan: 'pro' }, lists: [baseId],
+      });
+      submit().should('not.be.disabled').click();
+      cy.wait('@create').its('response.statusCode').should('eq', 409);
+      see('[data-cy=pick-changed]');
+      // The screen checks again by itself: a new result and a save button that works, with the
+      // reason in the form and no error toast.
+      cy.get('[data-cy=dynamic-count]').should(($count) => expect($count.text()).not.to.eq(before));
+      cy.get('[data-cy=pick-changed]').should('contain', '→');
+      cy.get('.notices .toast').should('not.exist');
+      submit().should('not.be.disabled');
+    });
+    cy.request({ url: '/api/lists', qs: { query: 'Pick refused' } }).its('body.data.results').should('have.length', 0);
   });
 });

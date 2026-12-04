@@ -183,13 +183,13 @@
         <strong>{{ $t('lists.dynamic.pick.stateTitle') }}</strong>
         · {{ $t('lists.dynamic.pick.stateMeta', { at: pickAt, n: $utils.formatNumber(savedPick.n) }) }}
         <div class="pick-nums">
-          <div><strong>{{ $utils.formatNumber(savedPick.picked) }}</strong><span>{{ $t('lists.dynamic.pick.statePicked') }}</span></div>
+          <div><strong>{{ $utils.formatNumber(savedPicked) }}</strong><span>{{ $t('lists.dynamic.pick.statePicked') }}</span></div>
           <div>
             <strong data-cy="pick-state-current">{{ pickState ? $utils.formatNumber(pickState.current) : '…' }}</strong>
             <span>{{ $t('lists.dynamic.pick.stateCurrent') }}</span>
           </div>
-          <div v-if="pickState && savedPick.picked > pickState.current">
-            <strong>{{ $utils.formatNumber(savedPick.picked - pickState.current) }}</strong>
+          <div v-if="pickState && savedPicked > pickState.current">
+            <strong>{{ $utils.formatNumber(savedPicked - pickState.current) }}</strong>
             <span>{{ $t('lists.dynamic.pick.stateRemoved') }}</span>
           </div>
         </div>
@@ -198,16 +198,16 @@
       </div>
       <div v-if="pickWarn" class="pick-warn" data-cy="pick-redraw-warn">
         <strong>{{ $t(pickRuleChanged ? 'lists.dynamic.pick.warnTitle' : 'lists.dynamic.pick.warnRedrawTitle') }}</strong>
-        {{ $t('lists.dynamic.pick.warn', { picked: $utils.formatNumber(savedPick.picked) }) }}
+        {{ $t('lists.dynamic.pick.warn', { picked: $utils.formatNumber(savedPicked) }) }}
       </div>
       <div v-if="savedPick && !form.pick.on" class="pick-warn" data-cy="pick-off-warn">{{ $t('lists.dynamic.pick.offWarn') }}</div>
-      <div v-if="pickChanged" class="pick-err" role="alert" data-cy="pick-changed">{{ $t('lists.dynamic.pick.changed') }}</div>
+      <div v-if="pickChanged" class="pick-err" role="alert" data-cy="pick-changed">{{ changedText }}</div>
     </div>
     <div class="dynamic-preview" aria-live="polite">
       <b-button @click="preview()" :loading="counting" data-cy="dynamic-preview">{{ $t('lists.dynamic.checkCount') }}</b-button>
       <strong v-if="count !== null" data-cy="dynamic-count">{{ countText }}</strong>
       <b-button v-if="count !== null && drawn" size="is-small" data-cy="pick-redraw" @click="redraw">↻ {{ $t('lists.dynamic.pick.redraw') }}</b-button>
-      <span v-if="count === null" class="has-text-grey">{{ $t('lists.dynamic.countHelp') }}</span>
+      <span v-if="count === null && !(form.pick.on && !pickReady)" class="has-text-grey">{{ $t('lists.dynamic.countHelp') }}</span>
       <span v-if="count === null && form.pick.on && !pickReady" class="pick-need" data-cy="pick-need">{{ $t('lists.dynamic.pick.need') }}</span>
     </div>
     <div v-if="count !== null" class="dynamic-result">
@@ -313,6 +313,7 @@ export default {
       redrawRequested: false,
       // The save was refused because the people matching the rule changed after the check.
       pickChanged: false,
+      changedFrom: null,
       pickMax: PICK_MAX,
       // The rule as saved, without its limit: what decides whether the saved pick stays.
       savedRule: this.listId ? ruleKey(formToFilter(filterToForm(this.value))) : '',
@@ -368,6 +369,8 @@ export default {
     },
     pickUnchanged() { return !!this.savedPick && this.listId > 0 && this.form.pick.on && !this.pickRuleChanged; },
     pickWarn() { return !!this.savedPick && this.form.pick.on && (this.pickRuleChanged || this.redrawRequested); },
+    // A pick of nobody is stored without the number (it is zero): read it as zero, not as NaN.
+    savedPicked() { return Number(this.savedPick && this.savedPick.picked) || 0; },
     pickAt() { return this.savedPick ? this.$utils.niceDate(this.savedPick.at, true) : ''; },
     // Whether the save may go on: with a limit, a new draw needs a check of the people it picks.
     pickReady() {
@@ -375,6 +378,12 @@ export default {
       if (this.count === null) return this.pickUnchanged && !this.redrawRequested;
       if (this.pickState) return !this.redrawRequested;
       return !!this.drawn;
+    },
+    changedText() {
+      if (this.changedFrom === null || this.changedFrom === this.pickMatched) return this.$t('lists.dynamic.pick.changed');
+      return this.$t('lists.dynamic.pick.changedCount', {
+        from: this.$utils.formatNumber(this.changedFrom), to: this.$utils.formatNumber(this.pickMatched),
+      });
     },
     countText() {
       if (this.count === null) return '';
@@ -401,6 +410,8 @@ export default {
     },
   },
   watch: {
+    // The save button of the form waits for this (a limit that needs a draw needs its check first).
+    pickReady: { immediate: true, handler(ready) { this.$emit('pick-ready', ready); } },
     form: {
       deep: true,
       handler() {
@@ -560,11 +571,16 @@ export default {
       this.preview(true);
     },
     // The save was refused (409): the people matching the rule changed after the check.
-    markPickChanged() {
-      this.pickChanged = true;
+    // The check is made again at once, so the screen shows the people who would be saved now.
+    async markPickChanged() {
+      const before = this.drawn ? this.pickMatched : null;
       this.count = null;
       this.drawn = null;
       this.pickState = null;
+      await this.preview(true);
+      if (this.count === null) return;
+      this.pickChanged = true;
+      this.changedFrom = before;
     },
     // What a save sends with a limit that needs a draw: the seed and fingerprint of the check.
     pickPayload() {

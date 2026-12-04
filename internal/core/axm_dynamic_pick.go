@@ -362,16 +362,21 @@ func (c *Core) createListPick(l models.List, f DynamicFilter) (models.List, erro
 	if err := tx.Commit(); err != nil {
 		return models.List{}, c.pickSaveErr("committing a list create", err)
 	}
-	return c.GetList(newID, "")
+	// Everyone just picked matches the rule: the count is known without counting again.
+	picked := len(d.IDs)
+	return c.getList(newID, "", &picked)
 }
 
 // updateListPick saves a dynamic list that has, or had, a size limit. The list row is locked
 // and its rule read again inside the transaction, so the decision below is made on what the
 // list is at that moment:
 //   - the limit was removed: the picks are deleted with the save;
-//   - rule and N are as saved, and no new draw was asked: the saved pick stays as it is
-//     (name, description, tags, preset and archive saves end here);
-//   - otherwise a new pick is drawn from the live members and must equal the preview's.
+//   - rule and N are as saved, and the request carries no draw (no new draw asked, no seed or
+//     fingerprint of a check): the saved pick stays as it is (name, description, tags, preset and
+//     archive saves end here);
+//   - otherwise a new pick is drawn from the live members and must equal the preview's. A request
+//     that carries a check is one made against what its editor saw: when another editor saved the
+//     same rule and N meanwhile, this save is still the people its own check showed.
 func (c *Core) updateListPick(id int, l models.List, f DynamicFilter) (models.List, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), dynamicPickSaveTimeout)
 	defer cancel()
@@ -405,7 +410,8 @@ func (c *Core) updateListPick(id int, l models.List, f DynamicFilter) (models.Li
 		if _, err := tx.Stmtx(c.q.AxmPickClear).ExecContext(ctx, id); err != nil {
 			return models.List{}, c.pickSaveErr("clearing the pick of a list", err)
 		}
-	case cur.Pick != nil && cur.Pick.N == f.Pick.N && cur.ruleKey() == f.ruleKey() && !l.PickRedraw:
+	case cur.Pick != nil && cur.Pick.N == f.Pick.N && cur.ruleKey() == f.ruleKey() && !l.PickRedraw &&
+		l.PickSeed == 0 && l.PickFingerprint == "":
 		kept := *cur.Pick
 		f.Pick = &kept
 	default:
@@ -440,6 +446,10 @@ func (c *Core) updateListPick(id int, l models.List, f DynamicFilter) (models.Li
 	}
 	if err := tx.Commit(); err != nil {
 		return models.List{}, c.pickSaveErr("committing a list update", err)
+	}
+	if store {
+		picked := len(ids)
+		return c.getList(id, "", &picked)
 	}
 	return c.GetList(id, "")
 }

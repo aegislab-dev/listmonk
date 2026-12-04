@@ -237,6 +237,7 @@
     "lists.dynamic.pick.warnRedrawTitle": "You asked to draw again.",
     "lists.dynamic.pick.warn": "Saving draws again. The {picked} people picked now are released and the people in Check count below are fixed. (If you change the conditions back, the people picked now stay.)",
     "lists.dynamic.pick.offWarn": "If you remove the limit and save, the picked people are released and everyone who matches the conditions is in the list again.",
+    "lists.dynamic.pick.changedCount": "The people matching the conditions changed after Check count ({from} → {to}), so nothing was saved. Look at the new result and save again.",
     "lists.dynamic.pick.changed": "The people matching the conditions changed after Check count, so nothing was saved. Look at the new result and save again.",
     "lists.dynamic.pick.needPreview": "To change the people limit, first use Check count to see who would be picked.",
     "lists.dynamic.pick.invalid": "Enter the number of people as a whole number from 1 to 1,000,000.",

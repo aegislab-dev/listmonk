@@ -48,6 +48,7 @@ CREATE OR REPLACE FUNCTION axm_drop_picks_of_subscribers()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN
     DELETE FROM axm_dynamic_picks WHERE subscriber_id IN (SELECT id FROM removed_subscribers);
+    DELETE FROM axm_deleted_list_picks WHERE subscriber_id IN (SELECT id FROM removed_subscribers);
     RETURN NULL;
 END;
 $$;
