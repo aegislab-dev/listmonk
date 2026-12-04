@@ -84,13 +84,19 @@ export default {
       const ac = this.$refs.autocomplete;
       const hovered = ac ? ac.hovered : null;
       this.shown += PAGE;
-      // Buefy puts the highlight on the first row two ticks after the data changed (a tick that
-      // schedules another): restore ours after those, in a timer.
-      setTimeout(() => {
+      // Buefy puts the highlight on the first row three microtask rounds after the data changed
+      // (a watcher, then a tick that schedules one more). Restore ours in the round after that: all
+      // of it runs before the next key press can be handled, so Enter never sees the first row.
+      const restore = () => {
         if (ac && hovered) {
           ac.setHovered(hovered);
         }
-      }, 0);
+      };
+      this.$nextTick(() => {
+        this.$nextTick(() => {
+          this.$nextTick(restore);
+        });
+      });
     },
 
     selectList(l) {
