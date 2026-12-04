@@ -17,15 +17,12 @@
       label-position="on-border">
       <b-autocomplete v-model="query" :placeholder="placeholder" clearable dropdown-position="top"
         :disabled="all.length === 0 || $props.disabled" :keep-first="true" :clear-on-select="true" :open-on-focus="true"
-        :data="filteredLists" :max-height="maxHeight" @select="selectList" field="name">
+        :data="visibleLists" :max-height="maxHeight" check-infinite-scroll
+        @infinite-scroll="showMore" @select="selectList" field="name">
         <template #default="props">
-          <span class="list-option" :data-id="props.option.id">
-            <span class="list-option-name">
-              {{ props.option.name }}
-              <b-tag v-if="props.option.axmFilter" size="is-small" type="is-info is-light">{{ $t('lists.dynamic.dynamic') }}</b-tag>
-            </span>
-            <small class="list-option-day" data-cy="list-option-day">{{ dayOf(props.option) }}</small>
-          </span>
+          <small class="list-option-day" data-cy="list-option-day">{{ days[props.option.id] }}</small>
+          {{ props.option.name }}
+          <b-tag v-if="props.option.axmFilter" size="is-small" type="is-info is-light">{{ $t('lists.dynamic.dynamic') }}</b-tag>
         </template>
       </b-autocomplete>
     </b-field>
@@ -35,6 +32,9 @@
 <script>
 import Vue from 'vue';
 import newestFirst, { createdDay } from '../lib/list-order';
+
+// How many rows the dropdown draws at first, and adds each time it is scrolled to its end.
+const PAGE = 60;
 
 export default {
   name: 'ListSelector',
@@ -69,11 +69,17 @@ export default {
     return {
       query: '',
       selectedItems: [],
+      // Rows drawn so far: with hundreds of lists, drawing all of them on every keystroke or clear
+      // is what costs time (layout), and nobody reads past the first screens: more are added when
+      // the box is scrolled to its end, and typing narrows the list.
+      shown: PAGE,
     };
   },
 
   methods: {
-    dayOf: createdDay,
+    showMore() {
+      this.shown += PAGE;
+    },
 
     selectList(l) {
       if (!l) {
@@ -99,10 +105,22 @@ export default {
   },
 
   computed: {
+    // The part of the matching lists that is drawn.
+    visibleLists() {
+      return this.filteredLists.slice(0, this.shown);
+    },
+
     // All the lists, newest first. Sorted once per change of the lists, not on every keystroke:
     // filtering keeps the order.
     sortedAll() {
       return newestFirst(this.$props.all);
+    },
+
+    // The day each list was made, worked out once per change of the lists (not for every row drawn).
+    days() {
+      const out = {};
+      this.$props.all.forEach((l) => { out[l.id] = createdDay(l); });
+      return out;
     },
 
     // Return the list of unselected lists.
@@ -127,6 +145,11 @@ export default {
   },
 
   watch: {
+    // A new search starts from the first screen again.
+    query() {
+      this.shown = PAGE;
+    },
+
     // This is required to update the array of lists to propagate from parent
     // components and "react" on the selector.
     selected() {
@@ -147,7 +170,6 @@ export default {
 </script>
 
 <style scoped>
-.list-option { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
-.list-option-name { min-width: 0; overflow-wrap: anywhere; }
-.list-option-day { flex: none; color: #8a8f98; font-variant-numeric: tabular-nums; }
+/* A float, not a flex row: a plain block row is cheaper to lay out when hundreds of rows are drawn again. */
+.list-option-day { float: right; margin-left: 0.5rem; color: #8a8f98; font-variant-numeric: tabular-nums; }
 </style>

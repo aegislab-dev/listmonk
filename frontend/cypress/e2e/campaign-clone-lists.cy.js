@@ -330,4 +330,40 @@ describe('Clone window: the copy picks its own lists', () => {
     cy.get('.list-selector .list-tags .tag.list').should('have.length', 1)
       .invoke('text').then((text) => expect(text.trim()).to.equal(name));
   });
+
+  it('draws the first screens of a long list and more when the box is scrolled to its end (LST-100)', () => {
+    for (let i = 0; i < 65; i += 1) {
+      cy.request('POST', '/api/lists', {
+        name: `Clone many ${i} ${stamp}`, type: 'private', optin: 'single', no_team: true,
+      });
+    }
+    cy.loginAndVisit('/admin/campaigns/new');
+    cy.get('.list-selector input').click();
+    cy.get('.list-selector .autocomplete a.dropdown-item').should('have.length', 60);
+    cy.get('.list-selector .autocomplete .dropdown-content').scrollTo('bottom');
+    cy.get('.list-selector .autocomplete a.dropdown-item').should('have.length.greaterThan', 60);
+    // A search reaches an old list that is not drawn yet.
+    cy.get('.list-selector input').type(listName('A'));
+    cy.contains('.list-selector .autocomplete a.dropdown-item', listName('A')).should('exist');
+  });
+
+  it('keeps the list chosen by hand in the list role window when the lists read again arrive late (LST-100)', () => {
+    cy.loginAndVisit('/admin/users/roles/lists');
+    cy.request('POST', '/api/lists', {
+      name: `Clone late ${stamp}`, type: 'private', optin: 'single', no_team: true,
+    });
+    cy.intercept('GET', '/api/lists?*minimal=true*', (req) => {
+      req.on('response', (res) => res.setDelay(2000));
+    }).as('lateLists');
+    cy.get('[data-cy=btn-new]').click();
+    cy.get('.modal select[name=list] option:not([disabled])').then(($options) => {
+      const first = { text: $options[0].textContent.trim(), value: $options[0].value };
+      // The person picks another list and then the one that was offered first, before the answer comes.
+      cy.get('.modal select[name=list]').select($options[1].value);
+      cy.get('.modal select[name=list]').select(first.value);
+      cy.wait('@lateLists');
+      cy.get('.modal select[name=list] option:not([disabled])').first().invoke('text').should('contain', 'Clone late');
+      cy.get('.modal select[name=list] option:selected').invoke('text').then((text) => expect(text.trim()).to.equal(first.text));
+    });
+  });
 });

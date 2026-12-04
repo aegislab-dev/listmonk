@@ -25,7 +25,8 @@
             <div class="columns">
               <div class="column is-9">
                 <b-select :placeholder="$tc('globals.terms.list')" v-model="form.curList" name="list"
-                  :disabled="disabled || filteredLists.length < 1" expanded class="mb-3">
+                  :disabled="disabled || filteredLists.length < 1" expanded class="mb-3"
+                  @input="listTouched = true">
                   <template v-for="l in filteredLists">
                     <option :value="l.id" :key="l.id">
                       {{ l.name }}{{ createdDay(l) ? ` · ${createdDay(l)}` : '' }}
@@ -152,6 +153,9 @@ export default Vue.extend({
       },
       hasToggle: false,
       disabled: false,
+      // The person chose a list (or added or removed one) themselves: the lists read again when the
+      // window opens must not change what they chose.
+      listTouched: false,
     };
   },
 
@@ -161,12 +165,14 @@ export default Vue.extend({
     onAddListPerm() {
       const list = this.lists.results.find((l) => l.id === this.form.curList);
       this.form.lists.push({ id: list.id, name: list.name, permissions: ['list:get', 'list:manage'] });
+      this.listTouched = true;
 
       this.form.curList = (this.filteredLists.length > 0) ? this.filteredLists[0].id : null;
     },
 
     onDeleteListPerm(id) {
       this.form.lists = this.form.lists.filter((p) => p.id !== id);
+      this.listTouched = true;
       this.form.curList = (this.filteredLists.length > 0) ? this.filteredLists[0].id : null;
     },
 
@@ -290,7 +296,7 @@ export default Vue.extend({
       const offered = () => (this.filteredLists.length > 0 ? this.filteredLists[0].id : null);
       const first = offered();
       this.$api.getLists({ minimal: true, per_page: 'all', status: 'active' }).then(() => {
-        if (this.form.curList === first) {
+        if (!this.listTouched && this.form.curList === first) {
           this.form.curList = offered();
         }
       }).catch(() => {});
