@@ -16,18 +16,57 @@ func V6_2_1_axm_26(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf, lo *log
 -- The people drawn for a dynamic list with a size limit (filter "pick"). They stay the list's
 -- members while they still pass the rule; nobody is added in their place.
 CREATE TABLE IF NOT EXISTS axm_dynamic_picks (
-    list_id       INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE ON UPDATE CASCADE,
-    subscriber_id INTEGER NOT NULL REFERENCES subscribers(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    list_id       INTEGER NOT NULL,
+    subscriber_id INTEGER NOT NULL,
     PRIMARY KEY (list_id, subscriber_id)
 );
 CREATE INDEX IF NOT EXISTS idx_axm_dynamic_picks_sub ON axm_dynamic_picks (subscriber_id);
 
 -- The same picks of a list in the trash, until it is restored or purged.
 CREATE TABLE IF NOT EXISTS axm_deleted_list_picks (
-    list_id       INTEGER NOT NULL REFERENCES axm_deleted_lists(list_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    list_id       INTEGER NOT NULL,
     subscriber_id INTEGER NOT NULL,
     PRIMARY KEY (list_id, subscriber_id)
 );
+
+-- The picks of a list or a subscriber go when it is deleted. These are statement triggers on the
+-- deleted rows, not foreign keys: a pick of 400,000 people stored under foreign keys costs about
+-- 10 seconds of per-row checks, and a delete of many rows is one statement here.
+CREATE OR REPLACE FUNCTION axm_drop_picks_of_lists()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM axm_dynamic_picks WHERE list_id IN (SELECT id FROM removed_lists);
+    RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS axm_drop_list_picks ON lists;
+CREATE TRIGGER axm_drop_list_picks AFTER DELETE ON lists
+    REFERENCING OLD TABLE AS removed_lists FOR EACH STATEMENT
+    EXECUTE FUNCTION axm_drop_picks_of_lists();
+
+CREATE OR REPLACE FUNCTION axm_drop_picks_of_subscribers()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM axm_dynamic_picks WHERE subscriber_id IN (SELECT id FROM removed_subscribers);
+    RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS axm_drop_subscriber_picks ON subscribers;
+CREATE TRIGGER axm_drop_subscriber_picks AFTER DELETE ON subscribers
+    REFERENCING OLD TABLE AS removed_subscribers FOR EACH STATEMENT
+    EXECUTE FUNCTION axm_drop_picks_of_subscribers();
+
+CREATE OR REPLACE FUNCTION axm_drop_picks_of_trashed_lists()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM axm_deleted_list_picks WHERE list_id IN (SELECT list_id FROM purged_lists);
+    RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS axm_drop_trashed_list_picks ON axm_deleted_lists;
+CREATE TRIGGER axm_drop_trashed_list_picks AFTER DELETE ON axm_deleted_lists
+    REFERENCING OLD TABLE AS purged_lists FOR EACH STATEMENT
+    EXECUTE FUNCTION axm_drop_picks_of_trashed_lists();
 
 -- The drawn people of a dynamic list that are still members: the conditions of
 -- axm_filter_members(), read for the picked people only, so the work is the size of the pick.

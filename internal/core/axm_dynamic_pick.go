@@ -307,7 +307,7 @@ func (c *Core) drawForSave(ctx context.Context, tx *sqlx.Tx, f DynamicFilter, li
 
 // withDrawn writes the draw into the rule that is stored with the list.
 func (f DynamicFilter) withDrawn(seed int64, d pickDraw) DynamicFilter {
-	f.Pick = &DynamicPick{N: f.Pick.N, Seed: seed, At: time.Now().UTC().Format(time.RFC3339),
+	f.Pick = &DynamicPick{N: f.Pick.N, Seed: seed, At: time.Now().UTC().Format(time.RFC3339Nano),
 		Matched: d.Matched, Picked: len(d.IDs)}
 	return f
 }

@@ -808,11 +808,14 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 	before := defs()
 	// 42: 26 on the base (with LST-56's .16), and axm_followup_reaches_otherwise, axm_followup_judge,
 	// axm_followup_reaction, axm_followup_recipients, axm_followup_to_send and axm_followup_recount
-	// (LST-47, .17), three functions for LST-67, seven for LST-65 and axm_pinned_members (LST-101, .26).
-	if len(before) != 43 {
-		t.Fatalf("expected 43 axm functions, got %d", len(before))
+	// (LST-47, .17), three functions for LST-67, seven for LST-65, and for LST-101 (.26) axm_pinned_members and the three trigger functions that drop picks.
+	if len(before) != 46 {
+		t.Fatalf("expected 46 axm functions, got %d", len(before))
 	}
-	db.MustExec(`DROP FUNCTION axm_pinned_members(INT, INT, INT, INT); DROP TABLE axm_deleted_list_picks; DROP TABLE axm_dynamic_picks`)
+	db.MustExec(`DROP TRIGGER axm_drop_list_picks ON lists; DROP TRIGGER axm_drop_subscriber_picks ON subscribers;
+		DROP TRIGGER axm_drop_trashed_list_picks ON axm_deleted_lists;
+		DROP FUNCTION axm_drop_picks_of_lists(); DROP FUNCTION axm_drop_picks_of_subscribers(); DROP FUNCTION axm_drop_picks_of_trashed_lists();
+		DROP FUNCTION axm_pinned_members(INT, INT, INT, INT); DROP TABLE axm_deleted_list_picks; DROP TABLE axm_dynamic_picks`)
 	db.MustExec(`DROP TRIGGER axm_count_removed_campaign_sends ON axm_campaign_sends;
 		DROP TRIGGER axm_lock_send_campaigns_on_subscriber_delete ON subscribers;
 		DROP FUNCTION axm_count_removed_campaign_sends();

@@ -81,7 +81,7 @@
 
         <dynamic-list-filter v-if="composition === 'dynamic'" ref="dynamicFilter" v-model="filter" :list-id="data.id || 0"
           :saved-pick="(data.axmFilter && data.axmFilter.pick) || null" />
-        <p v-if="filterError" role="alert" class="help is-danger">{{ filterError }}</p>
+        <p v-if="filterError" role="alert" class="help is-danger" data-cy="list-filter-error">{{ filterError }}</p>
         <!-- Shown only when there is a choice to make: with one preset every list has it. -->
         <b-field v-if="!forImport && presets.length > 1" :label="$t('lists.preset.label')" label-position="on-border"
           >

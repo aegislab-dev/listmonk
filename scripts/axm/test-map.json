@@ -3,6 +3,7 @@
  "ci_specs": [
   "import-mapping.cy.js",
   "sender-addresses.cy.js",
+  "dynamic-list-pick.cy.js",
   "from-addresses.cy.js",
   "dynamic-lists.cy.js",
   "list-draw.cy.js",
@@ -258,10 +259,12 @@
     "frontend/src/components/DynamicListFilter.vue",
     "frontend/src/dynamic-list.js",
     "cmd/axm_dynamic_lists.go",
-    "internal/core/axm_dynamic_lists*.go"
+    "internal/core/axm_dynamic_lists*.go",
+    "internal/core/axm_dynamic_pick.go"
    ],
    "specs": [
     "dynamic-lists.cy.js",
+    "dynamic-list-pick.cy.js",
     "list-draw.cy.js",
     "column-presets.cy.js"
    ]
@@ -361,7 +364,8 @@
     "bounce-filter-delete.cy.js",
     "sender-addresses.cy.js",
     "from-addresses.cy.js",
-    "analytics-proof.cy.js"
+    "analytics-proof.cy.js",
+    "dynamic-list-pick.cy.js"
    ]
   },
   {
@@ -398,6 +402,7 @@
     "list-trash.cy.js",
     "list-teams.cy.js",
     "dynamic-lists.cy.js",
+    "dynamic-list-pick.cy.js",
     "column-presets.cy.js",
     "list-draw.cy.js",
     "subscriber-columns.cy.js",
@@ -474,6 +479,16 @@
    "specs": [
     "dynamic-lists.cy.js",
     "list-draw.cy.js"
+   ]
+  },
+  {
+   "paths": [
+    "queries/axm_dynamic_pick.sql"
+   ],
+   "specs": [
+    "dynamic-list-pick.cy.js",
+    "dynamic-lists.cy.js",
+    "list-trash.cy.js"
    ]
   },
   {

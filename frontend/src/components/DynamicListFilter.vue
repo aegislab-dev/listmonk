@@ -184,8 +184,14 @@
         · {{ $t('lists.dynamic.pick.stateMeta', { at: pickAt, n: $utils.formatNumber(savedPick.n) }) }}
         <div class="pick-nums">
           <div><strong>{{ $utils.formatNumber(savedPick.picked) }}</strong><span>{{ $t('lists.dynamic.pick.statePicked') }}</span></div>
-          <div><strong data-cy="pick-state-current">{{ pickState ? $utils.formatNumber(pickState.current) : '…' }}</strong><span>{{ $t('lists.dynamic.pick.stateCurrent') }}</span></div>
-          <div v-if="pickState && savedPick.picked > pickState.current"><strong>{{ $utils.formatNumber(savedPick.picked - pickState.current) }}</strong><span>{{ $t('lists.dynamic.pick.stateRemoved') }}</span></div>
+          <div>
+            <strong data-cy="pick-state-current">{{ pickState ? $utils.formatNumber(pickState.current) : '…' }}</strong>
+            <span>{{ $t('lists.dynamic.pick.stateCurrent') }}</span>
+          </div>
+          <div v-if="pickState && savedPick.picked > pickState.current">
+            <strong>{{ $utils.formatNumber(savedPick.picked - pickState.current) }}</strong>
+            <span>{{ $t('lists.dynamic.pick.stateRemoved') }}</span>
+          </div>
         </div>
         <b-button size="is-small" :loading="counting" data-cy="pick-redraw-state" @click="redraw">↻ {{ $t('lists.dynamic.pick.redraw') }}</b-button>
         <span class="pick-state-help">{{ $t('lists.dynamic.pick.redrawHelp') }}</span>
@@ -377,8 +383,8 @@ export default {
         return this.$t('lists.dynamic.pick.countState', { picked: num(this.pickState.picked), current: num(this.pickState.current) });
       }
       if (this.form.pick.on && this.drawn) {
-        return this.$t(this.pickMatched < Number(this.form.pick.n) ? 'lists.dynamic.pick.countAll' : 'lists.dynamic.pick.countPick',
-          { matched: num(this.pickMatched), picked: num(this.pickPicked), n: num(this.form.pick.n) });
+        const key = this.pickMatched < Number(this.form.pick.n) ? 'lists.dynamic.pick.countAll' : 'lists.dynamic.pick.countPick';
+        return this.$t(key, { matched: num(this.pickMatched), picked: num(this.pickPicked), n: num(this.form.pick.n) });
       }
       return this.$t('lists.dynamic.currentCount', { num: num(this.count) });
     },

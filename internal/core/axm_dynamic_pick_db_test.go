@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jmoiron/sqlx"
@@ -76,6 +79,13 @@ func (e *pickEnv) create(n int, seed int64) models.List {
 		e.t.Fatal(err)
 	}
 	return l
+}
+
+func (e *pickEnv) get(dest any, q string, args ...any) {
+	e.t.Helper()
+	if err := e.db.Get(dest, q, args...); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 func (e *pickEnv) members(id int) []int {
@@ -203,10 +213,19 @@ func TestDynamicPickFreezeAndReads(t *testing.T) {
 	wantIDs(t, e.members(l.ID), both)
 	// Paged reads (the sender's batches) keep order and bounds.
 	wantIDs(t, dbIDs(t, e.db, `SELECT subscriber_id FROM axm_dynamic_list_members($1, $2, 2147483647, 1)`, l.ID, saved[4]-1), []int{saved[4]})
-	// A deleted subscriber leaves the picks with the row (FK).
+	// A deleted subscriber leaves the picks with the row, in one statement for many rows.
 	e.db.MustExec(`DELETE FROM subscribers WHERE id=$1`, saved[5])
 	if len(e.pins(l.ID)) != 5 {
 		t.Fatalf("pins after a subscriber delete: %v", e.pins(l.ID))
+	}
+	e.db.MustExec(`DELETE FROM subscribers WHERE id = ANY($1)`, pqInts([]int{saved[0], saved[1], saved[2]}))
+	if len(e.pins(l.ID)) != 2 {
+		t.Fatalf("pins after deleting several subscribers: %v", e.pins(l.ID))
+	}
+	// A deleted list (and a list purged from the trash) takes its picks along.
+	e.db.MustExec(`DELETE FROM lists WHERE id=$1`, l.ID)
+	if len(e.pins(l.ID)) != 0 {
+		t.Fatalf("pins after a list delete: %v", e.pins(l.ID))
 	}
 }
 
@@ -418,6 +437,15 @@ func TestDynamicPickTrashRoundTrip(t *testing.T) {
 	}
 	wantIDs(t, e.pins(l.ID), saved)
 	wantIDs(t, e.members(l.ID), saved)
+	// Purging the trash leaves no picks behind.
+	if _, err := e.c.TrashLists([]int{l.ID}, TrashActor{Username: "tester"}); err != nil {
+		t.Fatal(err)
+	}
+	e.db.MustExec(`DELETE FROM axm_deleted_lists WHERE list_id=$1`, l.ID)
+	e.get(&trashed, `SELECT COUNT(*) FROM axm_deleted_list_picks WHERE list_id=$1`, l.ID)
+	if trashed != 0 {
+		t.Fatalf("picks left after a purge: %d", trashed)
+	}
 }
 
 // The subscribers screen reads a list with a limit through QuerySubscribers, whose table check
@@ -439,4 +467,81 @@ func TestDynamicPickSubscribersScreen(t *testing.T) {
 	if _, _, err := e.c.QuerySubscribers("", "subscribers.id IN (SELECT subscriber_id FROM axm_dynamic_picks)", []int{e.base}, "", "asc", "", 0, 100); err == nil {
 		t.Fatal("a user's expression must not read axm_dynamic_picks")
 	}
+}
+
+// Without the right to read subscribers a preview has counts, a seed and a fingerprint but no
+// people: the sample is nil and nothing in the answer is an ID.
+func TestDynamicPickPreviewHoldsNoIDsWithoutSample(t *testing.T) {
+	e := newPickEnv(t, 12)
+	p, err := e.c.PreviewDynamicPick(e.filter(4), 0, 0, PickPreviewOptions{Seed: 5})
+	if err != nil || p.Sample != nil || p.Picked != 4 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	raw, _ := json.Marshal(p)
+	var out map[string]any
+	json.Unmarshal(raw, &out)
+	if out["sample"] != nil {
+		t.Fatalf("sample: %v", out["sample"])
+	}
+	for _, k := range []string{"id", "ids", "picked_ids", "subscribers"} {
+		if _, ok := out[k]; ok {
+			t.Fatalf("the answer holds %q", k)
+		}
+	}
+	// The saved list's rule holds the counts and the seed, never the IDs.
+	l := e.create(4, 6)
+	if f, _ := ValidateDynamicFilter(*l.AxmFilter); f.Pick == nil {
+		t.Fatal("no pick")
+	}
+	for _, id := range e.pins(l.ID) {
+		if strings.Contains(string(*l.AxmFilter), `"`+strconv.Itoa(id)+`"`) {
+			t.Fatal("the rule holds an ID")
+		}
+	}
+}
+
+// Two saves that draw at once: the list row is locked, so the second sees the first's result and
+// the stored pick, its counts and the picked people always belong to one draw.
+func TestDynamicPickConcurrentSaves(t *testing.T) {
+	e := newPickEnv(t, 40)
+	l := e.create(6, 1)
+	f := e.filter(6)
+	var wg sync.WaitGroup
+	results := make([]error, 6)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			p, err := e.c.PreviewDynamicPick(f, l.ID, 10, PickPreviewOptions{Seed: int64(100 + i), Redraw: true})
+			if err != nil {
+				results[i] = err
+				return
+			}
+			x := e.list(f, p.Seed, p.Fingerprint, true)
+			x.Name = "Picked"
+			_, results[i] = e.c.UpdateList(l.ID, x)
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range results {
+		if err != nil {
+			t.Fatalf("save %d: %v", i, err)
+		}
+	}
+	got := mustGet(t, e.c, l.ID)
+	pick := pickOfList(t, got)
+	pins := e.pins(l.ID)
+	if len(pins) != pick.Picked || pick.Picked != 6 {
+		t.Fatalf("pins %v do not belong to the stored pick %+v", pins, pick)
+	}
+	// The stored seed draws exactly these people again.
+	d, err := e.c.PreviewDynamicPick(f, 0, 10, PickPreviewOptions{Seed: pick.Seed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var drawn []int
+	for _, s := range d.Sample {
+		drawn = append(drawn, s.ID)
+	}
+	wantIDs(t, pins, drawn)
 }
