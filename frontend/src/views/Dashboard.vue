@@ -177,6 +177,15 @@
       </p>
     </section>
 
+    <template v-if="canCountries">
+      <div class="st-fold" data-cy="countries-toggle" tabindex="0" role="button" :aria-expanded="String(showCountries)"
+        @click="showCountries = !showCountries" @keyup.enter="showCountries = !showCountries">
+        ⑤ {{ $t('stats.countries.title') }} <i class="st-tri" :class="showCountries ? 'down' : 'right'" />
+        <span class="st-note">{{ $t('stats.countries.foldNote') }}</span>
+      </div>
+      <stats-countries v-if="showCountries" ref="countries" />
+    </template>
+
     <stats-definitions v-if="canStats" ref="defs" v-model="defsOpen" />
   </section>
 </template>
@@ -187,6 +196,7 @@ import StatsTeamTable from '../components/StatsTeamTable.vue';
 import StatsCampaignTable from '../components/StatsCampaignTable.vue';
 import StatsInsights from '../components/StatsInsights.vue';
 import StatsDefinitions from '../components/StatsDefinitions.vue';
+import StatsCountries from '../components/StatsCountries.vue';
 import {
   BASELINE, MIN, PERIODS, PERIOD_DEFAULT,
 } from '../stats-definitions';
@@ -206,7 +216,7 @@ const DASHBOARD_PERMS = [
 // server hides lists, members and addresses of other teams, not the results).
 export default Vue.extend({
   components: {
-    StatsTeamTable, StatsCampaignTable, StatsInsights, StatsDefinitions,
+    StatsTeamTable, StatsCampaignTable, StatsInsights, StatsDefinitions, StatsCountries,
   },
   data() {
     const queryPeriod = this.$route.query.period;
@@ -232,6 +242,7 @@ export default Vue.extend({
       overlap: null,
       overlapError: false,
       showCounts: false,
+      showCountries: false,
       defsOpen: false,
       isCountsLoading: true,
       countsFailed: false,
@@ -246,6 +257,9 @@ export default Vue.extend({
     // The counts are company-wide: only roles that read across lists, subscribers or campaigns
     // get them. The server refuses the others (cmd/axm_dashboard.go dashboardPerms, same list).
     canCounts() { return this.$can(...DASHBOARD_PERMS); },
+    // The countries card (LST-99): the server decides what each role may count; this only hides the card from roles that
+    // can count nothing (the card asks its own two calls once it is opened).
+    canCountries() { return this.canStats || this.canCounts || this.$canGetSomeList(); },
     countSummary() {
       return [
         { total: this.counts.lists.total || 0, label: this.$tc('globals.terms.list', 2) },
