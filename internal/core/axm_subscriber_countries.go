@@ -202,6 +202,13 @@ func (c *Core) countCountries(ctx context.Context, key int, dynamic bool) (model
 	if _, err := tx.ExecContext(ctx, "SET LOCAL statement_timeout = '20s'"); err != nil {
 		return out, err
 	}
+	// No parallel workers: the count then takes one process of the database instead of three, which
+	// is what the dashboard's own queries compete with. On the 900,000-row synthetic database it
+	// costs nothing (0.7 s against 0.5 s with workers) and cut the slowdown of /api/dashboard/counts
+	// under constant counting from +391 ms (p95) to +133 ms (LST-99 load test).
+	if _, err := tx.ExecContext(ctx, "SET LOCAL max_parallel_workers_per_gather = 0"); err != nil {
+		return out, err
+	}
 
 	var (
 		rows  []countryRaw
