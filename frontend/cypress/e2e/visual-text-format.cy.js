@@ -3,7 +3,7 @@
 // keeps it as inline HTML, and a real test mail (Mailpit) carries it next to the
 // personalization chip (LST-3) and the automatic open/click tracking (LST-9).
 const stamp = Date.now();
-const subEmail = `format-${stamp}@example.invalid`;
+const subEmail = `format-${stamp}@example.invalid.example.net`;
 const text = '안녕하세요, {{ .Subscriber.Name }}님.\n12월 3일까지 신청하면 수수료가 0원입니다. 놓치지 마세요.';
 const doc = {
   root: { type: 'EmailLayout', data: { childrenIds: ['h', 't', 'b'] } },

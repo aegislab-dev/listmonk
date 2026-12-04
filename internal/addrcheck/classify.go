@@ -32,11 +32,19 @@ type Result struct {
 	// with the domain corrected. It is a suggestion only: it can be somebody else's mailbox.
 	Typo    bool
 	Suggest string
+	// Local: the mailbox name cannot belong to a mailbox: it has no letter or digit, starts
+	// with a symbol or ends with one (-abc@, ++@, kim-@). Not set for a Provider address: the
+	// provider rule already says so (LST-103).
+	Local bool
+	// TLD: the last label of the domain is not an IANA top-level domain (kim@x.secrett).
+	// Not set for a Typo address: a misspelled domain such as gmail.con is a typo (LST-103).
+	TLD bool
 }
 
 // Classify cleans an address the way listmonk does when it stores one and reports
-// whether it is malformed, breaks a provider rule, has a misspelled domain, is a role
-// address or is on a disposable domain.
+// whether it is malformed, breaks a provider rule, has a misspelled domain, has a mailbox
+// name that cannot be one or a top-level domain that does not exist, is a role address or is
+// on a disposable domain.
 func Classify(email string) Result {
 	clean, err := utils.SanitizeEmail(email)
 	if err != nil {
@@ -45,7 +53,7 @@ func Classify(email string) Result {
 	at := strings.LastIndexByte(clean, '@')
 	local, host := clean[:at], clean[at+1:]
 	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-		return Result{Email: clean, Domain: strings.ToLower(host), Role: isRole(local), Literal: true}
+		return Result{Email: clean, Domain: strings.ToLower(host), Role: isRole(local), Literal: true, Local: localIssue(local)}
 	}
 	domain := asciiDomain(host)
 	if !validDomainLabels(domain) {
@@ -59,9 +67,15 @@ func Classify(email string) Result {
 		Disposable: isDisposable(domain),
 		Provider:   providerIssue(local, domain),
 	}
-	if s := typoSuggestion(local, domain); s != "" {
+	// A misspelled domain is suggested only when the corrected address would be let in: a
+	// suggestion that still has a bad mailbox name (-abc@gmail.con) would only lead the person
+	// to a second refusal, so the mailbox name is what is reported.
+	badLocal := localIssue(local)
+	if s := typoSuggestion(local, domain); s != "" && !badLocal {
 		r.Typo, r.Suggest = true, s
 	}
+	r.Local = !r.Provider && badLocal
+	r.TLD = !r.Typo && !knownTLD(domain)
 	return r
 }
 

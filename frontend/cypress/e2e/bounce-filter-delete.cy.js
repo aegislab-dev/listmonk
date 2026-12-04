@@ -10,7 +10,7 @@ const rows = Array.from({ length: 5 }, (_, i) => ({
   created_at: '2026-11-20T00:00:00Z',
   subscriber_id: 100 + i,
   subscriber_uuid: `00000000-0000-0000-0000-00000000000${i}`,
-  email: `bounce-filter-${i}@example.invalid`,
+  email: `bounce-filter-${i}@example.invalid.example.net`,
   subscriber_status: 'enabled',
   campaign: { id: 7, name: 'Filtered campaign' },
 }));

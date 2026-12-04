@@ -1,7 +1,7 @@
 // Disposable synthetic-data coverage for the dynamic list UI and API. No campaigns are sent.
 const submit = () => cy.get('[data-cy=btn-save]');
 const sample = (suffix, plan) => cy.request('POST', '/api/subscribers', {
-  email: `dynamic-${suffix}@example.invalid`, name: `가상 ${suffix}`, status: 'enabled',
+  email: `dynamic-${suffix}@example.invalid.example.net`, name: `가상 ${suffix}`, status: 'enabled',
   attribs: { plan, tags: ['vip'] }, lists: baseId ? [baseId] : [],
 });
 
@@ -64,7 +64,7 @@ describe('dynamic lists', () => {
       expect(lists.map((list) => list.name)).not.to.include(dynamicName);
     });
 
-    cy.request({ url: '/api/subscribers', qs: { query: `email = 'dynamic-${baseId}-one@example.invalid'`, per_page: 1 } })
+    cy.request({ url: '/api/subscribers', qs: { query: `email = 'dynamic-${baseId}-one@example.invalid.example.net'`, per_page: 1 } })
       .then(({ body }) => {
         const subscriber = body.data.results[0];
         return cy.request('PUT', `/api/subscribers/${subscriber.id}`, {
@@ -130,12 +130,12 @@ describe('dynamic lists', () => {
   it('compares numbers, reads number-like text, and reports values that are not numbers', () => {
     const amounts = [150000, '100,000', ' 1e5 ', '99,999', '100,000원', ''];
     cy.wrap(amounts).each((amount, i) => cy.request('POST', '/api/subscribers', {
-      email: `dynamic-${baseId}-amount-${i}@example.invalid`, name: `가상 금액 ${i}`, status: 'enabled',
+      email: `dynamic-${baseId}-amount-${i}@example.invalid.example.net`, name: `가상 금액 ${i}`, status: 'enabled',
       attribs: { amount }, lists: [baseId],
     }));
     // Matches the number condition but is blocklisted, so it is reported as left out.
     cy.request('POST', '/api/subscribers', {
-      email: `dynamic-${baseId}-blocked@example.invalid`, name: '가상 차단', status: 'blocklisted',
+      email: `dynamic-${baseId}-blocked@example.invalid.example.net`, name: '가상 차단', status: 'blocklisted',
       attribs: { amount: 200000 }, lists: [baseId],
     });
     const name = `Dynamic numbers ${Date.now()}`;
@@ -161,7 +161,7 @@ describe('dynamic lists', () => {
     cy.get('[data-cy=dynamic-excluded]').should('contain', '1 blocklisted');
     cy.get('[data-cy=dynamic-sample] tbody tr').should('have.length', 3);
     cy.get('[data-cy=dynamic-sample] thead').should('contain', 'amount');
-    cy.get('[data-cy=dynamic-sample] tbody').should('contain', `dynamic-${baseId}-amount-0@example.invalid`)
+    cy.get('[data-cy=dynamic-sample] tbody').should('contain', `dynamic-${baseId}-amount-0@example.invalid.example.net`)
       .and('contain', '150000').and('contain', '100,000').and('contain', '1e5')
       .and('not.contain', '99,999').and('not.contain', '200000');
     cy.get('[data-cy=dynamic-sample-all]').should('not.exist');
@@ -263,7 +263,7 @@ describe('dynamic lists', () => {
     const username = `dynamic-limited-${baseId}`;
     cy.request('POST', '/api/roles/users', { name: username, permissions: ['lists:get_all', 'lists:manage_all'] }).then(({ body }) => {
       cy.request('POST', '/api/users', {
-        username, password: 'dynamic-synthetic-only', password_login: true, email: `${username}@example.invalid`,
+        username, password: 'dynamic-synthetic-only', password_login: true, email: `${username}@example.invalid.example.net`,
         name: '가상 리스트 관리자', type: 'user', status: 'enabled', user_role_id: body.data.id,
       });
     });

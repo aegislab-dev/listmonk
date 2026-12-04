@@ -15,6 +15,7 @@ import (
 	"github.com/knadh/listmonk/internal/i18n"
 	"github.com/knadh/listmonk/internal/notifs"
 	"github.com/knadh/listmonk/internal/subimporter"
+	"github.com/knadh/listmonk/internal/utils"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v4"
 	"github.com/lib/pq"
@@ -316,8 +317,11 @@ func (a *App) UpdateSubscriber(c echo.Context) error {
 		return err
 	}
 
-	// Sanitize and validate the email field.
-	if em, err := a.importer.SanitizeEmail(req.Email); err != nil {
+	// Sanitize and validate the email field (the same cleaning as every way in: LST-103). The
+	// address as it was sent is kept for the check below: a screen that sends back the address
+	// of a subscriber as stored must not change it.
+	sent, sentErr := a.importer.SanitizeEmail(req.Email)
+	if em, err := a.importer.SanitizeEmail(utils.StripInvisible(req.Email)); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	} else {
 		req.Email = em
@@ -342,8 +346,16 @@ func (a *App) UpdateSubscriber(c echo.Context) error {
 	if err := a.hasSubPerm(user, []int{id}); err != nil {
 		return err
 	}
-	// A new address is held to the address rules; one that was not changed is not (LST-53, LST-56).
-	if err := a.addressChangeGateError(c, id, req.Email, "", gateOpt{Budget: singleGateBudget, DBFacts: true,
+	// An address that is the stored one (a name-only edit sends it back) is neither cleaned nor
+	// held to the address rules; a new address is (LST-53, LST-56, LST-103).
+	cur, err := a.core.GetSubscriber(id, "", "")
+	if err != nil {
+		return err
+	}
+	if sentErr == nil && strings.EqualFold(strings.TrimSpace(cur.Email), strings.TrimSpace(sent)) {
+		req.Email = sent
+	}
+	if err := a.addressChangeGateError(c, id, req.Email, cur.Email, gateOpt{Budget: singleGateBudget, DBFacts: true,
 		RulesOnly: req.Status == models.SubscriberStatusBlockListed}); err != nil {
 		return err
 	}
@@ -407,7 +419,11 @@ func (a *App) PatchSubscriber(c echo.Context) error {
 		return err
 	}
 
-	if em, err := a.importer.SanitizeEmail(req.Email); err != nil {
+	// The stored address, sent back as it is (a name-only PATCH), is left as it is: only an address
+	// that differs is cleaned of invisible characters (LST-103).
+	if em, err := a.importer.SanitizeEmail(req.Email); err == nil && strings.EqualFold(strings.TrimSpace(sub.Email), strings.TrimSpace(em)) {
+		req.Email = em
+	} else if em, err := a.importer.SanitizeEmail(utils.StripInvisible(req.Email)); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	} else {
 		req.Email = em

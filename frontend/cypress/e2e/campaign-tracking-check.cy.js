@@ -14,7 +14,7 @@ const barePixelless = '<!doctype html><html><body>{{ template "content" . }}'
   + '<p><a href="{{ UnsubscribeURL }}">Unsubscribe</a></p></body></html>';
 const trackedBody = '<p><a href="https://example.invalid/offer@TrackLink">Offer</a></p>';
 const mixedBody = `${trackedBody}<p><a href="https://example.invalid/guide">Guide</a>`
-  + ' <a href="https://shop.example.invalid/item?id=7&amp;ref=mail">Item</a> <a href="mailto:help@example.invalid">Help</a></p>';
+  + ' <a href="https://shop.example.invalid/item?id=7&amp;ref=mail">Item</a> <a href="mailto:help@example.invalid.example.net">Help</a></p>';
 
 let listId;
 let defaultTpl;
@@ -55,7 +55,7 @@ describe('Pre-send tracking check', () => {
       .then(({ body }) => { pixelTpl = body.data.id; });
     // The window refuses to send to nobody: someone is on the list.
     cy.then(() => cy.request('POST', '/api/subscribers', {
-      email: `tracking-${stamp}@example.invalid`, name: 'Tracking', status: 'enabled', lists: [listId], preconfirm_subscriptions: true,
+      email: `tracking-${stamp}@example.invalid.example.net`, name: 'Tracking', status: 'enabled', lists: [listId], preconfirm_subscriptions: true,
     }));
     cy.then(() => {
       create('ok', { content_type: 'richtext', body: trackedBody, template_id: pixelTpl });
@@ -162,7 +162,7 @@ describe('Pre-send tracking check', () => {
   it('adds the tracking state to the test send notice', () => {
     // The send itself is stubbed here; the notice is what this checks.
     cy.intercept('POST', `/api/campaigns/${ids.warn}/test`, { statusCode: 200, body: { data: true } }).as('testSend');
-    cy.get('.box .taginput input').type('demo@example.invalid{enter}');
+    cy.get('.box .taginput input').type('demo@example.invalid.example.net{enter}');
     cy.contains('.box button', 'Send').click();
     cy.wait('@testSend').its('request.body.template_id').should('eq', bareTpl);
     cy.get('.toast.is-warning').should('contain', 'Test message sent')
@@ -323,7 +323,7 @@ describe('Pre-send tracking check', () => {
     cy.get('.modal.is-active').should('not.exist');
     // A test send goes out as the draft it is: with the pixel, and its notice says nothing.
     cy.intercept('POST', `/api/campaigns/${ids.ok}/test`, { statusCode: 200, body: { data: true } }).as('testSend');
-    cy.get('.box .taginput input').type('demo@example.invalid{enter}');
+    cy.get('.box .taginput input').type('demo@example.invalid.example.net{enter}');
     cy.contains('.box button', 'Send').click();
     cy.wait('@testSend');
     cy.get('.toast').should('contain', 'Test message sent').and('not.contain', 'no view tracking');

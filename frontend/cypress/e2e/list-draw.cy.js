@@ -26,7 +26,7 @@ describe('list draws and exclude lists', () => {
       exId = body.data.id;
       Cypress._.times(people, (i) => {
         cy.request('POST', '/api/subscribers', {
-          email: `draw-${stamp}-${i}@example.invalid`, name: `가상 ${i}`, status: 'enabled', attribs: { plan: 'pro' }, lists: i < excluded ? [srcId, exId] : [srcId],
+          email: `draw-${stamp}-${i}@example.invalid.example.net`, name: `가상 ${i}`, status: 'enabled', attribs: { plan: 'pro' }, lists: i < excluded ? [srcId, exId] : [srcId],
         });
       });
     });

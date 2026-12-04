@@ -23,6 +23,19 @@ func TestGateTable(t *testing.T) {
 		{"format", verdict("not-an-address", ""), both, true, ClassFormat, ""},
 		{"provider", verdict("a_b@gmail.com", StatusDead), both, true, ClassProvider, ""},
 		{"typo", verdict("someone@gmail.con", StatusDead), both, true, ClassTypo, ""},
+		// LST-103: the mailbox name and the top-level domain, whatever the database and DNS say.
+		{"local", verdict("-abc@icloud.com", StatusOK), both, true, ClassLocal, ""},
+		{"local, DNS fine", verdict("++@a6.nyc", StatusOK), Facts{}, true, ClassLocal, ""},
+		{"tld", verdict("kim@brunaa.secrett", StatusDead), both, true, ClassTLD, ""},
+		{"tld, DNS fine", verdict("kim@brunaa.secrett", StatusOK), Facts{}, true, ClassTLD, ""},
+		{"provider before local", verdict("-johnsmith@gmail.com", StatusOK), Facts{}, true, ClassProvider, ""},
+		{"typo before tld", verdict("kim@company.con", StatusOK), Facts{}, true, ClassTypo, ""},
+		{"local before tld", verdict("++@brunaa.secrett", StatusOK), Facts{}, true, ClassLocal, ""},
+		{"local before typo is not a typo: the suggestion would still be refused", verdict("-abc@gmail.con", StatusOK), Facts{}, true, ClassLocal, ""},
+		{"no dns: local refused", verdict("-abc@icloud.com", ""), Facts{}, false, ClassLocal, ""},
+		{"no dns: tld refused", verdict("kim@brunaa.secrett", ""), Facts{}, false, ClassTLD, ""},
+		{"literal: local still refused", verdict("-x@[192.0.2.1]", ""), Facts{}, true, ClassLocal, ""},
+		{"literal: no top-level domain to look at", verdict("kim@[192.0.2.1]", ""), Facts{}, true, "", ClassUnknown},
 		{"suppressed", verdict("kim.minsu@example.com", StatusOK), both, true, ClassSuppressed, ""},
 		{"bounced", verdict("kim.minsu@example.com", StatusOK), Facts{Bounced: true}, true, ClassBounced, ""},
 		{"bounced before disposable", verdict("kim@mailinator.com", StatusOK), Facts{Bounced: true}, true, ClassBounced, ""},
@@ -71,6 +84,7 @@ func TestListFilesHaveHeaders(t *testing.T) {
 	}{
 		{"disposable_domains.txt", disposableRaw, []string{"# Source:", "# Commit:", "# License:", "# To update:"}},
 		{"role_locals.txt", roleRaw, []string{"# Source:", "# To update:", "# Updated:"}},
+		{"iana_tlds.txt", ianaRaw, []string{"# Source:", "# Version:", "# To update:", "# Updated:"}},
 	} {
 		head := ""
 		entries := 0

@@ -50,7 +50,7 @@ func (e *teamsEnv) person(name string, rows ...any) int {
 	e.t.Helper()
 	var id int
 	e.get(&id, `INSERT INTO subscribers (uuid, email, name, status, attribs)
-		VALUES (gen_random_uuid(), $1 || '@example.invalid', $1, 'enabled', '{"city":"Seoul","n":3}') RETURNING id`, name)
+		VALUES (gen_random_uuid(), $1 || '@example.invalid.example.net', $1, 'enabled', '{"city":"Seoul","n":3}') RETURNING id`, name)
 	for i := 0; i+1 < len(rows); i += 2 {
 		e.db.MustExec(`INSERT INTO subscriber_lists (subscriber_id, list_id, status) VALUES ($1, $2, $3::subscription_status)`, id, rows[i], rows[i+1])
 	}
@@ -181,7 +181,7 @@ func TestBoundaryEditKeepsProfile(t *testing.T) {
 
 	for what, change := range map[string]func(m map[string]any){
 		"name":            func(m map[string]any) { m["name"] = "renamed" },
-		"email":           func(m map[string]any) { m["email"] = "other@example.invalid" },
+		"email":           func(m map[string]any) { m["email"] = "other@example.invalid.example.net" },
 		"status":          func(m map[string]any) { m["status"] = "blocklisted" },
 		"attribs":         func(m map[string]any) { m["attribs"] = map[string]any{"city": "Busan", "n": 3} },
 		"attribs dropped": func(m map[string]any) { delete(m, "attribs") },
@@ -190,7 +190,7 @@ func TestBoundaryEditKeepsProfile(t *testing.T) {
 			t.Fatalf("PUT changing %s of a locked subscriber: %d", what, code)
 		}
 	}
-	for _, body := range []string{`{"name":"renamed"}`, `{"email":"other@example.invalid"}`, `{"status":"blocklisted"}`, `{"attribs":{"city":"Busan"}}`} {
+	for _, body := range []string{`{"name":"renamed"}`, `{"email":"other@example.invalid.example.net"}`, `{"status":"blocklisted"}`, `{"attribs":{"city":"Busan"}}`} {
 		if code := patch(e.s2, body); code != http.StatusForbidden {
 			t.Fatalf("PATCH %s of a locked subscriber: %d", body, code)
 		}
@@ -214,13 +214,13 @@ func TestBoundaryEditKeepsProfile(t *testing.T) {
 
 	// The e-mail in other letters and the name with spaces around it are the same profile.
 	if code := put(e.s3, e.putBody(e.s3, func(m map[string]any) {
-		m["email"] = "S3@Example.Invalid"
+		m["email"] = "S3@Example.Invalid.example.net"
 		m["name"] = " s3 "
 	}, e.aList, e.bothList)); code != 200 {
 		t.Fatalf("the same profile written differently: %d", code)
 	}
 	e.wantLists(e.s3, "joining another list of the member", "A1:confirmed", "Both:confirmed", "Plain:confirmed")
-	if got := e.row(e.s3); got.Email != "s3@example.invalid" || got.Name != "s3" {
+	if got := e.row(e.s3); got.Email != "s3@example.invalid.example.net" || got.Name != "s3" {
 		t.Fatalf("%+v", got)
 	}
 
@@ -506,7 +506,7 @@ func TestBoundaryOtherRoles(t *testing.T) {
 	var readRole, reader int
 	e.get(&readRole, `INSERT INTO roles(type,name) VALUES('list','Read A1') RETURNING id`)
 	e.db.MustExec(`INSERT INTO roles(parent_id,list_id,type,permissions) VALUES($1,$2,'list','{list:get}')`, readRole, e.aList)
-	e.get(&reader, `INSERT INTO users(username,email,name,user_role_id,list_role_id,status,type) VALUES('reader','reader@example.invalid','reader',$1,$2,'enabled','user') RETURNING id`, e.memberRole, readRole)
+	e.get(&reader, `INSERT INTO users(username,email,name,user_role_id,list_role_id,status,type) VALUES('reader','reader@example.invalid.example.net','reader',$1,$2,'enabled','user') RETURNING id`, e.memberRole, readRole)
 	only := e.person("only-a", e.aList, "confirmed")
 	if code, data := e.call(e.a.GetSubscriber, e.as(reader), "GET", "/x", itoa(only), ""); code != 200 || !lockedIn(data) {
 		t.Fatalf("a reader sees the subscriber, locked: %d %s", code, data)
@@ -522,7 +522,7 @@ func TestBoundaryOtherRoles(t *testing.T) {
 	// lists:get_all without lists:manage_all (D5): reads everybody, changes nobody's row.
 	var role, user int
 	e.get(&role, `INSERT INTO roles(type,name,permissions) VALUES('user','reads-all','{lists:get_all,subscribers:get_all,subscribers:manage}') RETURNING id`)
-	e.get(&user, `INSERT INTO users(username,email,name,user_role_id,status,type) VALUES('reads-all','reads-all@example.invalid','r',$1,'enabled','user') RETURNING id`, role)
+	e.get(&user, `INSERT INTO users(username,email,name,user_role_id,status,type) VALUES('reads-all','reads-all@example.invalid.example.net','r',$1,'enabled','user') RETURNING id`, role)
 	ra := e.as(user)
 	if code, data := e.call(e.a.GetSubscriber, ra, "GET", "/x", itoa(only), ""); code != 200 || !lockedIn(data) {
 		t.Fatalf("%d %s", code, data)
@@ -674,10 +674,10 @@ func TestBoundaryImportKeepsExistingProfiles(t *testing.T) {
 	}, e.db.DB, e.a.i18n)
 	onB := e.person("onb", e.bList, "confirmed")
 	csv := "email,name,attributes\n" +
-		"s2@example.invalid,Changed Two,\"{\"\"city\"\":\"\"Busan\"\"}\"\n" +
-		"s1@example.invalid,Changed One,\"{\"\"city\"\":\"\"Busan\"\"}\"\n" +
-		"onb@example.invalid,Changed B,\"{\"\"city\"\":\"\"Busan\"\"}\"\n" +
-		"new@example.invalid,New Person,\"{\"\"city\"\":\"\"Busan\"\"}\"\n"
+		"s2@example.invalid.example.net,Changed Two,\"{\"\"city\"\":\"\"Busan\"\"}\"\n" +
+		"s1@example.invalid.example.net,Changed One,\"{\"\"city\"\":\"\"Busan\"\"}\"\n" +
+		"onb@example.invalid.example.net,Changed B,\"{\"\"city\"\":\"\"Busan\"\"}\"\n" +
+		"new@example.invalid.example.net,New Person,\"{\"\"city\"\":\"\"Busan\"\"}\"\n"
 	params := func(extra string) string {
 		return fmt.Sprintf(`{"mode":"subscribe","subscription_status":"confirmed","delim":",","lists":[%d,%d]%s}`, e.aList, e.bList, extra)
 	}
@@ -699,7 +699,7 @@ func TestBoundaryImportKeepsExistingProfiles(t *testing.T) {
 		e.wantLists(e.s1, "s1", "A1:confirmed")
 		var fresh subRow
 		var id int
-		e.get(&id, `SELECT id FROM subscribers WHERE email = 'new@example.invalid'`)
+		e.get(&id, `SELECT id FROM subscribers WHERE email = 'new@example.invalid.example.net'`)
 		if fresh = e.row(id); fresh.Name != "New Person" || !strings.Contains(fresh.Attribs, "Busan") {
 			t.Fatalf("a new subscriber keeps what the file says: %+v", fresh)
 		}
@@ -752,15 +752,15 @@ func TestRestrictImportOverwrite(t *testing.T) {
 
 // profileChanged reads a save the way the update query does.
 func TestProfileChanged(t *testing.T) {
-	cur := subProfile{Email: "a@example.invalid", Name: "A", Status: "enabled", Attribs: models.JSON{"city": "Seoul", "n": float64(3), "tags": []any{"x"}}}
+	cur := subProfile{Email: "a@example.invalid.example.net", Name: "A", Status: "enabled", Attribs: models.JSON{"city": "Seoul", "n": float64(3), "tags": []any{"x"}}}
 	same := func() models.Subscriber {
-		return models.Subscriber{Email: "a@example.invalid", Name: "A", Status: "enabled", Attribs: models.JSON{"n": 3, "tags": []string{"x"}, "city": "Seoul"}}
+		return models.Subscriber{Email: "a@example.invalid.example.net", Name: "A", Status: "enabled", Attribs: models.JSON{"n": 3, "tags": []string{"x"}, "city": "Seoul"}}
 	}
 	if profileChanged(cur, same()) {
 		t.Fatal("the same profile")
 	}
 	for what, change := range map[string]func(s *models.Subscriber){
-		"email":          func(s *models.Subscriber) { s.Email = "b@example.invalid" },
+		"email":          func(s *models.Subscriber) { s.Email = "b@example.invalid.example.net" },
 		"name":           func(s *models.Subscriber) { s.Name = "B" },
 		"status":         func(s *models.Subscriber) { s.Status = "blocklisted" },
 		"attribute":      func(s *models.Subscriber) { s.Attribs["city"] = "Busan" },
@@ -778,7 +778,7 @@ func TestProfileChanged(t *testing.T) {
 		"empty e-mail":   func(s *models.Subscriber) { s.Email = "" },
 		"empty name":     func(s *models.Subscriber) { s.Name = "" },
 		"empty status":   func(s *models.Subscriber) { s.Status = "" },
-		"e-mail letters": func(s *models.Subscriber) { s.Email = "A@Example.invalid" },
+		"e-mail letters": func(s *models.Subscriber) { s.Email = "A@Example.invalid.example.net" },
 		"name spaces":    func(s *models.Subscriber) { s.Name = "  A " },
 	} {
 		s := same()
@@ -787,7 +787,7 @@ func TestProfileChanged(t *testing.T) {
 			t.Fatalf("%s keeps the profile", what)
 		}
 	}
-	if profileChanged(subProfile{Email: "a@example.invalid", Attribs: models.JSON{}}, models.Subscriber{Email: "a@example.invalid"}) {
+	if profileChanged(subProfile{Email: "a@example.invalid.example.net", Attribs: models.JSON{}}, models.Subscriber{Email: "a@example.invalid.example.net"}) {
 		t.Fatal("no attributes on both sides")
 	}
 	// The copy does not follow the subscriber's map.
@@ -880,7 +880,7 @@ func TestBoundaryBulkAllCountsAreCurrent(t *testing.T) {
 	e := newBoundaryEnv(t)
 	var role, user int
 	e.get(&role, `INSERT INTO roles(type,name,permissions) VALUES('user','sees-all','{subscribers:get_all,subscribers:manage}') RETURNING id`)
-	e.get(&user, `INSERT INTO users(username,email,name,user_role_id,list_role_id,status,type) VALUES('sees-all','sees-all@example.invalid','s',$1,$2,'enabled','user') RETURNING id`, role, e.team1)
+	e.get(&user, `INSERT INTO users(username,email,name,user_role_id,list_role_id,status,type) VALUES('sees-all','sees-all@example.invalid.example.net','s',$1,$2,'enabled','user') RETURNING id`, role, e.team1)
 	u := e.as(user)
 	e.db.MustExec(`REFRESH MATERIALIZED VIEW mat_list_subscriber_stats`)
 	for i := 0; i < 10; i++ {

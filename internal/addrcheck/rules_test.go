@@ -109,12 +109,12 @@ func TestRealDomainsAndLabelSyntax(t *testing.T) {
 			t.Errorf("%s: want a plain address, got %+v", e, r)
 		}
 	}
-	for _, e := range []string{"a@" + strings.Repeat(strings.Repeat("x", 60)+".", 5) + "example", "a@bad_domain.example", "a@-bad.example", "a@bad-.example", "a@bad..example", "a@" + strings.Repeat("x", 64) + ".example"} {
+	for _, e := range []string{"a@" + strings.Repeat(strings.Repeat("x", 60)+".", 5) + "example", "a@bad_domain.example", "a@-bad.example.example.net", "a@bad-.example.example.net", "a@bad..example", "a@" + strings.Repeat("x", 64) + ".example"} {
 		if r := Classify(e); !r.Format {
 			t.Errorf("%s: want format, got %+v", e, r)
 		}
 	}
-	for _, e := range []string{"a@xn--bj0bj06e.kr", "a@한글.kr", "a@sub-domain.example.com", "a@1.example"} {
+	for _, e := range []string{"a@xn--bj0bj06e.kr", "a@한글.kr", "a@sub-domain.example.com", "a@1.example.example.net"} {
 		if r := Classify(e); r.Format {
 			t.Errorf("%s: want valid, got %+v", e, r)
 		}

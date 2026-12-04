@@ -15,9 +15,9 @@ import (
 func TestDeleteAllBouncesStaysInsideFilter(t *testing.T) {
 	e := newRulesEnv(t)
 	var campA, campB, sub int
-	e.get(&campA, `INSERT INTO campaigns(uuid,name,subject,from_email,body,messenger) VALUES(gen_random_uuid(),'A','S','test@example.invalid','b','email') RETURNING id`)
-	e.get(&campB, `INSERT INTO campaigns(uuid,name,subject,from_email,body,messenger) VALUES(gen_random_uuid(),'B','S','test@example.invalid','b','email') RETURNING id`)
-	e.get(&sub, `INSERT INTO subscribers (uuid, email, name, status) VALUES (gen_random_uuid(), 'bf@example.invalid', 'P', 'enabled') RETURNING id`)
+	e.get(&campA, `INSERT INTO campaigns(uuid,name,subject,from_email,body,messenger) VALUES(gen_random_uuid(),'A','S','test@example.invalid.example.net','b','email') RETURNING id`)
+	e.get(&campB, `INSERT INTO campaigns(uuid,name,subject,from_email,body,messenger) VALUES(gen_random_uuid(),'B','S','test@example.invalid.example.net','b','email') RETURNING id`)
+	e.get(&sub, `INSERT INTO subscribers (uuid, email, name, status) VALUES (gen_random_uuid(), 'bf@example.invalid.example.net', 'P', 'enabled') RETURNING id`)
 
 	// campaign, source: A/api x2, A/ses, B/api, no campaign/api.
 	seed := func() {

@@ -32,7 +32,7 @@ describe('Unverified reply addresses on dated drafts', () => {
       name: `Synthetic sender draft ${Date.now()}`, type: 'private', optin: 'single', tags: [],
     }).then(({ body }) => { listId = body.data.id; });
     // Scheduling needs somebody on the list: the server refuses a campaign with nobody to send to (LST-71).
-    cy.then(() => cy.request('POST', '/api/subscribers', { email: `sender-draft-rcpt-${Date.now()}@example.invalid`, name: 'Synthetic recipient', status: 'enabled', lists: [listId], preconfirm_subscriptions: true })).then(({ body }) => { recipientId = body.data.id; });
+    cy.then(() => cy.request('POST', '/api/subscribers', { email: `sender-draft-rcpt-${Date.now()}@example.invalid.example.net`, name: 'Synthetic recipient', status: 'enabled', lists: [listId], preconfirm_subscriptions: true })).then(({ body }) => { recipientId = body.data.id; });
   });
 
   after(() => {

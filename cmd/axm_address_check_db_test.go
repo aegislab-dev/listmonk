@@ -39,18 +39,19 @@ func (f *addrFakeDNS) LookupMX(ctx context.Context, name string) ([]*net.MX, err
 		<-hold
 	}
 	switch name {
-	case "ok.test.", "mailinator.com.":
+	case "ok.test.example.net.", "mailinator.com.", "realtld.co.kr.", "brunaa.secrett.":
+		// brunaa.secrett has a mail server only to show that DNS is not what refuses it (LST-103).
 		return []*net.MX{{Host: "mx." + name, Pref: 10}}, nil
-	case "null.test.":
+	case "null.test.example.net.":
 		return []*net.MX{{Host: ".", Pref: 0}}, nil
-	case "slow.test.":
+	case "slow.test.example.net.":
 		return nil, &net.DNSError{Err: "i/o timeout", Name: name, IsTimeout: true}
 	}
 	return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
 }
 
 func (f *addrFakeDNS) LookupIP(ctx context.Context, network, name string) ([]net.IP, error) {
-	if network == "ip4" && name == "aonly.test." {
+	if network == "ip4" && name == "aonly.test.example.net." {
 		return []net.IP{net.IPv4(192, 0, 2, 1)}, nil
 	}
 	return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
@@ -123,19 +124,19 @@ func TestAddressCheckListAudienceAndClasses(t *testing.T) {
 	e := newAddrEnv(t)
 	member := e.as(e.ua)
 
-	e.sub("kim@ok.test", "enabled", e.aList, "confirmed")
-	e.sub("lee@aonly.test", "enabled", e.aList, "unconfirmed")
+	e.sub("kim@ok.test.example.net", "enabled", e.aList, "confirmed")
+	e.sub("lee@aonly.test.example.net", "enabled", e.aList, "unconfirmed")
 	malformed := e.sub("not-an-address", "enabled", e.aList, "confirmed")
-	dead := e.sub("park@gone.test", "enabled", e.aList, "confirmed")
-	deadRole := e.sub("info@gone.test", "enabled", e.aList, "confirmed")
-	null := e.sub("choi@null.test", "enabled", e.aList, "confirmed")
+	dead := e.sub("park@gone.test.example.net", "enabled", e.aList, "confirmed")
+	deadRole := e.sub("info@gone.test.example.net", "enabled", e.aList, "confirmed")
+	null := e.sub("choi@null.test.example.net", "enabled", e.aList, "confirmed")
 	temp := e.sub("temp@mailinator.com", "enabled", e.aList, "confirmed")
-	role := e.sub("Booking+seoul@ok.test", "enabled", e.aList, "confirmed")
-	slow := e.sub("jung@slow.test", "enabled", e.aList, "confirmed")
+	role := e.sub("Booking+seoul@ok.test.example.net", "enabled", e.aList, "confirmed")
+	slow := e.sub("jung@slow.test.example.net", "enabled", e.aList, "confirmed")
 	// Not in the audience: blocklisted, unsubscribed, and a list of another team.
-	e.sub("blocked@gone.test", "blocklisted", e.aList, "confirmed")
-	e.sub("left@gone.test", "enabled", e.aList, "unsubscribed")
-	e.sub("other@gone.test", "enabled", e.bList, "confirmed")
+	e.sub("blocked@gone.test.example.net", "blocklisted", e.aList, "confirmed")
+	e.sub("left@gone.test.example.net", "enabled", e.aList, "unsubscribed")
+	e.sub("other@gone.test.example.net", "enabled", e.bList, "confirmed")
 
 	got, raw := e.check(member, e.aList, e.bList, e.aList)
 	if got.Total != 9 || got.Confirmed != 4 || got.Warning != 2 || got.Risky != 6 || got.Unknown != 1 ||
@@ -155,7 +156,7 @@ func TestAddressCheckListAudienceAndClasses(t *testing.T) {
 			t.Fatalf("%s detail %+v, want ids %v", name, cs, ids)
 		}
 	}
-	if got.Classes["role"].Emails[1] != "booking+seoul@ok.test" {
+	if got.Classes["role"].Emails[1] != "booking+seoul@ok.test.example.net" {
 		t.Fatalf("role addresses %v", got.Classes["role"].Emails)
 	}
 
@@ -229,11 +230,11 @@ func TestAddressCheckDoubleOptinAndDynamicLists(t *testing.T) {
 	e.get(&dynamicID, `INSERT INTO lists(uuid,name,type,optin,axm_filter)
 		VALUES (gen_random_uuid(),'Dynamic','private','single',$1::jsonb) RETURNING id`, filter)
 
-	confirmed := e.sub("a@gone.test", "enabled", doubleID, "confirmed")
-	e.sub("b@gone.test", "enabled", doubleID, "unconfirmed") // not confirmed: not sent to
-	e.sub("c@gone.test", "blocklisted", doubleID, "confirmed")
-	inBase := e.sub("info@ok.test", "enabled", baseID, "unconfirmed")
-	e.sub("d@gone.test", "enabled", baseID, "unsubscribed")
+	confirmed := e.sub("a@gone.test.example.net", "enabled", doubleID, "confirmed")
+	e.sub("b@gone.test.example.net", "enabled", doubleID, "unconfirmed") // not confirmed: not sent to
+	e.sub("c@gone.test.example.net", "blocklisted", doubleID, "confirmed")
+	inBase := e.sub("info@ok.test.example.net", "enabled", baseID, "unconfirmed")
+	e.sub("d@gone.test.example.net", "enabled", baseID, "unsubscribed")
 	// On both lists: counted once.
 	e.db.MustExec(`INSERT INTO subscriber_lists (subscriber_id, list_id, status) VALUES ($1, $2, 'confirmed')`, confirmed, baseID)
 
@@ -263,13 +264,13 @@ func TestAddressCheckOptinAudienceMatchesSender(t *testing.T) {
 	e.get(&dynamicID, `INSERT INTO lists(uuid,name,type,optin,axm_filter)
 		VALUES (gen_random_uuid(),'Optin dynamic','private','single',$1::jsonb) RETURNING id`, filter)
 
-	dead := e.sub("new@gone.test", "enabled", doubleID, "unconfirmed")
-	role := e.sub("info@ok.test", "enabled", doubleID, "unconfirmed")
-	e.sub("done@gone.test", "enabled", doubleID, "confirmed")    // already confirmed: no opt-in mail
-	e.sub("left@gone.test", "enabled", doubleID, "unsubscribed") // unsubscribed
-	e.sub("blocked@gone.test", "blocklisted", doubleID, "unconfirmed")
-	e.sub("single@gone.test", "enabled", singleID, "unconfirmed") // single opt-in list: no opt-in mail
-	e.sub("base@gone.test", "enabled", baseID, "confirmed")       // only through the dynamic list
+	dead := e.sub("new@gone.test.example.net", "enabled", doubleID, "unconfirmed")
+	role := e.sub("info@ok.test.example.net", "enabled", doubleID, "unconfirmed")
+	e.sub("done@gone.test.example.net", "enabled", doubleID, "confirmed")    // already confirmed: no opt-in mail
+	e.sub("left@gone.test.example.net", "enabled", doubleID, "unsubscribed") // unsubscribed
+	e.sub("blocked@gone.test.example.net", "blocklisted", doubleID, "unconfirmed")
+	e.sub("single@gone.test.example.net", "enabled", singleID, "unconfirmed") // single opt-in list: no opt-in mail
+	e.sub("base@gone.test.example.net", "enabled", baseID, "confirmed")       // only through the dynamic list
 
 	got, raw := e.check2(admin, map[string]any{"list_ids": []int{doubleID, singleID, dynamicID}, "optin": true})
 	if got.Total != 2 || got.Confirmed != 1 || got.Warning != 1 ||
@@ -284,7 +285,7 @@ func TestAddressCheckOptinAudienceMatchesSender(t *testing.T) {
 	// What the sender reads for an opt-in campaign to these lists.
 	var campID int
 	e.get(&campID, `INSERT INTO campaigns (uuid, name, subject, from_email, body, content_type, type, status, messenger, template_id)
-		VALUES (gen_random_uuid(), 'Opt-in', 'Confirm', 'a@ok.test', '', 'richtext', 'optin', 'draft', 'email',
+		VALUES (gen_random_uuid(), 'Opt-in', 'Confirm', 'a@ok.test.example.net', '', 'richtext', 'optin', 'draft', 'email',
 		(SELECT id FROM templates WHERE is_default LIMIT 1)) RETURNING id`)
 	lists := []int{doubleID, singleID, dynamicID}
 	for _, l := range lists {
@@ -309,7 +310,7 @@ func TestAddressCheckTooLargeAndPending(t *testing.T) {
 	e := newAddrEnv(t)
 	admin := e.as(e.admin)
 	for i := 0; i < 3; i++ {
-		e.sub(fmt.Sprintf("user%d@gone.test", i), "enabled", e.aList, "confirmed")
+		e.sub(fmt.Sprintf("user%d@gone.test.example.net", i), "enabled", e.aList, "confirmed")
 	}
 
 	defer func(n int, d time.Duration) { addrCheckMaxAudience, addrCheckBudget = n, d }(addrCheckMaxAudience, addrCheckBudget)
@@ -344,7 +345,7 @@ func TestAddressCheckTooLargeAndPending(t *testing.T) {
 	calls := e.dns.calls
 	e.dns.mu.Unlock()
 	if calls != 1 {
-		t.Fatalf("gone.test looked up %d times, want 1", calls)
+		t.Fatalf("gone.test.example.net looked up %d times, want 1", calls)
 	}
 }
 
@@ -356,7 +357,7 @@ func TestAddressCheckImport(t *testing.T) {
 
 	var before int
 	e.get(&before, `SELECT COUNT(*) FROM subscribers`)
-	body := `{"emails":["kim@ok.test","nope","Info@OK.test","lee@gone.test","temp@mailinator.com","x@null.test","y@slow.test","sales@gone.test"]}`
+	body := `{"emails":["kim@ok.test.example.net","nope","Info@OK.test.example.net","lee@gone.test.example.net","temp@mailinator.com","x@null.test.example.net","y@slow.test.example.net","sales@gone.test.example.net"]}`
 	code, data := e.call(h, importer, "POST", route, "", body)
 	var got struct {
 		addrcheck.Summary
@@ -389,7 +390,7 @@ func TestAddressCheckImport(t *testing.T) {
 	e.dns.mu.Lock()
 	e.dns.hold = make(chan struct{})
 	e.dns.mu.Unlock()
-	code, data = e.call(h, importer, "POST", route, "", `{"emails":["info@later.test","kim@ok.test"]}`)
+	code, data = e.call(h, importer, "POST", route, "", `{"emails":["info@later.test.example.net","kim@ok.test.example.net"]}`)
 	got.Issues = nil
 	if err := json.Unmarshal(data, &got); err != nil || code != http.StatusOK || got.Pending != 1 ||
 		!reflect.DeepEqual(got.Issues, map[int][]string{0: {"role", "pending"}}) {
@@ -400,7 +401,7 @@ func TestAddressCheckImport(t *testing.T) {
 	if code, data = e.call(h, importer, "POST", route, "", `{"emails":[]}`); code != http.StatusOK {
 		t.Fatalf("empty check HTTP %d %s", code, data)
 	}
-	many := `{"emails":[` + strings.Repeat(`"a@ok.test",`, addrCheckMaxEmails) + `"a@ok.test"]}`
+	many := `{"emails":[` + strings.Repeat(`"a@ok.test.example.net",`, addrCheckMaxEmails) + `"a@ok.test.example.net"]}`
 	if code, _ = e.call(h, importer, "POST", route, "", many); code != http.StatusBadRequest {
 		t.Fatalf("over the limit: HTTP %d", code)
 	}
@@ -418,8 +419,8 @@ func TestAddressCheckImport(t *testing.T) {
 func TestAddressCheckDynamicDetailFollowsBasePermission(t *testing.T) {
 	e := newAddrEnv(t)
 	member := e.as(e.ua) // subscribers:get and the lists of team 가
-	inA := e.sub("a@gone.test", "enabled", e.aList, "confirmed")
-	e.sub("b@gone.test", "enabled", e.bList, "confirmed")
+	inA := e.sub("a@gone.test.example.net", "enabled", e.aList, "confirmed")
+	e.sub("b@gone.test.example.net", "enabled", e.bList, "confirmed")
 	dyn := func(name, base string) int {
 		var id int
 		e.get(&id, `INSERT INTO lists(uuid,name,type,optin,tags,axm_filter)
@@ -474,7 +475,7 @@ func TestAddressCheckNamesListsLinkedByDraws(t *testing.T) {
 	source, sample, other := mk("Draw source", "{팀:가}"), mk("Draw sample", "{팀:가}"), mk("Second sample", "{팀:나}")
 	e.db.MustExec(`INSERT INTO axm_list_draws(list_id, source_list_id, source_name, list_name) VALUES ($1,$2,'Draw source','Draw sample'), ($3,$2,'Draw source','Second sample')`,
 		sample, source, other)
-	sub := e.sub("a@gone.test", "enabled", source, "confirmed")
+	sub := e.sub("a@gone.test.example.net", "enabled", source, "confirmed")
 	e.db.MustExec(`INSERT INTO subscriber_lists (subscriber_id, list_id, status) VALUES ($1,$2,'confirmed')`, sub, sample)
 
 	got, raw := e.check(admin, sample)
@@ -521,11 +522,11 @@ func TestAddressCheckTargetsAreManageableLists(t *testing.T) {
 		role, readOnly, managed)
 	var uid int
 	e.get(&uid, `INSERT INTO users(username,email,name,user_role_id,list_role_id,status,type)
-		VALUES('mixed','mixed@example.invalid','mixed',$1,$2,'enabled','user') RETURNING id`, e.memberRole, role)
+		VALUES('mixed','mixed@example.invalid.example.net','mixed',$1,$2,'enabled','user') RETURNING id`, e.memberRole, role)
 	user := e.as(uid)
 
-	inReadOnly := e.sub("a@gone.test", "enabled", readOnly, "confirmed")
-	inManaged := e.sub("b@gone.test", "enabled", managed, "confirmed")
+	inReadOnly := e.sub("a@gone.test.example.net", "enabled", readOnly, "confirmed")
+	inManaged := e.sub("b@gone.test.example.net", "enabled", managed, "confirmed")
 	var hiddenSource int
 	e.get(&hiddenSource, `INSERT INTO lists(uuid,name,type,optin) VALUES(gen_random_uuid(),'Hidden source','private','single') RETURNING id`)
 	e.db.MustExec(`INSERT INTO axm_list_draws(list_id, source_list_id, source_name, list_name) VALUES ($1,$2,'Hidden source','Managed')`, managed, hiddenSource)

@@ -93,7 +93,8 @@
     "internal/bounce/webhooks/ses.go",
     "queries/axm_address_gate.sql",
     "internal/addrcheck/**",
-    "internal/subimporter/**"
+    "internal/subimporter/**",
+    "internal/utils/utils.go"
    ],
    "specs": [
     "address-check.cy.js",

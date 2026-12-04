@@ -19,6 +19,29 @@ func ValidateEmail(s string) bool {
 	return err == nil
 }
 
+// invisible are the characters that cannot be seen and are never part of an address: the byte
+// order mark, the zero-width space and joiners, and the word joiner. A spreadsheet or a web page
+// puts them in an address that is copied from it.
+const invisible = "\uFEFF\u200B\u200C\u200D\u2060"
+
+// StripInvisible removes the invisible characters from an address wherever they are (LST-103).
+// It is the one cleaning that every way a subscriber comes in applies before the address is
+// judged and stored (the file import, adding or editing one subscriber, the public form), so
+// that the same text is the same address everywhere and one way in never meets another
+// subscriber's address that the others would not. The column mapping screen
+// (frontend/src/lib/csv-import.js cleanEmail) removes the same set.
+func StripInvisible(s string) string {
+	if !strings.ContainsAny(s, invisible) {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if strings.ContainsRune(invisible, r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 // SanitizeEmail trims, lowercases, and validates s as a bare e-mail address
 // (no display name) and returns the canonical form. Returns ErrInvalidEmail
 // for anything `mail.ParseAddress` rejects or for input with a display name.
