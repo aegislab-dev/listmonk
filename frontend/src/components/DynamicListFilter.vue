@@ -318,6 +318,7 @@ export default {
       // The rule as saved, without its limit: what decides whether the saved pick stays.
       savedRule: this.listId ? ruleKey(formToFilter(filterToForm(this.value))) : '',
       counting: false,
+      previewSeq: 0,
       sampling: false,
       error: '',
       keys: [],
@@ -373,10 +374,14 @@ export default {
     savedPicked() { return Number(this.savedPick && this.savedPick.picked) || 0; },
     pickAt() { return this.savedPick ? this.$utils.niceDate(this.savedPick.at, true) : ''; },
     // Whether the save may go on: with a limit, a new draw needs a check of the people it picks.
+    // A save that stores a draw is allowed only when the latest check is finished and is the one
+    // whose seed and fingerprint it sends: not while a check (a new draw, a check after a
+    // change) is on its way, and not when it failed.
     pickReady() {
       if (!this.form.pick.on) return true;
-      if (this.count === null) return this.pickUnchanged && !this.redrawRequested;
-      if (this.pickState) return !this.redrawRequested;
+      // The saved pick stays as it is: the save carries no draw, so it needs no check.
+      if (this.pickUnchanged && !this.redrawRequested) return true;
+      if (this.counting || this.count === null) return false;
       return !!this.drawn;
     },
     changedText() {
@@ -598,16 +603,25 @@ export default {
       const invalid = validateDynamicForm(this.form);
       if (invalid) { this.error = this.$t(`lists.dynamic.${invalid}`); return; }
       const { revision } = this;
+      this.previewSeq += 1;
+      const seq = this.previewSeq;
       this.counting = true;
       this.error = '';
       const body = { filter: formToFilter(this.form), list_id: this.listId };
       if (this.form.pick.on) {
         if (this.drawn && !fresh) body.seed = this.drawn.seed;
         if (this.redrawRequested) body.redraw = true;
+        // The people of the earlier check are no longer the ones to save while a new draw is on its way.
+        if (fresh || this.redrawRequested) {
+          this.drawn = null;
+          this.pickState = null;
+          this.count = null;
+        }
       }
       try {
         const data = await this.$api.previewDynamicList(body);
-        if (revision === this.revision) {
+        // Only the latest check counts: an earlier answer that comes late is dropped.
+        if (revision === this.revision && seq === this.previewSeq) {
           this.count = data.count;
           this.notNumber = data.notNumber || 0;
           this.excluded = data.excluded || {};
@@ -620,8 +634,10 @@ export default {
           this.pickChanged = false;
         }
       } catch (e) {
-        if (revision === this.revision) this.error = e.response?.data?.message || this.$t('lists.dynamic.previewError');
-      } finally { this.counting = false; }
+        if (revision === this.revision && seq === this.previewSeq) {
+          this.error = e.response?.data?.message || this.$t('lists.dynamic.previewError');
+        }
+      } finally { if (seq === this.previewSeq) this.counting = false; }
     },
   },
   mounted() {

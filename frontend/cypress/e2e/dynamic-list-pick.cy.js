@@ -168,10 +168,14 @@ describe('dynamic list people limit', () => {
   it('draws again on request, and no limit puts everyone back', () => {
     openList(listName);
     see('[data-cy=pick-state]');
+    // While the new draw is on its way the save is off, so the earlier check cannot be saved.
+    cy.intercept('POST', '/api/lists/dynamic/preview', (req) => { req.on('response', (res) => res.setDelay(1500)); }).as('slowDraw');
     cy.get('[data-cy=pick-redraw-state]').click();
-    see('[data-cy=pick-redraw-warn]');
+    submit().should('be.disabled');
+    cy.wait('@slowDraw');
     cy.get('[data-cy=dynamic-count]').should('contain', '3');
-    submit().click();
+    see('[data-cy=pick-redraw-warn]');
+    submit().should('not.be.disabled').click();
     cy.wait('@update').its('response.statusCode').should('eq', 200);
     listRow().then((list) => {
       expect(list.axm_filter.pick.at).not.to.eq(pickAt);
