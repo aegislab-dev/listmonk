@@ -392,10 +392,12 @@
     "frontend/src/views/ListForm.vue",
     "frontend/src/components/ListSelector.vue",
     "frontend/src/lib/list-order.js",
+    "frontend/src/views/RoleForm.vue",
     "cmd/lists.go",
     "internal/core/lists.go"
    ],
    "specs": [
+    "campaign-clone-lists.cy.js",
     "list-trash.cy.js",
     "list-teams.cy.js",
     "dynamic-lists.cy.js",

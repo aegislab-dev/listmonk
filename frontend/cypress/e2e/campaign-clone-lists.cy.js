@@ -271,6 +271,39 @@ describe('Clone window: the copy picks its own lists', () => {
     cy.get('.list-selector .autocomplete .dropdown-content').should('have.css', 'max-height', '340px');
   });
 
+  it('shows the day each list was made beside its name in the picker (LST-100)', () => {
+    cy.loginAndVisit('/admin/campaigns/new');
+    cy.get('.list-selector input').click();
+    cy.get('.list-selector .autocomplete a.dropdown-item').first().find('[data-cy=list-option-day]')
+      .invoke('text').should('match', /^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('offers the newest list first, with its day, in the list role window (LST-100)', () => {
+    cy.loginAndVisit('/admin/users/roles/lists');
+    cy.get('[data-cy=btn-new]').click();
+    cy.get('.modal select[name=list] option').first().invoke('text').then((text) => {
+      expect(text.trim()).to.match(new RegExp(`^${listName('New')} · \\d{4}-\\d{2}-\\d{2}$`));
+    });
+    cy.get('.modal select[name=list] option:selected').should('contain', listName('New'));
+  });
+
+  it('reads the lists again when the import screen opens from inside the app (LST-100)', () => {
+    const name = `Clone fresh import ${stamp}`;
+    cy.loginAndVisit('/admin/campaigns');
+    cy.request('POST', '/api/lists', {
+      name, type: 'private', optin: 'single', no_team: true,
+    });
+    cy.intercept('GET', '/api/lists?*minimal=true*').as('importLists');
+    // An in-app move (as a click on the menu would make): the store is not loaded again by a page load.
+    cy.get('.campaigns').first().then(($el) => {
+      // eslint-disable-next-line no-underscore-dangle
+      $el[0].__vue__.$router.push({ name: 'import' }).catch(() => {});
+    });
+    cy.wait('@importLists');
+    cy.get('.list-selector input').click();
+    cy.get('.list-selector .autocomplete a.dropdown-item').first().should('contain', name);
+  });
+
   it('reads the lists again when the campaign page opens from inside the app', () => {
     const name = `Clone fresh ${stamp}`;
     cy.loginAndVisit('/admin/campaigns');
@@ -296,5 +329,57 @@ describe('Clone window: the copy picks its own lists', () => {
     cy.get('.list-selector input').type(`${name}{enter}`);
     cy.get('.list-selector .list-tags .tag.list').should('have.length', 1)
       .invoke('text').then((text) => expect(text.trim()).to.equal(name));
+  });
+
+  it('draws the first screens of a long list and more when the box is scrolled to its end (LST-100)', () => {
+    for (let i = 0; i < 65; i += 1) {
+      cy.request('POST', '/api/lists', {
+        name: `Clone many ${i} ${stamp}`, type: 'private', optin: 'single', no_team: true,
+      });
+    }
+    cy.loginAndVisit('/admin/campaigns/new');
+    cy.get('.list-selector input').click();
+    cy.get('.list-selector .autocomplete a.dropdown-item').should('have.length', 60);
+    cy.get('.list-selector .autocomplete .dropdown-content').scrollTo('bottom');
+    cy.get('.list-selector .autocomplete a.dropdown-item').should('have.length.greaterThan', 60);
+    // A search reaches an old list that is not drawn yet.
+    cy.get('.list-selector input').type(listName('A'));
+    cy.contains('.list-selector .autocomplete a.dropdown-item', listName('A')).should('exist');
+  });
+
+  it('keeps the highlight on the row it was on when more rows are drawn, so Enter adds that list (LST-100)', () => {
+    cy.loginAndVisit('/admin/campaigns/new');
+    cy.get('.list-selector input').type('Clone many');
+    cy.get('.list-selector .autocomplete a.dropdown-item').should('have.length', 60);
+    // 60 steps down from the first row: the 61st, which is drawn only after the box is scrolled to its end.
+    cy.get('.list-selector input').type('{downarrow}'.repeat(60), { delay: 30 });
+    cy.get('.list-selector .autocomplete a.dropdown-item').should('have.length.greaterThan', 60);
+    cy.get('.list-selector .autocomplete a.dropdown-item.is-hovered').should('have.length', 1)
+      .invoke('text').then((text) => {
+        expect(text).to.contain(`Clone many 4 ${stamp}`);
+      });
+    cy.get('.list-selector input').type('{enter}');
+    cy.get('.list-selector .list-tags .tag.list').should('have.length', 1)
+      .invoke('text').then((text) => expect(text.trim()).to.equal(`Clone many 4 ${stamp}`));
+  });
+
+  it('keeps the list chosen by hand in the list role window when the lists read again arrive late (LST-100)', () => {
+    cy.loginAndVisit('/admin/users/roles/lists');
+    cy.request('POST', '/api/lists', {
+      name: `Clone late ${stamp}`, type: 'private', optin: 'single', no_team: true,
+    });
+    cy.intercept('GET', '/api/lists?*minimal=true*', (req) => {
+      req.on('response', (res) => res.setDelay(2000));
+    }).as('lateLists');
+    cy.get('[data-cy=btn-new]').click();
+    cy.get('.modal select[name=list] option:not([disabled])').then(($options) => {
+      const first = { text: $options[0].textContent.trim(), value: $options[0].value };
+      // The person picks another list and then the one that was offered first, before the answer comes.
+      cy.get('.modal select[name=list]').select($options[1].value);
+      cy.get('.modal select[name=list]').select(first.value);
+      cy.wait('@lateLists');
+      cy.get('.modal select[name=list] option:not([disabled])').first().invoke('text').should('contain', 'Clone late');
+      cy.get('.modal select[name=list] option:selected').invoke('text').then((text) => expect(text.trim()).to.equal(first.text));
+    });
   });
 });
