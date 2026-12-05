@@ -478,6 +478,23 @@ func TestDynamicPickSubscribersScreen(t *testing.T) {
 	}
 }
 
+// The COUNT of a bulk action reads a list with a limit and one without through the table check
+// too (LST-106): both count the people the list reads.
+func TestDynamicListCountPassesTheTableCheck(t *testing.T) {
+	e := newPickEnv(t, 20)
+	l := e.create(4, 3)
+	if n, err := e.c.CountSubscribersMatching("", "TRUE", []int{l.ID}, ""); err != nil || n != len(e.pins(l.ID)) || n != 4 {
+		t.Fatalf("list with a limit: %d %v, pins %v", n, err, e.pins(l.ID))
+	}
+	free, err := e.c.CreateList(e.list(e.filter(0), 0, "", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.c.CountSubscribersMatching("", "TRUE", []int{free.ID}, ""); err != nil || n != len(e.members(free.ID)) || n != 20 {
+		t.Fatalf("list without a limit: %d %v, members %d", n, err, len(e.members(free.ID)))
+	}
+}
+
 // Without the right to read subscribers a preview has counts, a seed and a fingerprint but no
 // people: the sample is nil and nothing in the answer is an ID.
 func TestDynamicPickPreviewHoldsNoIDsWithoutSample(t *testing.T) {

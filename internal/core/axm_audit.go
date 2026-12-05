@@ -110,7 +110,8 @@ func (c *Core) CountSubscribersMatching(searchStr, queryExp string, listIDs []in
 	if queryExp == "" && (searchStr != "" || subStatus != "" || len(listIDs) > 0) {
 		queryExp = "TRUE"
 	}
-	return c.getSubscriberCount(searchStr, queryExp, subStatus, listIDs)
+	// The numbers are for a bulk action: a cache that cannot be refreshed refuses the action (LST-106).
+	return c.getSubscriberCountOpt(searchStr, queryExp, subStatus, listIDs, true)
 }
 
 // DeletedCampaign is a campaign a delete reached, with the values it had when it was deleted
@@ -225,10 +226,12 @@ func (c *Core) ListNames(ids []int) (map[int]string, error) {
 	return out, nil
 }
 
-// CountBouncedSubscribers counts the subscribers that have a bounce record.
-func (c *Core) CountBouncedSubscribers() (int, error) {
+// CountBouncedSubscribers counts the subscribers that have a bounce record inside the filter
+// (campID 0 = any campaign, source "" = any source).
+func (c *Core) CountBouncedSubscribers(campID int, source string) (int, error) {
 	n := 0
-	err := c.db.Get(&n, `SELECT COUNT(DISTINCT subscriber_id) FROM bounces`)
+	err := c.db.Get(&n, `SELECT COUNT(DISTINCT subscriber_id) FROM bounces
+		WHERE ($1::INT = 0 OR campaign_id = $1::INT) AND ($2::TEXT = '' OR source = $2::TEXT)`, campID, source)
 	return n, err
 }
 

@@ -886,7 +886,10 @@ func TestBoundaryBulkAllCountsAreCurrent(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		e.person(fmt.Sprintf("late-%d", i), e.aList, "confirmed")
 	}
-	_, bq := e.a.guardBulkQuery(u, subQueryReq{All: true}, "", u.GetPermittedListIDs(nil))
+	_, bq, err := e.a.guardBulkQuery(u, subQueryReq{All: true}, "", u.GetPermittedListIDs(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
 	// 16 people: s2, s3, s4 are on other lists too.
 	if !bq.counted || bq.count != 13 || bq.detail["skipped_shared"] != 3 {
 		t.Fatalf("count %d, detail %+v", bq.count, bq.detail)

@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"testing"
 	"time"
@@ -420,5 +422,150 @@ func TestBounceBlocklistAllHoldsTheBouncesUntilItIsDone(t *testing.T) {
 	}
 	if e.left(e.s1) != 0 {
 		t.Fatalf("the delete did not run: %d bounces left", e.left(e.s1))
+	}
+}
+
+// LST-107: without lists:manage_all, "block all" on a filtered bounces screen blocks the people
+// who have a bounce inside the filter and are not locked, and counts the locked ones among
+// those only. The filter is applied to the first read of the people and again under the locks.
+func TestBounceBlocklistAllStaysInsideFilter(t *testing.T) {
+	e := newBounceEnv(t)
+	ua := e.as(e.ua)
+	var campC, campD int
+	e.get(&campC, `INSERT INTO campaigns(uuid,name,subject,from_email,body,messenger) VALUES(gen_random_uuid(),'C','S','test@example.invalid.example.net','b','email') RETURNING id`)
+	e.get(&campD, `INSERT INTO campaigns(uuid,name,subject,from_email,body,messenger) VALUES(gen_random_uuid(),'D','S','test@example.invalid.example.net','b','email') RETURNING id`)
+	// The default bounces (api and ses, no campaign) plus: s1 C/x, s2 (locked) C/x, s5 D/x,
+	// s6 no campaign/x.
+	seed := func() {
+		e.seed()
+		for _, r := range []struct {
+			who  int
+			camp any
+		}{{e.s1, campC}, {e.s2, campC}, {e.s5, campD}, {e.s6, nil}} {
+			e.db.MustExec(`INSERT INTO bounces (subscriber_id, campaign_id, type, source, meta) VALUES ($1, $2, 'soft', 'x', '{}')`, r.who, r.camp)
+		}
+	}
+	all := []int{e.s1, e.s2, e.s3, e.s4, e.s5, e.s6, e.none}
+
+	// The subscribers and subscriptions as the environment made them (s4's B1 is unsubscribed
+	// from the start): every case begins from this.
+	type sub struct {
+		ID     int
+		Status string
+	}
+	type subscription struct {
+		Sub, List int
+		Status    string
+	}
+	var subs []sub
+	var subscriptions []subscription
+	if err := e.db.Select(&subs, `SELECT id AS "id", status::TEXT AS "status" FROM subscribers WHERE id = ANY($1)`, pq.Array(all)); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.db.Query(`SELECT subscriber_id, list_id, status::TEXT FROM subscriber_lists WHERE subscriber_id = ANY($1)`, pq.Array(all))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var s subscription
+		if err := rows.Scan(&s.Sub, &s.List, &s.Status); err != nil {
+			t.Fatal(err)
+		}
+		subscriptions = append(subscriptions, s)
+	}
+	rows.Close()
+	restore := func() {
+		for _, s := range subs {
+			e.db.MustExec(`UPDATE subscribers SET status = $2::subscriber_status WHERE id = $1`, s.ID, s.Status)
+		}
+		for _, s := range subscriptions {
+			e.db.MustExec(`UPDATE subscriber_lists SET status = $3::subscription_status WHERE subscriber_id = $1 AND list_id = $2`, s.Sub, s.List, s.Status)
+		}
+		e.db.MustExec(`DELETE FROM axm_audit_log WHERE action = 'subscriber.blocklist'`)
+		seed()
+		for _, s := range subs {
+			if got := e.row(s.ID).Status; got != s.Status {
+				t.Fatalf("restore: subscriber %d is %s, want %s", s.ID, got, s.Status)
+			}
+		}
+	}
+
+	var candidates []int
+	var called bool
+	core.AfterBouncedCandidates = func(ids []int) {
+		called = true
+		candidates = append([]int{}, ids...)
+		sort.Ints(candidates)
+	}
+	defer func() { core.AfterBouncedCandidates, core.AfterBouncedRead = nil, nil }()
+
+	for _, c := range []struct {
+		name       string
+		raw        string
+		gap        func() // what happens between the first read and the locks
+		candidates []int
+		done, skip int
+		blocked    []int
+	}{
+		{"source only", "source=x", nil,
+			[]int{e.s1, e.s2, e.s5, e.s6}, 3, 1, []int{e.s1, e.s5, e.s6}},
+		{"campaign only (the source is the same x for everybody)", "campaign_id=" + itoa(campC), nil,
+			[]int{e.s1, e.s2}, 1, 1, []int{e.s1}},
+		{"campaign and source", "campaign_id=" + itoa(campD) + "&source=x", nil,
+			[]int{e.s5}, 1, 0, []int{e.s5}},
+		{"campaign with a source it has no bounce of", "campaign_id=" + itoa(campC) + "&source=api", nil,
+			[]int{}, 0, 0, nil},
+		{"no filter is everybody who bounced", "", nil,
+			all, 4, 3, []int{e.s1, e.s5, e.s6, e.none}},
+		{"the last bounce of the campaign is cleared in the gap", "campaign_id=" + itoa(campC),
+			func() { e.db.MustExec(`DELETE FROM bounces WHERE subscriber_id = $1 AND campaign_id = $2`, e.s1, campC) },
+			[]int{e.s1, e.s2}, 0, 1, nil},
+		{"the last bounce of the source is cleared in the gap", "source=x",
+			func() { e.db.MustExec(`DELETE FROM bounces WHERE subscriber_id = $1 AND source = 'x'`, e.s6) },
+			[]int{e.s1, e.s2, e.s5, e.s6}, 2, 1, []int{e.s1, e.s5}},
+	} {
+		restore()
+		candidates, called = nil, false
+		core.AfterBouncedRead = c.gap
+		code, data := e.call(e.a.BlocklistBouncedSubscribers, ua, "PUT", "/x?"+c.raw, "", "")
+		r, ok := parseResp(t, data)
+		if code != 200 || !ok || r.Done != c.done || r.Skipped != c.skip {
+			t.Errorf("%s: %d %s, want done %d skipped %d", c.name, code, data, c.done, c.skip)
+		}
+		if !called || fmt.Sprint(candidates) != fmt.Sprint(c.candidates) {
+			t.Errorf("%s: the first read found %v (read: %v), want %v", c.name, candidates, called, c.candidates)
+		}
+		want := map[int]bool{}
+		for _, id := range c.blocked {
+			want[id] = true
+		}
+		for _, id := range all {
+			st := e.row(id).Status
+			if want[id] != (st == "blocklisted") {
+				t.Errorf("%s: subscriber %d is %s (blocked wanted: %v)", c.name, id, st, want[id])
+			}
+		}
+		audit := e.audits("action = 'subscriber.blocklist'")
+		if len(audit) != 1 || audit[0].Count == nil || *audit[0].Count != c.done {
+			t.Errorf("%s: audit %+v, want one row with count %d", c.name, audit, c.done)
+		}
+	}
+	core.AfterBouncedRead = nil
+
+	// A filter that cannot be read is refused before the core is reached: nobody changes.
+	for _, raw := range []string{"campaign_id=abc", "campaign_id=0", "source=", "campaign_id=%zz"} {
+		restore()
+		candidates, called = nil, false
+		if code, _ := e.call(e.a.BlocklistBouncedSubscribers, ua, "PUT", "/x?"+raw, "", ""); code != http.StatusBadRequest {
+			t.Errorf("?%s: %d, want 400", raw, code)
+		}
+		if called {
+			t.Errorf("?%s: the request reached the core", raw)
+		}
+		for _, id := range all {
+			if st := e.row(id).Status; st == "blocklisted" {
+				t.Errorf("?%s: subscriber %d was blocklisted", raw, id)
+			}
+		}
 	}
 }

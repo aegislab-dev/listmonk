@@ -4,6 +4,7 @@
   "import-mapping.cy.js",
   "sender-addresses.cy.js",
   "dynamic-list-pick.cy.js",
+  "richtext-editor.cy.js",
   "ses-tenant.cy.js",
   "from-addresses.cy.js",
   "dynamic-lists.cy.js",
@@ -173,10 +174,22 @@
   },
   {
    "paths": [
+    "frontend/src/components/RichtextEditor.vue",
+    "frontend/public/static/tinymce/**",
+    "frontend/tests/tinymce-license.test.mjs",
+    "frontend/src/views/Media.vue"
+   ],
+   "specs": [
+    "richtext-editor.cy.js"
+   ]
+  },
+  {
+   "paths": [
     "frontend/src/views/Campaign.vue",
     "frontend/src/components/Editor.vue"
    ],
    "specs": [
+    "richtext-editor.cy.js",
     "sender-addresses.cy.js",
     "campaign-recent-exclude.cy.js",
     "address-check.cy.js",
@@ -227,6 +240,7 @@
     "list-teams.cy.js",
     "stats-dashboard.cy.js",
     "visual-text-format.cy.js",
+    "richtext-editor.cy.js",
     "ses-tenant.cy.js"
    ]
   },
@@ -236,6 +250,7 @@
     "internal/core/campaigns.go"
    ],
    "specs": [
+    "richtext-editor.cy.js",
     "sender-addresses.cy.js",
     "campaign-recent-exclude.cy.js",
     "address-check.cy.js",
@@ -350,7 +365,8 @@
   {
    "paths": [
     "cmd/subscribers.go",
-    "internal/core/subscribers.go"
+    "internal/core/subscribers.go",
+    "internal/core/axm_count_tables.go"
    ],
    "specs": [
     "subscriber-columns.cy.js",
@@ -369,7 +385,8 @@
     "sender-addresses.cy.js",
     "from-addresses.cy.js",
     "analytics-proof.cy.js",
-    "dynamic-list-pick.cy.js"
+    "dynamic-list-pick.cy.js",
+    "richtext-editor.cy.js"
    ]
   },
   {
@@ -617,7 +634,8 @@
     "campaign-tracking-check.cy.js",
     "schedule-time.cy.js",
     "campaign-recent-exclude.cy.js",
-    "campaign-scheduled-edit.cy.js"
+    "campaign-scheduled-edit.cy.js",
+    "richtext-editor.cy.js"
    ]
   },
   {

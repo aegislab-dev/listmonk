@@ -191,7 +191,9 @@ class RuntimeDockerfileTest(unittest.TestCase):
         mine = (HERE / 'runtime.Dockerfile').read_text()
         mine = mine[mine.index('FROM alpine'):]
         norm = lambda t: [l for l in t.splitlines() if l.strip() and not l.startswith('#')]
-        a = [l.replace('COPY --from=build /src/listmonk .', 'COPY listmonk .') for l in norm(final)]
+        a = [l.replace('COPY --from=build /src/listmonk .', 'COPY listmonk .')
+              .replace('COPY frontend/public/static/tinymce/licenses/ ./licenses/tinymce/', 'COPY licenses/tinymce/ ./licenses/tinymce/')
+             for l in norm(final)]
         self.assertEqual(a, norm(mine))
 
     def test_base_image_pins_match(self):

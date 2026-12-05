@@ -622,14 +622,21 @@ func (c *Core) DeleteBlocklistedSubscribers() (int, error) {
 }
 
 func (c *Core) getSubscriberCount(searchStr, queryExp, subStatus string, listIDs []int) (int, error) {
-	var resolveErr error
-	listIDs, queryExp, resolveErr = c.resolveDynamicListQuery(listIDs, subStatus, queryExp)
-	if resolveErr != nil {
-		return 0, resolveErr
-	}
+	return c.getSubscriberCountOpt(searchStr, queryExp, subStatus, listIDs, false)
+}
+
+// getSubscriberCountOpt counts the subscribers. With strictCache, a count taken from the cached
+// totals fails when the cache cannot be refreshed (LST-106): a bulk action must not count with
+// numbers it knows are old. The screen and the export keep going with the old totals, as upstream.
+// The callers (QuerySubscribers, ExportSubscribers, CountSubscribersMatching) have resolved the
+// dynamic lists already and pass the result, so it is not resolved a second time here (LST-111).
+func (c *Core) getSubscriberCountOpt(searchStr, queryExp, subStatus string, listIDs []int, strictCache bool) (int, error) {
 	// If there's no condition, it's a "get all" call which can probably be optionally pulled from cache.
 	if queryExp == "" {
-		_ = c.refreshCache(matListSubStats, false)
+		if err := c.refreshCache(matListSubStats, false); err != nil && strictCache {
+			return 0, echo.NewHTTPError(http.StatusInternalServerError,
+				c.i18n.Ts("globals.messages.errorFetching", "name", "{globals.terms.subscribers}", "error", pqErrMsg(err)))
+		}
 
 		total := 0
 		if err := c.q.QuerySubscribersCountAll.Get(&total, pq.Array(listIDs), subStatus); err != nil {
@@ -647,12 +654,29 @@ func (c *Core) getSubscriberCount(searchStr, queryExp, subStatus string, listIDs
 	if len(listIDs) > 1 {
 		stmt = strings.ReplaceAll(c.q.AxmQuerySubscribersMultiCount, "%query%", queryExp)
 	}
+	// A NULL array makes the list condition false; the check must see what the COUNT sees (LST-106).
+	if listIDs == nil {
+		listIDs = []int{}
+	}
 	tx, err := c.db.BeginTxx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		c.log.Printf("error preparing subscriber query: %v", err)
 		return 0, echo.NewHTTPError(http.StatusBadRequest, c.i18n.Ts("subscribers.errorPreparingQuery", "error", pqErrMsg(err)))
 	}
 	defer tx.Rollback()
+
+	// LST-106: check the tables of the COUNT in its own transaction before it runs. It fails closed:
+	// only a clean check lets the COUNT run, and the relations checked stay locked until it is done.
+	refused, planErr := checkSubCountTables(tx, stmt, pq.Array(listIDs), subStatus, searchStr)
+	if planErr != nil {
+		return 0, echo.NewHTTPError(http.StatusInternalServerError,
+			c.i18n.Ts("globals.messages.errorFetching", "name", "{globals.terms.subscribers}", "error", pqErrMsg(planErr)))
+	}
+	if refused != nil {
+		c.log.Printf("error validating query tables: %v", refused)
+		return 0, echo.NewHTTPError(http.StatusBadRequest,
+			c.i18n.Ts("subscribers.errorPreparingQuery", "error", refused.Error()))
+	}
 
 	// Execute the readonly query and get the count of results.
 	total := 0
@@ -673,6 +697,14 @@ func validateQueryTables(db *sqlx.DB, query string, allowedTables map[string]str
 	}
 	defer tx.Rollback()
 
+	return validateQueryTablesIn(tx, query, allowedTables, args...)
+}
+
+// validateQueryTablesIn does the check of validateQueryTables inside a transaction that is already
+// open, which stays open: the COUNT of a subscriber query runs in the transaction that checked it,
+// so the relations it checked stay locked until it is done (LST-106).
+func validateQueryTablesIn(tx *sqlx.Tx, query string, allowedTables map[string]struct{}, args ...any) error {
+	var err error
 	var plan string
 	if err = tx.QueryRow("EXPLAIN (FORMAT JSON) "+query, args...).Scan(&plan); err != nil {
 		return err

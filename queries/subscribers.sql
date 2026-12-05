@@ -299,6 +299,8 @@ DELETE FROM subscriber_lists
 
 -- name: query-subscribers
 -- raw: true
+-- LST-105: the user's condition is in parentheses, so an OR in it stays inside this one condition
+-- and cannot get out of the list, status, search and cursor conditions above it.
 -- Unprepared statement for issuring arbitrary WHERE conditions for
 -- searching subscribers. While the results are sliced using offset+limit,
 -- there's a COUNT() OVER() that still returns the total result count
@@ -314,7 +316,7 @@ SELECT subscribers.* FROM subscribers
     )
     WHERE (CARDINALITY($1) = 0 OR subscriber_lists.list_id = ANY($1::INT[]))
     AND (CASE WHEN $3 != '' THEN name ~* $3 OR email ~* $3 ELSE TRUE END)
-    AND %query%
+    AND (%query%)
     ORDER BY %order% OFFSET $4 LIMIT (CASE WHEN $5 < 1 THEN NULL ELSE $5 END);
 
 -- name: query-subscribers-count
@@ -329,7 +331,7 @@ SELECT COUNT(*) AS total FROM subscribers
     )
     WHERE (CARDINALITY($1) = 0 OR subscriber_lists.list_id = ANY($1::INT[]))
     AND (CASE WHEN $3 != '' THEN name ~* $3 OR email ~* $3 ELSE TRUE END)
-    AND %query%;
+    AND (%query%);
 
 -- name: query-subscribers-count-all
 -- Cached query for getting the "all" subscriber count without arbitrary conditions.
@@ -360,7 +362,7 @@ SELECT subscribers.id,
     WHERE subscriber_lists.list_id = ALL($1::INT[]) AND id > $2
     AND (CASE WHEN CARDINALITY($3::INT[]) > 0 THEN id=ANY($3) ELSE true END)
     AND (CASE WHEN $5 != '' THEN name ~* $5 OR email ~* $5 ELSE TRUE END)
-    AND %query%
+    AND (%query%)
     ORDER BY subscribers.id ASC LIMIT (CASE WHEN $6 < 1 THEN NULL ELSE $6 END);
 
 -- name: query-subscribers-template
@@ -380,7 +382,7 @@ ON (
 )
 WHERE subscriber_lists.list_id = ALL($2::INT[])
     AND (CASE WHEN $4 != '' THEN name ~* $4 OR email ~* $4 ELSE TRUE END)
-    AND %query%
+    AND (%query%)
 LIMIT (CASE WHEN $1 THEN 1 END)
 
 -- name: delete-subscribers-by-query

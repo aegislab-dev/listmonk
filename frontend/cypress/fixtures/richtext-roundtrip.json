@@ -1,0 +1,203 @@
+{
+  "_doc": "LST-104 왕복 보존 기대값. expected = 지금(5.10.9) 편집기가 같은 본문을 열었을 때 내는 getContent() 결과(하네스 harness/roundtrip/run.js). allowed_diff 는 7.9.3 출력이 5 와 다른 항목이며 approved 가 true 인 것만 시험이 받아들인다.",
+  "expected_version": "5.10.9",
+  "cases": [
+    {
+      "name": "install-default",
+      "input": "<h3>Hi {{ .Subscriber.FirstName }}!</h3>\n\t\t<p>This is a test e-mail campaign. Your second name is {{ .Subscriber.LastName }} and you are from {{ .Subscriber.Attribs.city }}.</p>\n\t\t<p>Here is a <a href=\"https://listmonk.app@TrackLink\">tracked link</a>.</p>\n\t\t<p>Use the link icon in the editor toolbar or when writing raw HTML or Markdown,\n\t\t\tsimply suffix @TrackLink to the end of a URL to turn it into a tracking link. Example:</p>\n\t\t<pre>&lt;a href=&quot;https:/&zwnj;/listmonk.app&#064;TrackLink&quot;&gt;&lt;/a&gt;</pre>\n\t\t<p>For help, refer to the <a href=\"https://listmonk.app/docs\">documentation</a>.</p>\n\t\t",
+      "expected": "<h3>Hi {{ .Subscriber.FirstName }}!</h3>\n<p>This is a test e-mail campaign. Your second name is {{ .Subscriber.LastName }} and you are from {{ .Subscriber.Attribs.city }}.</p>\n<p>Here is a <a href=\"https://listmonk.app@TrackLink\">tracked link</a>.</p>\n<p>Use the link icon in the editor toolbar or when writing raw HTML or Markdown, simply suffix @TrackLink to the end of a URL to turn it into a tracking link. Example:</p>\n<pre>&lt;a href=\"https:/‌/listmonk.app@TrackLink\"&gt;&lt;/a&gt;</pre>\n<p>For help, refer to the <a href=\"https://listmonk.app/docs\">documentation</a>.</p>",
+      "canary": true
+    },
+    {
+      "name": "ci-unsubscribe",
+      "input": "<p>Hello <a href=\"{{ UnsubscribeURL }}\">leave</a></p>",
+      "expected": "<p>Hello <a href=\"{{ UnsubscribeURL }}\">leave</a></p>",
+      "canary": false,
+      "allowed_diff": {
+        "nbsp_only": true,
+        "reason": "7: 링크·인라인 요소 앞의 공백 하나를 &nbsp; 로 내보낼 때가 있다(그 순간 캐럿 위치에 따라 달라 같은 본문도 실행마다 다르다). 화면 모양은 같고 그 자리에서만 줄바꿈이 안 된다.",
+        "approved": true
+      }
+    },
+    {
+      "name": "ci-tracking",
+      "input": "<p>Tracked <a href=\"https://example.com/a@TrackLink\">a</a> and <a href=\"https://example.com/b\">b</a> {{ TrackView }}</p>",
+      "expected": "<p>Tracked <a href=\"https://example.com/a@TrackLink\">a</a> and <a href=\"https://example.com/b\">b</a> {{ TrackView }}</p>",
+      "canary": false,
+      "allowed_diff": {
+        "nbsp_only": true,
+        "reason": "7: 링크·인라인 요소 앞의 공백 하나를 &nbsp; 로 내보낼 때가 있다(그 순간 캐럿 위치에 따라 달라 같은 본문도 실행마다 다르다). 화면 모양은 같고 그 자리에서만 줄바꿈이 안 된다.",
+        "approved": true
+      }
+    },
+    {
+      "name": "canary-b-i",
+      "input": "<p><b>bold</b> and <i>italic</i> and <u>under</u> and <strike>old</strike></p>",
+      "expected": "<p><strong>bold</strong> and <em>italic</em> and <u>under</u> and <span style=\"text-decoration: line-through;\">old</span></p>",
+      "canary": true,
+      "allowed_diff": {
+        "expected7": "<p><strong>bold</strong> and <em>italic</em> and <u>under</u> and <s>old</s></p>",
+        "reason": "취소선(strike): 5 는 <span style=\"text-decoration: line-through;\">, 7 은 <s>. 둘 다 메일 클라이언트에서 같은 취소선으로 보인다.",
+        "approved": true
+      }
+    },
+    {
+      "name": "canary-unquoted-attr",
+      "input": "<p><a href=https://example.com/x target=_blank>link</a></p>",
+      "expected": "<p><a href=\"https://example.com/x\" target=\"_blank\" rel=\"noopener\">link</a></p>",
+      "canary": true
+    },
+    {
+      "name": "canary-empty-p",
+      "input": "<p>one</p><p></p><p>&nbsp;</p><p>two</p>",
+      "expected": "<p>one</p>\n<p> </p>\n<p> </p>\n<p>two</p>",
+      "canary": true
+    },
+    {
+      "name": "canary-bare-text",
+      "input": "Plain text with no tag<br>second line",
+      "expected": "<p>Plain text with no tag<br />second line</p>",
+      "canary": true
+    },
+    {
+      "name": "table-attrs",
+      "input": "<table border=\"1\" cellpadding=\"8\" cellspacing=\"0\" width=\"100%\" bgcolor=\"#f4f4f4\" align=\"center\"><tbody><tr><td bgcolor=\"#ffffff\" align=\"center\" width=\"50%\">A</td><td valign=\"top\" align=\"right\">B</td></tr><tr><td colspan=\"2\" style=\"padding:4px;\">C</td></tr></tbody></table>",
+      "expected": "<table border=\"1\" width=\"100%\" cellspacing=\"0\" cellpadding=\"8\" align=\"center\" bgcolor=\"#f4f4f4\">\n<tbody>\n<tr>\n<td align=\"center\" bgcolor=\"#ffffff\" width=\"50%\">A</td>\n<td align=\"right\" valign=\"top\">B</td>\n</tr>\n<tr>\n<td style=\"padding: 4px;\" colspan=\"2\">C</td>\n</tr>\n</tbody>\n</table>",
+      "canary": true
+    },
+    {
+      "name": "table-style",
+      "input": "<table style=\"width:600px;border-collapse:collapse;\" role=\"presentation\"><tr><td style=\"padding:10px;background:#eee;\">X</td><td style=\"padding:10px;\">Y</td></tr></table>",
+      "expected": "<table style=\"width: 600px; border-collapse: collapse;\" role=\"presentation\">\n<tbody>\n<tr>\n<td style=\"padding: 10px; background: #eee;\">X</td>\n<td style=\"padding: 10px;\">Y</td>\n</tr>\n</tbody>\n</table>",
+      "canary": true
+    },
+    {
+      "name": "table-thead",
+      "input": "<table border=\"0\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:100%\"><thead><tr><th>H1</th><th>H2</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
+      "expected": "<table style=\"width: 100%;\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\">\n<thead>\n<tr>\n<th>H1</th>\n<th>H2</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>",
+      "canary": true
+    },
+    {
+      "name": "center-font",
+      "input": "<center><font color=\"#cc0000\" size=\"4\" face=\"Arial\">Old school</font></center><div align=\"center\">div align</div>",
+      "expected": "<center><span style=\"color: #cc0000; font-family: Arial; font-size: large;\">Old school</span></center>\n<div align=\"center\">div align</div>",
+      "canary": true
+    },
+    {
+      "name": "go-template-attr",
+      "input": "<p><a href=\"{{ UnsubscribeURL }}\">u</a> <a href=\"{{ MessageURL }}\">m</a> <img src=\"{{ TrackView }}\" /></p>",
+      "expected": "<p><a href=\"{{ UnsubscribeURL }}\">u</a> <a href=\"{{ MessageURL }}\">m</a> <img src=\"{{ TrackView }}\" /></p>",
+      "canary": false
+    },
+    {
+      "name": "go-template-text",
+      "input": "<p>{{ if .Subscriber.Attribs.city }}City: {{ .Subscriber.Attribs.city }}{{ else }}none{{ end }} {{ .Campaign.Name }}</p>",
+      "expected": "<p>{{ if .Subscriber.Attribs.city }}City: {{ .Subscriber.Attribs.city }}{{ else }}none{{ end }} {{ .Campaign.Name }}</p>",
+      "canary": false
+    },
+    {
+      "name": "go-template-block",
+      "input": "{{ range $i, $x := .Subscriber.Attribs.items }}<p>{{ $x }}</p>{{ end }}",
+      "expected": "<p>{{ range $i, $x := .Subscriber.Attribs.items }}</p>\n<p>{{ $x }}</p>\n<p>{{ end }}</p>",
+      "canary": true
+    },
+    {
+      "name": "img-embed",
+      "input": "<p><img src=\"http://localhost:9000/uploads/logo.png\" alt=\"logo\" width=\"120\" height=\"40\" data-embed=\"true\"></p>",
+      "expected": "<p><img src=\"http://localhost:9000/uploads/logo.png\" alt=\"logo\" width=\"120\" height=\"40\" data-embed=\"true\" /></p>",
+      "canary": true
+    },
+    {
+      "name": "img-float",
+      "input": "<p><img class=\"img-float-left\" src=\"https://example.com/a.png\" alt=\"\"><img class=\"img-float-right\" src=\"https://example.com/b.png\" alt=\"\"></p><p style=\"clear:both\">after</p>",
+      "expected": "<p><img class=\"img-float-left\" src=\"https://example.com/a.png\" alt=\"\" /><img class=\"img-float-right\" src=\"https://example.com/b.png\" alt=\"\" /></p>\n<p style=\"clear: both;\">after</p>",
+      "canary": true
+    },
+    {
+      "name": "figure",
+      "input": "<figure class=\"image\"><img src=\"https://example.com/f.png\" alt=\"f\"><figcaption>Caption</figcaption></figure>",
+      "expected": "<figure class=\"image\"><img src=\"https://example.com/f.png\" alt=\"f\" />\n<figcaption>Caption</figcaption>\n</figure>",
+      "canary": true
+    },
+    {
+      "name": "korean-entities",
+      "input": "<p>안녕하세요 &nbsp;&nbsp;고객님 😀 &amp; &lt;tag&gt; &copy; 2026 &mdash; “quote”</p>",
+      "expected": "<p>안녕하세요   고객님 😀 &amp; &lt;tag&gt; © 2026 — “quote”</p>",
+      "canary": true
+    },
+    {
+      "name": "comment",
+      "input": "<!-- a comment --><p>after comment</p><!--[if mso]><p>mso</p><![endif]-->",
+      "expected": "<!-- a comment -->\n<p>after comment</p>\n<!-- [if mso]><p>mso</p><![endif]-->",
+      "canary": true
+    },
+    {
+      "name": "style-tag",
+      "input": "<style>p { color: red; }</style><p>styled</p>",
+      "expected": "<p>styled</p>",
+      "canary": true
+    },
+    {
+      "name": "lists",
+      "input": "<ul><li>one</li><li>two<ul><li>nested</li></ul></li></ul><ol><li>a</li></ol>",
+      "expected": "<ul>\n<li>one</li>\n<li>two\n<ul>\n<li>nested</li>\n</ul>\n</li>\n</ul>\n<ol>\n<li>a</li>\n</ol>",
+      "canary": true
+    },
+    {
+      "name": "inline-style",
+      "input": "<p style=\"text-align:center;font-size:18px;color:#336699;\">styled <span style=\"font-size:24px;font-weight:bold\">span</span></p>",
+      "expected": "<p style=\"text-align: center; font-size: 18px; color: #336699;\">styled <span style=\"font-size: 24px; font-weight: bold;\">span</span></p>",
+      "canary": true,
+      "allowed_diff": {
+        "nbsp_only": true,
+        "reason": "7: 링크·인라인 요소 앞의 공백 하나를 &nbsp; 로 내보낼 때가 있다(그 순간 캐럿 위치에 따라 달라 같은 본문도 실행마다 다르다). 화면 모양은 같고 그 자리에서만 줄바꿈이 안 된다.",
+        "approved": true
+      }
+    },
+    {
+      "name": "heading-pre",
+      "input": "<h1>H1</h1><h2>H2</h2><pre>pre  text\nline</pre><blockquote><p>quote</p></blockquote><hr>",
+      "expected": "<h1>H1</h1>\n<h2>H2</h2>\n<pre>pre  text\nline</pre>\n<blockquote>\n<p>quote</p>\n</blockquote>\n<hr />",
+      "canary": true
+    },
+    {
+      "name": "iframe-embed",
+      "input": "<p>before</p><iframe src=\"https://www.youtube.com/embed/abc\" width=\"560\" height=\"315\"></iframe><embed src=\"https://example.com/x.swf\"><object data=\"https://example.com/o\"></object>",
+      "expected": "<p>before</p>\n<p><iframe src=\"https://www.youtube.com/embed/abc\" width=\"560\" height=\"315\"></iframe><embed src=\"https://example.com/x.swf\" /><object data=\"https://example.com/o\"></object></p>",
+      "canary": true,
+      "allowed_diff": {
+        "expected7": "<p>before</p>\n<p><iframe src=\"https://www.youtube.com/embed/abc\" width=\"560\" height=\"315\"></iframe><iframe src=\"https://example.com/x.swf\" sandbox=\"\"></iframe><iframe src=\"https://example.com/o\" sandbox=\"\"></iframe></p>",
+        "reason": "7 은 embed·object 를 sandbox 속성의 iframe 으로 바꾼다(convert_unsafe_embeds, 보안 기본값이라 그대로 둔다).",
+        "approved": true
+      }
+    },
+    {
+      "name": "video-audio",
+      "input": "<video controls src=\"https://example.com/v.mp4\"></video><audio controls src=\"https://example.com/a.mp3\"></audio>",
+      "expected": "<p><video src=\"https://example.com/v.mp4\" controls=\"controls\"></video><audio src=\"https://example.com/a.mp3\" controls=\"controls\"></audio></p>",
+      "canary": true
+    },
+    {
+      "name": "v75-data-mce",
+      "input": "<p><a href=\"https://example.com\" data-mce-href=\"javascript:alert(1)\">l</a><img src=\"https://example.com/i.png\" data-mce-src=\"javascript:alert(2)\" data-mce-style=\"background:url(javascript:alert(3))\"><span data-mce-style=\"color:red\" style=\"color:blue\">s</span></p>",
+      "expected": "<p><a href=\"javascript:alert(1)\">l</a><img src=\"javascript:alert(2)\" /><span style=\"color:red\">s</span></p>",
+      "canary": true,
+      "allowed_diff": {
+        "expected7": "<p><a href=\"https://example.com\">l</a><img src=\"https://example.com/i.png\" /><span style=\"color: blue;\">s</span></p>",
+        "reason": "#75(GHSA-q742-qvgc-gc2f): 5 는 data-mce-href·data-mce-src 값을 href·src 로 살려 javascript: 가 남는다. 7 은 정화한다(올리는 이유 그 자체).",
+        "approved": true
+      }
+    },
+    {
+      "name": "mce-bogus",
+      "input": "<p>keep<br data-mce-bogus=\"1\"></p>",
+      "expected": "<p>keep</p>",
+      "canary": true
+    }
+  ],
+  "_excluded": {
+    "v75-noscript": "5.10.9 에서 편집기 안의 alert 로 페이지가 멈춘다(하네스 표에는 있음)",
+    "script-onerror": "script·onerror·javascript: 가 든 본문이라 5.10.9 에서는 편집기 안에서 alert 가 실행될 수 있어 실화면 시험을 멈출 수 있다(하네스 표에는 있음)",
+    "go-template-tracklink": "속성 안에 큰따옴표가 든 본문은 5.10.9 에서도 깨져 저장되며, 키 입력 뒤 모델 이벤트가 나오는 때와 안 나오는 때가 있어 실화면 시험이 흔들린다(하네스 표에는 있음)"
+  }
+}

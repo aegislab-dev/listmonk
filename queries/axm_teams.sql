@@ -137,6 +137,8 @@ FROM subscribers s WHERE s.id = ANY($1::INT[]);
 
 -- name: axm-query-subscribers-multi
 -- raw: true
+-- LST-105: the user's condition is in parentheses, so an OR in it stays inside this one condition
+-- and cannot get out of the list, status, search and cursor conditions above it.
 -- query-subscribers for more than one list ID (LST-42). The upstream query joins
 -- subscriber_lists, so a subscriber on two of the lists comes back twice. Here the same join
 -- and conditions only pick the IDs, and the rows are read once per subscriber. The join stays
@@ -152,7 +154,7 @@ SELECT subscribers.* FROM subscribers
         )
         WHERE (CARDINALITY($1) = 0 OR subscriber_lists.list_id = ANY($1::INT[]))
         AND (CASE WHEN $3 != '' THEN name ~* $3 OR email ~* $3 ELSE TRUE END)
-        AND %query%
+        AND (%query%)
     )
     ORDER BY %order% OFFSET $4 LIMIT (CASE WHEN $5 < 1 THEN NULL ELSE $5 END);
 
@@ -168,7 +170,7 @@ SELECT COUNT(DISTINCT subscribers.id) AS total FROM subscribers
     )
     WHERE (CARDINALITY($1) = 0 OR subscriber_lists.list_id = ANY($1::INT[]))
     AND (CASE WHEN $3 != '' THEN name ~* $3 OR email ~* $3 ELSE TRUE END)
-    AND %query%;
+    AND (%query%);
 
 -- name: axm-bounce-subscribers
 -- Team boundary on bounce records (LST-73). Who the bounces belong to: the bounces with the IDs $1
@@ -198,15 +200,21 @@ WHERE subscriber_id = ANY($1::INT[])
         OR ($2 = TRUE AND ($4::INT = 0 OR campaign_id = $4::INT) AND ($5::TEXT = '' OR source = $5::TEXT)));
 
 -- name: axm-bounced-among
--- Of the subscribers $1, those who still have a bounce record (a subscriber comes once per
--- bounce). The bounce rows are locked FOR UPDATE until the end of the transaction: clearing a
--- bounce does not lock the subscriber, so without this an administrator could delete the last
--- bounce between this look and the blocklist, and the person would be blocked with none.
-SELECT subscriber_id FROM bounces WHERE subscriber_id = ANY($1::INT[]) ORDER BY id FOR UPDATE;
+-- Of the subscribers $1, those who still have a bounce record inside the filter ($2 campaign id,
+-- 0 = any; $3 source, '' = any; a subscriber comes once per bounce). The bounce rows are locked
+-- FOR UPDATE until the end of the transaction: clearing a bounce does not lock the subscriber,
+-- so without this an administrator could delete the last bounce between this look and the
+-- blocklist, and the person would be blocked with none.
+SELECT subscriber_id FROM bounces
+WHERE subscriber_id = ANY($1::INT[])
+    AND ($2::INT = 0 OR campaign_id = $2::INT) AND ($3::TEXT = '' OR source = $3::TEXT)
+ORDER BY id FOR UPDATE;
 
 -- name: axm-bounced-subscribers
--- Everybody who has a bounce record (what "block everyone who bounced" reaches).
-SELECT DISTINCT subscriber_id FROM bounces;
+-- Everybody who has a bounce record inside the filter ($1 campaign id, 0 = any; $2 source,
+-- '' = any): what "block everyone who bounced" reaches.
+SELECT DISTINCT subscriber_id FROM bounces
+WHERE ($1::INT = 0 OR campaign_id = $1::INT) AND ($2::TEXT = '' OR source = $2::TEXT);
 
 -- name: axm-lock-subscribers
 -- Team boundary (LST-42). Takes the row locks of subscribers $1 for the rest of the
