@@ -280,3 +280,53 @@ func TestBulkAddBlockedWhileRunning(t *testing.T) {
 		}
 	}
 }
+
+// A big add while people of it keep being blocked by bounces (a campaign to the same people
+// does that all the time) must finish, and no block may reach the drawn list's source.
+func TestBulkAddUnderContinuousBounces(t *testing.T) {
+	for _, every := range []time.Duration{60 * time.Millisecond, 15 * time.Millisecond} {
+		t.Run(every.String(), func(t *testing.T) {
+			e := newDrawEnv(t)
+			src := e.list("S", "single")
+			e.db.MustExec(`INSERT INTO subscribers(uuid,email,name,status,attribs) SELECT gen_random_uuid(), 'b'||i||'@example.invalid','x','enabled','{}' FROM generate_series(1, 12000) i`)
+			e.db.MustExec(`INSERT INTO subscriber_lists(subscriber_id,list_id,status) SELECT id, $1, 'confirmed' FROM subscribers`, src)
+			g1, _, err := e.draw(src, count(6000))
+			if err != nil {
+				t.Fatal(err)
+			}
+			g2, _, err := e.draw(src, count(3000))
+			if err != nil {
+				t.Fatal(err)
+			}
+			victims := e.members(g1.ID)
+			stop := make(chan struct{})
+			stopped := make(chan int)
+			go func() {
+				n := 0
+				for i := 0; ; i++ {
+					select {
+					case <-stop:
+						stopped <- n
+						return
+					case <-time.After(every):
+					}
+					e.db.Exec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, victims[(i*37)%len(victims)])
+					n++
+				}
+			}()
+			err = e.c.AddSubscriptionsByQuery("", "", []int{src}, []int{g2.ID}, "confirmed", "")
+			close(stop)
+			blocks := <-stopped
+			if err != nil {
+				t.Fatalf("the add failed after %d blocks: %v", blocks, err)
+			}
+			if n := len(dbIDs(t, e.db, `SELECT subscriber_id FROM subscriber_lists WHERE status='unsubscribed'`)); n != 0 {
+				t.Fatalf("%d subscriptions were unsubscribed", n)
+			}
+			if n := len(e.members(g2.ID)); n < 9000 {
+				t.Fatalf("only %d people on the list", n)
+			}
+			t.Logf("%d blocks while adding", blocks)
+		})
+	}
+}
