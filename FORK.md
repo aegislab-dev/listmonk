@@ -57,12 +57,13 @@ upstream 태그도 `axm/v6.2`에 merge하지 않는다. 보안 패치만 하는 
 2026-12-04 이강주 결정: 보안 경고 #75(GHSA-q742-qvgc-gc2f, `data-mce-*` 속성을 통한 저장 XSS)를 고치려고 TinyMCE를 5.10.9에서 7.9.3으로 올린다. 메이저를 올리지 않는 위의 기준을 이 한 건에 한해 깬다. 근거는 LST-102 조사 보고서다. 5.x에는 고친 판이 없다(공개 npm의 5.10.9가 마지막 5.x). 위협 모델은 팀원이 쓴 캠페인 본문이 운영자의 편집기에서 실행되는 것이다.
 
 - 올린 것은 `tinymce` 한 줄(`^7.9.3`)이다. 다른 의존성은 올리지 않았고 `@tinymce/tinymce-vue`는 Vue 2용 마지막 판 3.x 그대로다.
-- 라이선스: TinyMCE 7은 GPL-2.0-or-later다. 편집기는 `license_key: 'gpl'`로 돌고, 배포물(이미지의 정적 파일)에 `license.md`, `notices.txt`, GPL 전문을 `/static/tinymce/licenses/`로 같이 싣는다(`frontend/public/static/tinymce/licenses/`, 단위 시험 `frontend/tests/tinymce-license.test.mjs`). 이 저장소는 AGPL-3.0이고 GPL-2.0 이상과 같이 배포한다.
+- 라이선스: TinyMCE 7은 GPL-2.0-or-later다. 편집기는 `license_key: 'gpl'`로 돌고, 배포물에 `tinymce-license.md`, `tinymce-notices.txt`(패키지 그대로), `GPL-2.0.txt`(golang 이미지의 `/usr/share/common-licenses/GPL-2`, sha256 `8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643`), `README.md`를 같이 싣는다. 소스는 `frontend/public/static/tinymce/licenses/`, 웹 경로는 `/admin/static/tinymce/licenses/`, 이미지 안은 `/listmonk/licenses/tinymce/`다. 판과 어긋나면 단위 시험 `frontend/tests/tinymce-license.test.mjs`가 이미지 빌드를 실패시킨다. 이 저장소는 AGPL-3.0이고 GPL-2.0 이상과 같이 배포한다.
 - 저장되는 본문을 5와 같게 두려고 7의 새 기본값을 고정했다(`element_format: 'xhtml'`, 표 속성은 HTML 속성, `paste_data_images: false`, `text_patterns: false`, `highlight_on_focus: false`). 7의 보안 기본값(`xss_sanitization`, `sandbox_iframes`, `convert_unsafe_embeds`)은 그대로 둔다.
 - 5와 달라지는 저장 모양은 `frontend/cypress/fixtures/richtext-roundtrip.json`의 `allowed_diff`에 이유와 함께 있다(승인 2026-12-05): 취소선이 `<s>`가 되는 것, embed·object가 sandbox iframe이 되는 것, #75 공격 속성이 정화되는 것, 공백이 `&nbsp;`로 바뀌는 것.
 - 기능 변화: 이미지를 골랐을 때 뜨던 자르기·뒤집기(imagetools)는 7에서 유료라 없어졌다. 툴바는 `toolbar_mode: 'wrap'`이다.
+- `tinymce-vue` 3.2.8이 `editor.setMode()`를 부르는데 7에는 없어서, `RichtextEditor.vue`가 `setMode`를 `editor.mode.set`으로 잇는 한 줄을 둔다(이 라이브러리를 올릴 때 지운다). 도움말 플러그인이 언어별 keynav 리소스를 서버에 요청하지 않도록 `LANGS`의 언어마다 번들에서 가져온다(es_419, it_IT는 es, it의 별칭).
 - 'Powered by Tiny' 표시는 `style.scss`로 숨긴다(자체 호스팅 GPL 사용자에게 표시는 의무가 아니다. 공식 attribution 문서).
-- 시험: `frontend/cypress/e2e/richtext-editor.cy.js`(열기, 본문 30종 왕복, 입력 후 저장, 미리보기, 링크 추적, 이미지 Embed, 소스·HTML 삽입, 표 속성, 읽기 전용).
+- 시험: `frontend/cypress/e2e/richtext-editor.cy.js`(열기, 본문 27종 왕복(`script-onerror`, `v75-noscript`, `go-template-tracklink`는 `_excluded`에 사유와 함께 뺐다), 입력 후 저장, 미리보기, 링크 추적, 이미지 Embed, 소스·HTML 삽입, 표 속성, 읽기 전용).
 - 다음에 TinyMCE를 올릴 때도 이 시험을 올리기 전 판에서 먼저 통과시키고, 올린 판에 그대로 돌린다. 운영 이미지 교체는 이 변경과 별도다.
 
 ### 의존성을 올릴 때

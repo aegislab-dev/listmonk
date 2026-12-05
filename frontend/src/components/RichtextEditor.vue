@@ -67,8 +67,21 @@ import 'tinymce/plugins/emoticons';
 import 'tinymce/plugins/emoticons/js/emojis';
 import 'tinymce/plugins/fullscreen';
 import 'tinymce/plugins/help';
-// The help window reads its keyboard-navigation text from this resource; TinyMCE 7 does not bundle it with the plugin.
+// The help plugin reads its keyboard-navigation text from a resource named after the editor language and, when it is
+// missing, requests a script from the server (the app has none: the answer is index.html and the page throws).
+// TinyMCE 7 does not bundle these with the plugin, so every language in LANGS below is imported (es_419 and it_IT have
+// no file of their own: they get an alias to es and it, right after the imports).
 import 'tinymce/plugins/help/js/i18n/keynav/en';
+import 'tinymce/plugins/help/js/i18n/keynav/cs';
+import 'tinymce/plugins/help/js/i18n/keynav/de';
+import 'tinymce/plugins/help/js/i18n/keynav/es';
+import 'tinymce/plugins/help/js/i18n/keynav/fr_FR';
+import 'tinymce/plugins/help/js/i18n/keynav/it';
+import 'tinymce/plugins/help/js/i18n/keynav/pl';
+import 'tinymce/plugins/help/js/i18n/keynav/pt_BR';
+import 'tinymce/plugins/help/js/i18n/keynav/pt_PT';
+import 'tinymce/plugins/help/js/i18n/keynav/ro';
+import 'tinymce/plugins/help/js/i18n/keynav/tr';
 import 'tinymce/plugins/image';
 import 'tinymce/plugins/link';
 import 'tinymce/plugins/lists';
@@ -83,6 +96,9 @@ import 'tinymce/themes/silver';
 import { colors, uris } from '../constants';
 import Media from '../views/Media.vue';
 import CodeEditor from './CodeEditor.vue';
+
+window.tinymce.Resource.add('tinymce.html-i18n.help-keynav.es_419', window.tinymce.Resource.get('tinymce.html-i18n.help-keynav.es'));
+window.tinymce.Resource.add('tinymce.html-i18n.help-keynav.it_IT', window.tinymce.Resource.get('tinymce.html-i18n.help-keynav.it'));
 
 // Map of listmonk language codes to corresponding TinyMCE language files.
 const LANGS = {

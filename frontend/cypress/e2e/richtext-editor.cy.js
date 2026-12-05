@@ -148,6 +148,23 @@ describe('Richtext editor (TinyMCE)', () => {
     expect(canaries.length).to.be.at.least(2);
   });
 
+  // The help plugin asks the server for a keyboard-navigation script when the editor language has none bundled; the
+  // server answers with index.html and the page throws. es -> es_419 and it -> it_IT are the two names that need an alias.
+  ['fr', 'es', 'it'].forEach((lang) => {
+    it(`opens in ${lang} without asking the server for help resources`, () => {
+      cy.intercept('GET', '/api/config', (req) => req.continue((res) => { res.body.data.lang = lang; })).as('cfg');
+      cy.intercept('GET', '**/plugins/help/**').as('helpReq');
+      create(`lang-${lang}`, '<p>Lang</p>').then((id) => {
+        open(id);
+        cy.get('@helpReq.all').should('have.length', 0);
+        cy.window().should((w) => {
+          expect(w.tinymce.get()[0].options.get('language'), 'editor language').to.not.equal('en');
+          expect(w.__log.filter((l) => /^uncaught/.test(l)), 'page errors').to.deep.equal([]);
+        });
+      });
+    });
+  });
+
   it('serves the GPL notices of the editor next to the admin static files', () => {
     ['tinymce-license.md', 'tinymce-notices.txt', 'GPL-2.0.txt', 'README.md'].forEach((f) => {
       cy.request(`/admin/static/tinymce/licenses/${f}`).then((r) => {
@@ -324,6 +341,10 @@ describe('Richtext editor (TinyMCE)', () => {
         readonly();
         noProblems();
         outHas('RO-104');
+        // Typing, Enter, Backspace and an editor command change nothing in a read-only editor.
+        cy.get('iframe.tox-edit-area__iframe').its('0.contentDocument.body').then((b) => cy.wrap(b).type('TYPED-104{enter}{backspace}', { force: true }));
+        editor().then((ed) => { ed.execCommand('mceInsertContent', false, 'CMD-104'); });
+        cy.window().should((w) => expect(w.tinymce.get()[0].getContent(), 'editor').to.equal('<p>RO-104</p>'));
       });
     });
 
