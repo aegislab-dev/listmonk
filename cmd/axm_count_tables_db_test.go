@@ -135,7 +135,9 @@ func bulkActions() []bulkAction {
 	}
 }
 
-func (e *countEnv) users() map[string]auth.User { return map[string]auth.User{"admin": e.adminU, "member": e.memberU} }
+func (e *countEnv) users() map[string]auth.User {
+	return map[string]auth.User{"admin": e.adminU, "member": e.memberU}
+}
 
 func (b bulkAction) reads(user string) int {
 	if user == "admin" {
