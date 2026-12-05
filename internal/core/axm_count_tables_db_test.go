@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jmoiron/sqlx"
+	sqlx "github.com/jmoiron/sqlx"
 	"github.com/knadh/listmonk/internal/i18n"
 	"github.com/lib/pq"
 )
@@ -32,20 +32,18 @@ func realI18n(t *testing.T) *i18n.I18n {
 	return i
 }
 
-// failExplainAt makes the n-th plan read (1 = the first) fail with a statement timeout, after it
-// has put its transaction into the aborted state: a COUNT that still ran would then answer
-// "current transaction is aborted". It returns a pointer to the number of plan reads so far.
+// failExplainAt makes the n-th table check (1 = the first) fail with a statement timeout. It returns
+// a pointer to the number of checks so far.
 func failExplainAt(t *testing.T, n int) *int {
 	t.Helper()
 	calls := 0
-	t.Cleanup(WrapExplainSubCount(func(orig ExplainSubCountFunc) ExplainSubCountFunc {
-		return func(tx *sqlx.Tx, stmt string, args ...any) (string, error) {
+	t.Cleanup(WrapCountTableCheck(func(orig CheckSubCountTablesFunc) CheckSubCountTablesFunc {
+		return func(c *Core, stmt string, args ...any) (error, error) {
 			calls++
 			if calls == n {
-				_, _ = tx.Exec("SELECT 1/0")
-				return "", &pq.Error{Code: "57014", Message: "canceling statement due to statement timeout"}
+				return nil, &pq.Error{Code: "57014", Message: "canceling statement due to statement timeout"}
 			}
-			return orig(tx, stmt, args...)
+			return orig(c, stmt, args...)
 		}
 	}))
 	return &calls
@@ -122,8 +120,7 @@ func TestCountCallersKeepPlanErrors(t *testing.T) {
 	wantHTTP(t, err, http.StatusInternalServerError, "could not determine data type of parameter $4")
 }
 
-// A COUNT whose plan check fails does not run: the check and the COUNT share a transaction, and
-// the check's failure ends the call with a 500.
+// A COUNT whose table check fails does not run: the check's failure ends the call with a 500.
 func TestCountCheckFailureStopsTheCount(t *testing.T) {
 	e := newBulkEnv(t)
 	e.c.i18n = realI18n(t)
@@ -147,9 +144,6 @@ func TestCountCheckFailureStopsTheCount(t *testing.T) {
 		calls := failExplainAt(t, 1)
 		err := f()
 		wantHTTP(t, err, http.StatusInternalServerError, "canceling statement")
-		if strings.Contains(err.Error(), "aborted") {
-			t.Errorf("%s: the COUNT ran after the failed check: %v", name, err)
-		}
 		if *calls != 1 {
 			t.Errorf("%s: %d plan reads, want 1", name, *calls)
 		}

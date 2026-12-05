@@ -88,20 +88,18 @@ func (e *teamsEnv) subAudits() int {
 	return n
 }
 
-// readPlans counts the plan reads of the subscriber COUNTs. With failAt > 0 the read with that
-// number fails with a statement timeout after its transaction has been put into the aborted
-// state: a COUNT that still ran would answer "current transaction is aborted".
+// readPlans counts the table checks of the subscriber COUNTs. With failAt > 0 the check with that
+// number fails with a statement timeout.
 func readPlans(t *testing.T, failAt int) *int {
 	t.Helper()
 	calls := 0
-	t.Cleanup(core.WrapExplainSubCount(func(orig core.ExplainSubCountFunc) core.ExplainSubCountFunc {
-		return func(tx *sqlx.Tx, stmt string, args ...any) (string, error) {
+	t.Cleanup(core.WrapCountTableCheck(func(orig core.CheckSubCountTablesFunc) core.CheckSubCountTablesFunc {
+		return func(c *core.Core, stmt string, args ...any) (error, error) {
 			calls++
 			if calls == failAt {
-				_, _ = tx.Exec("SELECT 1/0")
-				return "", &pq.Error{Code: "57014", Message: "canceling statement due to statement timeout"}
+				return nil, &pq.Error{Code: "57014", Message: "canceling statement due to statement timeout"}
 			}
-			return orig(tx, stmt, args...)
+			return orig(c, stmt, args...)
 		}
 	}))
 	return &calls
@@ -199,7 +197,7 @@ func TestBulkQueryPrecheckFailureRefusesWholeAction(t *testing.T) {
 			for n := 1; n <= act.reads(user); n++ {
 				calls := readPlans(t, n)
 				code, msg := e.reply(act.h(e.a), u, act.method, act.target, act.body(e, sqlAllowedCond))
-				if code != http.StatusInternalServerError || !strings.Contains(msg, "canceling statement") || strings.Contains(msg, "aborted") {
+				if code != http.StatusInternalServerError || !strings.Contains(msg, "canceling statement") {
 					t.Errorf("%s %s read %d: %d %q", user, act.name, n, code, msg)
 				}
 				if *calls != n {
@@ -284,7 +282,7 @@ func TestQueryAndExportKeepErrors(t *testing.T) {
 	// A plan read that fails ends them the same way, before the COUNT.
 	calls := readPlans(t, 1)
 	code, msg = e.reply(e.a.QuerySubscribers, e.adminU, "GET", fmt.Sprintf("/api/subscribers?query=%s&list_id=%d", "subscribers.id%20%3E%200", e.aList), "")
-	if code != http.StatusInternalServerError || !strings.Contains(msg, "canceling statement") || strings.Contains(msg, "aborted") || *calls != 1 {
+	if code != http.StatusInternalServerError || !strings.Contains(msg, "canceling statement") || *calls != 1 {
 		t.Errorf("screen with a failed plan read: %d %q (%d reads)", code, msg, *calls)
 	}
 }

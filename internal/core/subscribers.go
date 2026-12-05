@@ -657,19 +657,12 @@ func (c *Core) getSubscriberCountOpt(searchStr, queryExp, subStatus string, list
 	if len(listIDs) > 1 {
 		stmt = strings.ReplaceAll(c.q.AxmQuerySubscribersMultiCount, "%query%", queryExp)
 	}
-	// A NULL array makes the list condition false; the plan check below must see what the COUNT sees (LST-106).
+	// A NULL array makes the list condition false; the check must see what the COUNT sees (LST-106).
 	if listIDs == nil {
 		listIDs = []int{}
 	}
-	tx, err := c.db.BeginTxx(context.Background(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		c.log.Printf("error preparing subscriber query: %v", err)
-		return 0, echo.NewHTTPError(http.StatusBadRequest, c.i18n.Ts("subscribers.errorPreparingQuery", "error", pqErrMsg(err)))
-	}
-	defer tx.Rollback()
-
-	// LST-106: check the tables of the COUNT in the same transaction before it runs. It fails closed.
-	refused, planErr := c.checkCountTables(tx, stmt, pq.Array(listIDs), subStatus, searchStr)
+	// LST-106: check the tables of the COUNT before it runs. It fails closed: only a clean check lets the COUNT run.
+	refused, planErr := checkSubCountTables(c, stmt, pq.Array(listIDs), subStatus, searchStr)
 	if planErr != nil {
 		return 0, echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("globals.messages.errorFetching", "name", "{globals.terms.subscribers}", "error", pqErrMsg(planErr)))
@@ -679,6 +672,12 @@ func (c *Core) getSubscriberCountOpt(searchStr, queryExp, subStatus string, list
 		return 0, echo.NewHTTPError(http.StatusBadRequest,
 			c.i18n.Ts("subscribers.errorPreparingQuery", "error", refused.Error()))
 	}
+	tx, err := c.db.BeginTxx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		c.log.Printf("error preparing subscriber query: %v", err)
+		return 0, echo.NewHTTPError(http.StatusBadRequest, c.i18n.Ts("subscribers.errorPreparingQuery", "error", pqErrMsg(err)))
+	}
+	defer tx.Rollback()
 
 	// Execute the readonly query and get the count of results.
 	total := 0

@@ -2,47 +2,35 @@ package core
 
 import (
 	"fmt"
-
-	"github.com/jmoiron/sqlx"
+	"strings"
 )
 
-// explainSubCount reads the plan of a subscriber COUNT inside the COUNT's own transaction.
-// A variable so that a test can make the check fail on its own (LST-106).
-var explainSubCount = func(tx *sqlx.Tx, stmt string, args ...any) (string, error) {
-	var plan string
-	err := tx.QueryRow("EXPLAIN (FORMAT JSON) "+stmt, args...).Scan(&plan)
-	return plan, err
-}
-
-// ExplainSubCountFunc reads the plan of a subscriber COUNT.
-type ExplainSubCountFunc = func(tx *sqlx.Tx, stmt string, args ...any) (string, error)
-
-// WrapExplainSubCount lets a test wrap the plan reader (to count its calls or make it fail) and
-// returns what puts the original back. Tests only: nothing in the program calls it.
-func WrapExplainSubCount(wrap func(orig ExplainSubCountFunc) ExplainSubCountFunc) (restore func()) {
-	orig := explainSubCount
-	explainSubCount = wrap(orig)
-	return func() { explainSubCount = orig }
-}
-
-// checkCountTables checks the plan of a subscriber COUNT before it runs, in the same read-only
-// transaction (LST-106). It fails closed: the COUNT may run only when both results are nil.
+// checkSubCountTables checks the tables of a subscriber COUNT before it runs (LST-106), with the
+// check the screen and the export use for their own statements (validateQueryTables), so that no
+// second place reads the plan of a user's condition. It fails closed: the COUNT may run only
+// when both results are nil.
 // refused: a table outside allowedSubQueryTables, or a plan that could not be read.
 // planErr: the EXPLAIN itself failed (answered as a failed COUNT is).
 // This is a table check, not a team check: the allowed tables include subscriber_lists and lists.
-func (c *Core) checkCountTables(tx *sqlx.Tx, stmt string, args ...any) (refused, planErr error) {
-	plan, err := explainSubCount(tx, stmt, args...)
-	if err != nil {
-		return nil, err
+// A variable so that a test can make the check fail on its own.
+var checkSubCountTables = func(c *Core, stmt string, args ...any) (refused, planErr error) {
+	err := validateQueryTables(c.db, stmt, allowedSubQueryTables, args...)
+	if err == nil {
+		return nil, nil
 	}
-	tables, err := getTablesFromQueryPlan(plan)
-	if err != nil {
-		return fmt.Errorf("error getting tables from query: %v", err), nil
+	if msg := err.Error(); strings.HasPrefix(msg, "table '") || strings.HasPrefix(msg, "error getting tables from query") {
+		return fmt.Errorf("%s", msg), nil
 	}
-	for _, table := range tables {
-		if _, ok := allowedSubQueryTables[table]; !ok {
-			return fmt.Errorf("table '%s' is not allowed", table), nil
-		}
-	}
-	return nil, nil
+	return nil, err
+}
+
+// CheckSubCountTablesFunc is the type of the COUNT's table check.
+type CheckSubCountTablesFunc = func(c *Core, stmt string, args ...any) (refused, planErr error)
+
+// WrapCountTableCheck lets a test wrap the check (to count its calls or make it fail) and returns
+// what puts the original back. Tests only: nothing in the program calls it.
+func WrapCountTableCheck(wrap func(orig CheckSubCountTablesFunc) CheckSubCountTablesFunc) (restore func()) {
+	orig := checkSubCountTables
+	checkSubCountTables = wrap(orig)
+	return func() { checkSubCountTables = orig }
 }
