@@ -628,12 +628,9 @@ func (c *Core) getSubscriberCount(searchStr, queryExp, subStatus string, listIDs
 // getSubscriberCountOpt counts the subscribers. With strictCache, a count taken from the cached
 // totals fails when the cache cannot be refreshed (LST-106): a bulk action must not count with
 // numbers it knows are old. The screen and the export keep going with the old totals, as upstream.
+// The callers (QuerySubscribers, ExportSubscribers, CountSubscribersMatching) have resolved the
+// dynamic lists already and pass the result, so it is not resolved a second time here (LST-111).
 func (c *Core) getSubscriberCountOpt(searchStr, queryExp, subStatus string, listIDs []int, strictCache bool) (int, error) {
-	var resolveErr error
-	listIDs, queryExp, resolveErr = c.resolveDynamicListQuery(listIDs, subStatus, queryExp)
-	if resolveErr != nil {
-		return 0, resolveErr
-	}
 	// If there's no condition, it's a "get all" call which can probably be optionally pulled from cache.
 	if queryExp == "" {
 		if err := c.refreshCache(matListSubStats, false); err != nil && strictCache {

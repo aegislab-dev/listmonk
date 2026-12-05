@@ -169,7 +169,8 @@ func TestBulkQueryPrecheckRefusesForbiddenTable(t *testing.T) {
 }
 
 // A condition that only the COUNT cannot run (its statement has fewer parameters than the
-// condition names) refuses the whole action, for every action and both users.
+// condition names) refuses the whole action, for every action and both users. The writer's
+// mistake is a 400 (LST-111); it was a 500 before.
 func TestBulkQueryPrecheckRefusesUncountableCondition(t *testing.T) {
 	e := newCountEnv(t)
 	before := e.state()
@@ -177,7 +178,7 @@ func TestBulkQueryPrecheckRefusesUncountableCondition(t *testing.T) {
 		for _, act := range bulkActions() {
 			code, msg := e.reply(act.h(e.a), u, act.method, act.target, act.body(e, "subscribers.email >= $4"))
 			t.Logf("%s %s: %d %s", user, act.name, code, msg)
-			if code != http.StatusInternalServerError {
+			if code != http.StatusBadRequest {
 				t.Errorf("%s %s: %d %q", user, act.name, code, msg)
 			}
 			if e.state() != before || e.subAudits() != 0 {
@@ -273,12 +274,12 @@ func TestQueryAndExportKeepErrors(t *testing.T) {
 	e := newCountEnv(t)
 	code, msg := e.reply(e.a.QuerySubscribers, e.adminU, "GET", fmt.Sprintf("/api/subscribers?query=subscribers.id%%20%%3E%%3D%%20%%244&list_id=%d", e.aList), "")
 	t.Logf("screen: %d %s", code, msg)
-	if code != http.StatusInternalServerError || !strings.Contains(msg, "got 3 parameters but the statement requires 4") {
+	if code != http.StatusBadRequest || !strings.Contains(msg, "got 3 parameters but the statement requires 4") {
 		t.Errorf("screen: %d %q", code, msg)
 	}
 	code, msg = e.reply(e.a.ExportSubscribers, e.adminU, "GET", fmt.Sprintf("/api/subscribers/export?query=subscribers.id%%20%%3E%%3D%%20%%246&list_id=%d", e.aList), "")
 	t.Logf("export: %d %s", code, msg)
-	if code != http.StatusInternalServerError || !strings.Contains(msg, "could not determine data type of parameter $4") {
+	if code != http.StatusBadRequest || !strings.Contains(msg, "could not determine data type of parameter $4") {
 		t.Errorf("export: %d %q", code, msg)
 	}
 	// A plan read that fails ends them the same way, before the COUNT.

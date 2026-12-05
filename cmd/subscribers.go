@@ -363,14 +363,6 @@ func (a *App) UpdateSubscriber(c echo.Context) error {
 		return err
 	}
 
-	// Get the user's permitted lists to pass to the update query so that lists on the subscribers
-	// to which they don't have permissions are preserved/left as-is when deleteLists=true.
-	allPerm, permittedLists := user.GetPermittedLists(auth.PermTypeManage)
-	if allPerm {
-		permittedLists = []int{}
-	}
-	_ = permittedLists
-
 	wasBlocked := a.isBlocklisted(id, req.Status)
 	// The save follows the team boundary: see updateSub.
 	out, err := a.updateSub(user, id, req.Subscriber, listIDs, req.PreconfirmSubs, true)
@@ -452,12 +444,6 @@ func (a *App) PatchSubscriber(c echo.Context) error {
 		}
 	}
 
-	allPerm, permittedLists := user.GetPermittedLists(auth.PermTypeManage)
-	if allPerm {
-		permittedLists = []int{}
-	}
-	_ = permittedLists
-
 	// The save follows the team boundary: see updateSub.
 	out, err := a.updateSub(user, id, req.Subscriber, listIDs, req.PreconfirmSubs, overwriteSubs)
 	if err != nil {
@@ -473,6 +459,8 @@ func (a *App) PatchSubscriber(c echo.Context) error {
 }
 
 // SubscriberSendOptin sends an optin confirmation e-mail to a subscriber.
+// A user who may not manage all lists sends it for the lists they manage only (LST-111): the
+// e-mail's confirm link carries every list it names, so a list of another team must not be in it.
 func (a *App) SubscriberSendOptin(c echo.Context) error {
 	user := auth.GetUser(c)
 
@@ -482,13 +470,30 @@ func (a *App) SubscriberSendOptin(c echo.Context) error {
 		return err
 	}
 
+	// nil means every list of the subscriber, and only a user who manages all lists may send that.
+	// An empty list means the same to the hook, so a user with no list to manage is refused here.
+	var listIDs []int
+	if all, manage := user.GetPermittedLists(auth.PermTypeManage); !all {
+		if len(manage) == 0 {
+			return echo.NewHTTPError(http.StatusForbidden, a.i18n.Ts("globals.messages.permissionDenied", "name", fmt.Sprintf("subscriber: %d", id)))
+		}
+		res, err := a.core.HasSubscriberLists([]int{id}, manage)
+		if err != nil {
+			return err
+		}
+		if !res[id] {
+			return echo.NewHTTPError(http.StatusForbidden, a.i18n.Ts("globals.messages.permissionDenied", "name", fmt.Sprintf("subscriber: %d", id)))
+		}
+		listIDs = manage
+	}
+
 	out, err := a.core.GetSubscriber(id, "", "")
 	if err != nil {
 		return err
 	}
 
 	// Trigger the opt-in confirmation e-mail hook.
-	if _, err := a.fnOptinNotify(out, nil); err != nil {
+	if _, err := a.fnOptinNotify(out, listIDs); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, a.i18n.T("subscribers.errorSendingOptin"))
 	}
 
