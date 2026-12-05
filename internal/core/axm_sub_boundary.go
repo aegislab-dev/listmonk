@@ -174,8 +174,17 @@ func (c *Core) UpdateSubscriberBounded(id int, sub models.Subscriber, listIDs []
 		return models.Subscriber{}, nil, err
 	}
 	if !preconfirm && c.consts.SendOptinConfirmation {
-		// Send a confirmation e-mail (if there are any double opt-in lists).
-		_, _ = c.h.SendOptinConfirmation(out, listIDs)
+		// Send a confirmation e-mail (if there are any double opt-in lists). An empty list means
+		// every list of the subscriber to the hook, and the confirm link carries all of them, so
+		// it is never passed on: with no list in the request the lists the user manages stand in,
+		// and with none of those nothing is sent (LST-111).
+		optinIDs := listIDs
+		if len(optinIDs) == 0 {
+			optinIDs = manageListIDs
+		}
+		if len(optinIDs) > 0 {
+			_, _ = c.h.SendOptinConfirmation(out, optinIDs)
+		}
 	}
 	return out, nil, nil
 }
