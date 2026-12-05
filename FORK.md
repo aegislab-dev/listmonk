@@ -570,6 +570,8 @@ API는 `POST /api/campaigns/:id/reaction-list/preview`와 `POST /api/campaigns/:
 
 ## 팀 태그와 팀 역할, 전사 수신거부 (LST-24)
 
+> 팀별 SES 테넌트 헤더는 발송 엔진·메신저를 바꾼다. 아래 「발송 엔진·캠페인 코드를 바꾸지 않았다」는 이 절(LST-24)의 범위이고, LST-108 은 「팀별 SES 테넌트 헤더 (LST-108)」 절을 본다.
+
 리스트를 팀별로 나누고, 팀원은 자기 팀 리스트만 보고 쓰게 한다. 발송 엔진·캠페인 코드·쿼리, upstream의 권한 판정 코드와 `roles.sql`·`users.sql`·`lists.sql`·`subscribers.sql`의 기존 쿼리는 바꾸지 않았다. 마이그레이션은 **`v6.2.1-axm.8`**(팀)과 **`v6.2.1-axm.9`**(차단 주소 기록)이다. 둘은 따로 배포·되돌릴 수 있다.
 
 ### 팀 = 팀 태그 + 리스트 역할
@@ -1820,3 +1822,50 @@ audit_error                     감사 기록을 못 읽었을 때만 `audit_que
 
 ### 검증
 `cmd/axm_import_status_test.go`(`outcome` 판정·감사 행 읽기, DB 없음), `cmd/axm_import_status_db_test.go`(권한 — 라우트 표를 읽어 조회 전용 권한이 status 외 6개 라우트에서 403, 실제 가져오기 뒤 `finished`, 진행·중지, 깨진 ZIP·CSV 끝 행 한 개, 종료 때 `interrupted` 한 개, 끝 행 없음·`started_before_boot`, 감사 읽기 실패 시 200, 응답에 파일·리스트 이름·주소 없음), `internal/subimporter/axm_status_time_test.go`.
+
+## 팀별 SES 테넌트 헤더 (LST-108)
+
+팀 캠페인을 보낼 때 `X-SES-TENANT: <발송자 팀의 테넌트>` 를 자동으로 붙인다. SES 계정 하나를 팀 여럿이 쓸 때 팀마다 평판·정지를 따로 두려는 것이다. 발송 엔진·메신저를 고치는 기능이고 「보안·결함 패치만」 원칙의 예외다(이강주 결정 2026-12-05, 범위는 이 절의 기능 하나). 마이그레이션은 **`v6.2.1-axm.27`** 이다.
+
+### 규칙
+- **테넌트는 캠페인을 시작·재개·예약한 사람의 팀 것이다.** 리스트의 팀 태그가 아니다. 같은 리스트 둘을 두 팀이 각각 보내면 이름이 다르다. 팀의 테넌트는 팀 역할 행(`roles.axm_ses_tenant`, NULL 가능, `^[A-Za-z0-9_-]{1,64}$`)에 둔다. 같은 이름을 여러 팀이 써도 된다.
+- **규칙 A (이름 정하기)**: `core.SESTenantFor(campID, userID)` 하나. 입력은 SQL `axm-ses-tenant-inputs` 하나가 한 번에 읽는다. 확인 창, 상태 변경(같은 트랜잭션, 행 잠금 뒤), 시험 발송이 모두 이 함수만 부른다. 순서: 메신저가 `email`/`email-*` 가 아니면 `not_email` → 스위치 꺼짐이면 `off` → running·scheduled 면 저장된 스냅숏 → draft 또는 기록 없는 paused 면 사용자의 팀, 기록 있는 paused 면 기록된 팀 → 팀 테넌트가 있으면 `team`, 팀 테넌트가 비면 기본값(`default_empty_team`), 팀이 없으면 기본값(`default_no_team`), 기본값도 없으면 `none`(헤더 없음, 확인 창에 경고).
+- **스냅숏**: 표 `axm_campaign_ses_tenants`(캠페인당 한 행). draft·paused 가 running·scheduled 로 바뀔 때만 `UpdateCampaignStatus` 트랜잭션 안에서 쓴다(`core.confirmSESTenant`). 발송은 이 스냅숏만 읽는다. 팀 테넌트나 사용자 팀이 나중에 바뀌어도 이미 확정한 캠페인은 안 바뀌고, 재개·재예약할 때 다시 확정한다. 확인 창이 보여 준 이름(`ses_tenant`)과 확정 시점 이름이 다르면 409 `campaigns.sesTenantChanged` 이고 화면은 다시 읽어 보여 준다. 사용자 없는 내부 호출(userID 0)은 기록하지 않는다.
+- **규칙 B (붙이기)**: 작업자가 메시지를 `Push` 에 넘기기 **직전**에 `Manager.sesTenantFor` 로 정한다. 스냅숏이 비어 있지 않고, 스위치가 켜져 있고, 스위치를 마지막으로 읽은 지 10초가 안 됐을 때만 붙인다. 모든 인스턴스가 발송 잠금과 상관없이 2초마다 DB 의 스위치를 읽는다. 10초 넘게 못 읽으면 꺼진 것으로 보고(**fail-closed**) 로그를 남긴다. 확인 창·시험 발송 핸들러는 DB 에서 읽은 값으로 그 프로세스의 캐시를 즉시 갱신한다. 그래서 끈 뒤에 새로 인계되는 메일(캠페인·시험 모두, 다중 인스턴스 포함)에는 헤더가 안 붙는다. 이미 메신저에 넘긴 메일은 예외다.
+- **메신저(`internal/messenger/email/axm_ses_tenant.go` `axmBuildHeaders`)**: 서버 헤더(단, `X-Ses-Tenant` 는 뺀다) → 메시지 헤더(캠페인 메시지는 `X-Ses-Tenant`·`X-Ses-Configuration-Set` 을 건너뛴다) → 헤더 이름이 RFC 5322 field-name 이 아니거나 값에 CR/LF 가 있으면 버린다(한 번만 로그) → 마지막에 `m.AxmSESTenant` 를 `Set`(형식이 맞을 때만). 즉 사용자 헤더가 테넌트를 덮거나 두 줄로 만들 수 없다. 스위치와 상관없이 늘 동작한다.
+- **트랜잭션 API(`/api/tx`)와 시스템 메일은 테넌트를 붙이지 않는다.** 호출자가 `headers` 로 직접 넣은 `X-SES-TENANT`·`X-SES-CONFIGURATION-SET` 은 지금처럼 그대로 나간다(공개 기능). 스위치는 이 기능이 붙이는 헤더만 끈다.
+- **막는 것**: 캠페인 헤더에 `X-SES-TENANT`·`X-SES-CONFIGURATION-SET`·이름이 field-name 이 아닌 것·값에 CR/LF 가 있는 것은 저장할 때 400(`campaigns.headerNotAllowed`)이고, SQL 로 넣은 것은 시작·예약할 때 400, 확인 창에는 `header.refused` 차단이다. SMTP 서버 헤더의 `X-SES-TENANT` 는 설정 저장이 400(`settings.smtp.sesTenantHeader`)이다.
+
+### 스위치와 기본값 (전용 API)
+- `GET`/`PUT /api/settings-ses-tenant`(`settings:get`/`settings:manage`). 키 `axm.ses_tenant_enabled`(기본 false)·`axm.ses_tenant_default`(기본 빈 문자열)는 `models.Settings` 에 없어서 일반 설정 저장으로 덮어쓸 수 없고, `PUT /api/settings/:key` 로 보내면 400(`settings.useSesTenantAPI`)이다. 화면은 설정 → SMTP 아래 자체 저장 버튼이 있는 별도 블록(`SesTenantSettings.vue`)이다.
+- **끄기**(`enabled=false`, 기본값 그대로)는 `revision` 없이 늘 적용된다(비상 끄기는 실패하면 안 된다). 켜기·기본값 변경은 `revision`(두 행 `updated_at` 중 큰 값)이 지금과 같을 때만 적용하고 아니면 409(`settings.sesTenantChanged`)다. 두 행을 `FOR UPDATE` 로 잠그고 한 트랜잭션에서 쓴다. 감사 기록 `settings.update` 에 바뀐 키가 남는다.
+
+### 발송 엔진 변경 위치 (upstream 을 따라갈 때 볼 곳)
+- `internal/manager/manager.go`: 작업자에서 `Push` 앞 한 줄(`out.AxmSESTenant = m.sesTenantFor(msg.Campaign)`), `Run()` 첫머리의 `refreshSESTenant`+`watchSESTenant`, 설정 `SESTenantRefresh`·`SESTenantFresh`, 실패 로그의 테넌트. `pipe.go`: 자동 일시정지 로그의 테넌트. 나머지는 새 파일 `internal/manager/axm_ses_tenant.go`.
+- `internal/messenger/email/email.go`: 헤더 병합 한 줄이 `axmBuildHeaders` 호출로 바뀌었다(`net/textproto` import 제거).
+- `cmd/manager_store.go`: `NextCampaigns` 가 스냅숏을 `Campaign.AxmSESTenant`(`db:"-"`)에 채운다. 읽기에 실패하면 `nil, err`(테넌트 없이 보내지 않는다).
+- `internal/core/campaigns.go`: `UpdateCampaignStatus` 는 `UpdateCampaignStatusBy(…, starterID, seenTenant)` 의 얇은 껍데기가 됐고, 상태 UPDATE 앞에서 `confirmSESTenant` 를 부른다. `cmd/campaigns.go`: 상태 PUT 이 `ses_tenant` 를 받고, 시험 발송이 `SESTenantFor` 를 부르고, 헤더를 검사한다.
+- 새 파일: `internal/core/axm_ses_tenant.go`, `cmd/axm_ses_tenant.go`, `queries/axm_ses_tenant.sql`, `internal/migrations/v6.2.1-axm.27.go`, `frontend/src/components/SesTenantSettings.vue`. 팀 API(`ses_tenant` 칸)·확인 창(`ses_tenant` 줄)·팀 화면(「SES 테넌트」 칸·열)도 함께 바뀌었다.
+
+### 마이그레이션 .27
+`roles.axm_ses_tenant VARCHAR(64) NULL`, 표 `axm_campaign_ses_tenants`(`campaign_id` PK→`campaigns` CASCADE, 팀·확정한 사용자·시각, `tenant`, `tenant_source`), 설정 두 행(`ON CONFLICT DO NOTHING`). `schema.sql` 에 같은 블록이 있고(「Keep this block identical」 주석) 설치 DROP 목록에 표가 있다. CI `upgrade` 잡이 칸 수와 두 설정 행을 단언한다.
+
+### 운영 반영 때
+- 이미지를 올려도 스위치는 꺼져 있다(헤더 없음, 지금과 같다). 순서: SES 에 테넌트를 만들고 팀 화면에서 팀별 이름을 넣고 → 설정 → SMTP 에서 켠다.
+- **스위치를 켜기 전에 이미 running·scheduled 인 캠페인은 스냅숏이 없어 계정 단위로 나간다.** 예약해 둔 것은 다시 예약해야 테넌트가 붙는다.
+- 확인용 SQL: `SELECT id, name FROM campaigns WHERE headers::text ILIKE '%ses-tenant%' OR headers::text ILIKE '%ses-configuration-set%'`(있으면 시작·예약이 거절된다).
+- 이 이미지는 SES 에 쓰기를 하지 않는다. 테넌트 생성·정지 해제는 SES 쪽 일이다.
+
+### 복구
+- **헤더를 멈추려면 스위치를 끈다**(설정 → SMTP → 「지금 끄기」, `revision` 불필요). 모든 인스턴스가 2초 안에(최대 10초) 헤더를 뗀다.
+- 테넌트가 정지되면 SES 거절이 쌓여 자동 일시정지(`pipe.go`)가 걸린다. SES 에서 테넌트를 재개한 뒤 캠페인을 재개한다. 급하면 스위치를 끄고 재개한다(재개가 스냅숏을 NULL 로 다시 확정한다). 다시 보내는 범위는 LST-20 규칙(맨 끝에 연달아 실패한 수신자만 다시 시도)이다.
+- 이전 이미지로 되돌릴 때는 새 칸·표가 그대로 남아도 해가 없다(옛 코드는 읽지 않는다). 지우려면: `DROP TABLE axm_campaign_ses_tenants; ALTER TABLE roles DROP COLUMN axm_ses_tenant; DELETE FROM settings WHERE key IN ('axm.ses_tenant_enabled','axm.ses_tenant_default');` 과 `migrations` 설정의 마지막 항목 `v6.2.1-axm.27` 제거(참고용, 서두르지 않는다).
+
+### 한계
+- 스위치를 다시 켜도 꺼진 동안 확정한 캠페인의 스냅숏은 NULL 이다(다음 재개·재예약 때부터 붙는다). 확인하지 않은 테넌트로 나가지 않게 하려는 것이다.
+- 팀 테넌트를 바꿔도 이미 시작·예약한 캠페인은 안 바뀐다. 재시작·재예약해야 한다.
+- 팀원이 아닌 사용자(관리자 등)는 기본값을 쓰고, 기본값이 없으면 헤더 없이 나간다(확인 창에 경고).
+- 시험 발송은 시험을 보낸 사용자의 팀 규칙을 쓴다.
+
+### 검증
+`internal/messenger/email/axm_ses_tenant_test.go`(가짜 SMTP: 사용자 헤더·서버 헤더로 테넌트를 못 바꿈, 형식 불량 거절), `cmd/axm_ses_tenant_db_test.go`(규칙 A 표, 스냅숏, 409, 팀·헤더 API, 전용 설정 API, 끄기가 대기 중인 메시지에 닿음, 읽기 실패 시 끈 것으로 봄, 실제 SMTP 까지), `frontend/cypress/e2e/ses-tenant.cy.js`(팀 화면·설정 블록·확인 창·받은 편지함의 헤더).

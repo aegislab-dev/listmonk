@@ -279,6 +279,15 @@ func (c *Core) updateCampaignErr(err error) error {
 // nothing is changed and the error is a 409. pastShown: the confirmation said that the send
 // time has passed; when it did not and the time has come, the error is a 412.
 func (c *Core) UpdateCampaignStatus(id int, status string, from string, seenAt string, pastShown bool) (models.Campaign, error) {
+	return c.UpdateCampaignStatusBy(id, status, from, seenAt, pastShown, 0, nil)
+}
+
+// UpdateCampaignStatusBy is UpdateCampaignStatus made by user starterID (AXM, LST-108). When the
+// change starts or schedules the campaign it records the user's team and the SES tenant that goes
+// with it, in the same transaction; seenTenant is the tenant the confirmation showed ("" = none, nil
+// = the caller saw none) and a different one is a 409. With starterID 0 (the server itself) nothing
+// is recorded.
+func (c *Core) UpdateCampaignStatusBy(id int, status string, from string, seenAt string, pastShown bool, starterID int, seenTenant *string) (models.Campaign, error) {
 	// AXM (LST-48): the campaign is locked and compared with what the confirmation showed
 	// before anything else is judged, so a campaign changed in the meantime is a 409 and not
 	// whatever its new state would be refused with. Everything until the commit reads on the
@@ -334,6 +343,12 @@ func (c *Core) UpdateCampaignStatus(id int, status string, from string, seenAt s
 		return models.Campaign{}, err
 	}
 	if err := c.checkStatusAudience(tx, cm, status); err != nil {
+		return models.Campaign{}, err
+	}
+
+	// AXM (LST-108): the team and the tenant that the mail goes out with are settled here, under the
+	// campaign's lock and in this transaction, by the same rule as the confirmation.
+	if err := c.confirmSESTenant(tx, cm.ID, cm.Status, status, starterID, seenTenant); err != nil {
 		return models.Campaign{}, err
 	}
 

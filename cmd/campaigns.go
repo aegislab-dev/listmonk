@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/knadh/listmonk/internal/auth"
+	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/notifs"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v4"
@@ -508,6 +509,9 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 		UpdatedAt string `json:"updated_at"`
 		// SendAtPassed: the confirmation said that the send time has passed (LST-48).
 		SendAtPassed bool `json:"send_at_passed"`
+		// SESTenant (AXM, LST-108) is the tenant the confirmation showed ("" = none). Absent (nil)
+		// when the caller did not see one: the API, and the start that skips the check.
+		SESTenant *string `json:"ses_tenant"`
 	}{}
 	if err := c.Bind(&req); err != nil {
 		return err
@@ -548,8 +552,21 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 			}
 		}
 	}
+	// AXM (LST-108): a stored header that the tenant feature owns (written before it, or not through
+	// the API) stops a start or a schedule, as it stops a save.
+	if req.Status == models.CampaignStatusRunning || req.Status == models.CampaignStatusScheduled {
+		camp, err := a.core.GetCampaign(id, "", "")
+		if err != nil {
+			return err
+		}
+		if camp.Status == models.CampaignStatusDraft || camp.Status == models.CampaignStatusPaused {
+			if name := badCampaignHeader(camp.Headers); name != "" {
+				return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("campaigns.headerNotAllowed", "name", name))
+			}
+		}
+	}
 	// Update the campaign status in the DB.
-	out, err := a.core.UpdateCampaignStatus(id, req.Status, from, req.UpdatedAt, req.SendAtPassed)
+	out, err := a.core.UpdateCampaignStatusBy(id, req.Status, from, req.UpdatedAt, req.SendAtPassed, auth.GetUser(c).ID, req.SESTenant)
 	if err != nil {
 		return err
 	}
@@ -781,6 +798,18 @@ func (a *App) TestCampaign(c echo.Context) error {
 	camp.ReplyTo = req.ReplyTo
 	if len(a.cfg.SenderDomains) > 0 {
 		camp.FromEmail = resolveFrom(auth.GetUser(c), a.cfg.DefaultFrom, a.cfg.FromEmail, a.cfg.SenderDomains)
+	}
+	// AXM (LST-108): the test goes out with the tenant the same rule gives the user who tests it, and
+	// this process reads the switch from the database now. Whether the tenant is attached is decided
+	// by the worker when it hands the message over.
+	tenant, err := a.core.SESTenantFor(id, auth.GetUser(c).ID)
+	if err != nil {
+		a.testLimiter.giveBack(auth.GetUser(c).ID, slot, len(recips))
+		return err
+	}
+	a.manager.SetSESTenantEnabled(tenant.Enabled)
+	if core.IsEmailMessenger(req.Messenger) {
+		camp.AxmSESTenant = tenant.Name
 	}
 	camp.Body = req.Body
 	camp.AltBody = req.AltBody
@@ -1038,6 +1067,11 @@ func (a *App) validateCampaignFields(c campReq, user auth.User) (campReq, error)
 
 	if len(c.Headers) == 0 {
 		c.Headers = make([]map[string]string, 0)
+	}
+
+	// AXM (LST-108): a header the tenant feature owns, or one that cannot be a header, is refused.
+	if name := badCampaignHeader(c.Headers); name != "" {
+		return c, errors.New(a.i18n.Ts("campaigns.headerNotAllowed", "name", name))
 	}
 
 	// Validate and initialize attribs.

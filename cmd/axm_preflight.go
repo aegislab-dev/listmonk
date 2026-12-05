@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/knadh/listmonk/internal/auth"
+	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/manager"
 	"github.com/knadh/listmonk/internal/messenger/email"
 	"github.com/knadh/listmonk/models"
@@ -84,11 +85,23 @@ type preflightResponse struct {
 	// browser clock that may be behind (LST-48 review).
 	Now time.Time `json:"now"`
 
+	// SESTenant (AXM, LST-108) is the tenant that this campaign's mail goes out with when the user
+	// who opens the window sends it (or the tenant it was confirmed with, once it is running or
+	// scheduled); name is empty when there is none.
+	SESTenant sesTenantView `json:"ses_tenant"`
+
 	Checks []models.PreflightCheck `json:"checks"`
 	// Tracking is the tracking check of the saved campaign (LST-44); null with a
 	// TrackingError when the body cannot be rendered.
 	Tracking      *manager.TrackingReport `json:"tracking"`
 	TrackingError string                  `json:"tracking_error,omitempty"`
+}
+
+// sesTenantView is the tenant line of the window.
+type sesTenantView struct {
+	Name     string `json:"name"`
+	Source   string `json:"source"`
+	TeamName string `json:"team_name"`
 }
 
 // recentFacts is what the window says about the campaign's recent-send rule: whether it is on, its
@@ -143,6 +156,11 @@ type preflightFacts struct {
 	// FromRefused: the status change will refuse the draft's From (LST-45: a placeholder, or
 	// not on the team's From list, or a From header while there is a list), with the reason.
 	FromRefused string
+	// HeaderRefused (LST-108): a header of the campaign that the status change refuses (one the
+	// tenant feature owns, or one that cannot be a header), with the message.
+	HeaderRefused string
+	// SESTenantNone: the switch is on and the mail goes out for the account (no tenant).
+	SESTenantNone bool
 
 	RecentEnabled        bool
 	RecentLocked         bool
@@ -246,6 +264,14 @@ func preflightChecks(f preflightFacts) []models.PreflightCheck {
 	// The status change refuses such a draft (LST-45): the window does not offer to send it.
 	if f.FromRefused != "" {
 		add("from.refused", models.PreflightBlock, map[string]any{"message": f.FromRefused})
+	}
+
+	if f.HeaderRefused != "" {
+		add("header.refused", models.PreflightBlock, map[string]any{"message": f.HeaderRefused})
+	}
+	// AXM (LST-108): the switch is on, but no tenant applies: the mail is billed to the account.
+	if f.SESTenantNone {
+		add("ses.tenant", models.PreflightWarn, nil)
 	}
 
 	if stockFrom(f.From) || placeholderFrom(f.From) {
@@ -495,6 +521,19 @@ func (a *App) GetCampaignPreflight(c echo.Context) error {
 	}
 	facts.CopiesPerSubscriber = perSubscriber
 	facts.FromRefused = fromRefused
+	// AXM (LST-108): the tenant this user's send would use, by the one rule, and the header check
+	// the status change makes. The process learns the switch from the same reading.
+	tenant, err := a.core.SESTenantFor(id, auth.GetUser(c).ID)
+	if err != nil {
+		return err
+	}
+	a.manager.SetSESTenantEnabled(tenant.Enabled)
+	facts.SESTenantNone = tenant.Source == core.SESTenantNone
+	if camp.Status == models.CampaignStatusDraft || camp.Status == models.CampaignStatusPaused {
+		if name := badCampaignHeader(camp.Headers); name != "" {
+			facts.HeaderRefused = a.i18n.Ts("campaigns.headerNotAllowed", "name", name)
+		}
+	}
 	// Whether the e-mail that is rendered has the link to leave, as every recipient gets it:
 	// in every status, for the example subscriber, for one with no attributes at all, and for
 	// a few of the real recipients (a link that depends on the subscriber's fields).
@@ -565,7 +604,8 @@ func (a *App) GetCampaignPreflight(c echo.Context) error {
 		FromEmail: from, ReplyTo: replyTo, SendAt: camp.SendAt,
 		Lists: lists, Recipients: aud.Total, WillSend: willSend, Recent: recent, Overlap: aud.Multi, Excluded: aud.Excluded, Remaining: aud.Remaining,
 		Sent: sent, SentIsMinimum: sentIsMinimum, ToSend: camp.ToSend, AsOf: aud.AsOf,
-		Checks: preflightChecks(facts),
+		Checks:    preflightChecks(facts),
+		SESTenant: sesTenantView{Name: tenant.Name, Source: tenant.Source, TeamName: tenant.TeamName},
 	}
 	if tz, ok := camp.Attribs["axm_send_tz"].(string); ok {
 		out.SendTZ = tz

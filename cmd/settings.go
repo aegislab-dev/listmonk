@@ -123,6 +123,11 @@ func (a *App) UpdateSettings(c echo.Context) error {
 			has = true
 		}
 
+		// AXM (LST-108): the tenant header is chosen per team, not set on a server.
+		if badServerHeaders(s.EmailHeaders) {
+			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("settings.smtp.sesTenantHeader"))
+		}
+
 		// Sanitize and normalize the SMTP server name.
 		name := reAlphaNum.ReplaceAllString(strings.ToLower(strings.TrimSpace(s.Name)), "-")
 		if name != "" {
@@ -337,6 +342,11 @@ func (a *App) UpdateSettingsByKey(c echo.Context) error {
 	key := c.Param("key")
 	if key == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
+	}
+
+	// AXM (LST-108): these two settings are changed only by their own API.
+	if isSESTenantKey(key) {
+		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("settings.useSesTenantAPI"))
 	}
 
 	// Read the raw JSON body as the value.

@@ -77,6 +77,19 @@
               <div v-if="stale" class="send-was" data-cy="send-from-was">{{ $t('campaigns.sendConfirm.wasText', { text: prev.from }) }}</div>
             </div>
           </div>
+          <!-- AXM (LST-108): the SES tenant this campaign's mail goes out with, as the rule gives it
+               for the person who sends. Not shown when the switch is off or the campaign is not
+               sent by SMTP. -->
+          <div v-if="tenantShown" class="send-row" data-cy="send-tenant" :data-source="pf.sesTenant.source">
+            <div class="send-k">{{ $t('campaigns.sendConfirm.sesTenant') }}</div>
+            <div class="send-v">
+              <template v-if="pf.sesTenant.name">
+                <span data-cy="send-tenant-text">{{ $t('campaigns.sendConfirm.sesTenant.line', { name: pf.sesTenant.name }) }}</span>
+              </template>
+              <span v-else class="has-text-grey" data-cy="send-tenant-text">{{ $t('campaigns.sendConfirm.sesTenant.none') }}</span>
+              <div v-if="tenantWhy" class="help" data-cy="send-tenant-why">{{ tenantWhy }}</div>
+            </div>
+          </div>
           <div class="send-row" data-cy="send-lists">
             <div class="send-k">{{ $t('campaigns.sendConfirm.row.lists') }}</div>
             <div class="send-v">
@@ -206,6 +219,8 @@ const fingerprint = (pf) => {
     // Each header's own list: the merged list drops an address of the Bcc that the Cc also has.
     keep('cc', (pf.copyLists || {}).cc), keep('bcc', (pf.copyLists || {}).bcc),
     pf.recipients, pf.remaining, pf.willSend, pf.recent, progress,
+    // AXM (LST-108): the tenant and where it comes from.
+    pf.sesTenant ? [pf.sesTenant.name, pf.sesTenant.source] : null,
     (pf.lists || []).map((l) => [l.id, l.name, l.count, l.deleted]),
     (pf.checks || []).filter((c) => c.key !== 'schedule.past')
       .map((c) => {
@@ -269,6 +284,22 @@ export default Vue.extend({
 
   computed: {
     isResume() { return this.pf?.mode === 'resume'; },
+
+    // AXM (LST-108): the tenant row is for a campaign sent by SMTP while the switch is on.
+    tenantShown() {
+      const t = this.pf && this.pf.sesTenant;
+      return !!t && t.source !== 'off' && t.source !== 'not_email';
+    },
+
+    // Where the tenant comes from, in words.
+    tenantWhy() {
+      const t = this.pf && this.pf.sesTenant;
+      if (!t || !t.name) return '';
+      if (t.source === 'team') return this.$t('campaigns.sendConfirm.sesTenant.team', { team: t.teamName });
+      if (t.source === 'default_empty_team') return this.$t('campaigns.sendConfirm.sesTenant.default_empty_team', { team: t.teamName });
+      if (t.source === 'default_no_team') return this.$t('campaigns.sendConfirm.sesTenant.default_no_team');
+      return '';
+    },
 
     // Taking the schedule off is a status change that needs the right to send (LST-67 review).
     canUnschedule() { return this.$can('campaigns:send'); },
@@ -580,8 +611,12 @@ export default Vue.extend({
           targetStatus,
           blind ? undefined : this.pf.updatedAt,
           { disableToast: true },
-          // The server refuses a passed send time that the window did not show (412).
-          !blind && this.pastShown() ? { send_at_passed: true } : {},
+          // The server refuses a passed send time that the window did not show (412), and a SES
+          // tenant (LST-108) other than the one the window showed (409).
+          blind ? {} : {
+            ...(this.pastShown() ? { send_at_passed: true } : {}),
+            ...(this.pf.sesTenant ? { ses_tenant: this.pf.sesTenant.name || '' } : {}),
+          },
         );
         this.$emit('done', out);
         this.$parent.close();

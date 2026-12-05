@@ -4,6 +4,7 @@
   "import-mapping.cy.js",
   "sender-addresses.cy.js",
   "dynamic-list-pick.cy.js",
+  "ses-tenant.cy.js",
   "from-addresses.cy.js",
   "dynamic-lists.cy.js",
   "list-draw.cy.js",
@@ -225,7 +226,8 @@
     "campaign-clone-lists.cy.js",
     "list-teams.cy.js",
     "stats-dashboard.cy.js",
-    "visual-text-format.cy.js"
+    "visual-text-format.cy.js",
+    "ses-tenant.cy.js"
    ]
   },
   {
@@ -252,7 +254,8 @@
     "import-campaign-flow.cy.js",
     "list-teams.cy.js",
     "stats-dashboard.cy.js",
-    "visual-text-format.cy.js"
+    "visual-text-format.cy.js",
+    "ses-tenant.cy.js"
    ]
   },
   {
@@ -297,7 +300,8 @@
     "internal/core/users.go"
    ],
    "specs": [
-    "list-teams.cy.js"
+    "list-teams.cy.js",
+    "ses-tenant.cy.js"
    ]
   },
   {
@@ -513,6 +517,25 @@
   },
   {
    "paths": [
+    "cmd/axm_ses_tenant*.go",
+    "internal/core/axm_ses_tenant*.go",
+    "internal/manager/axm_ses_tenant*.go",
+    "internal/messenger/email/axm_ses_tenant*.go",
+    "internal/testutil/fakesmtp/**",
+    "queries/axm_ses_tenant.sql",
+    "frontend/src/components/SesTenantSettings.vue",
+    "frontend/cypress/e2e/ses-tenant.cy.js",
+    "frontend/src/views/settings/smtp.vue",
+    "internal/manager/manager.go",
+    "internal/manager/pipe.go",
+    "internal/messenger/email/email.go"
+   ],
+   "specs": [
+    "ses-tenant.cy.js"
+   ]
+  },
+  {
+   "paths": [
     "queries/axm_teams.sql"
    ],
    "specs": [
@@ -597,7 +620,8 @@
     "campaign-tracking-check.cy.js",
     "schedule-time.cy.js",
     "campaign-recent-exclude.cy.js",
-    "campaign-scheduled-edit.cy.js"
+    "campaign-scheduled-edit.cy.js",
+    "ses-tenant.cy.js"
    ]
   },
   {

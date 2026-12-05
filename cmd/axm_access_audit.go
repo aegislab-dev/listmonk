@@ -243,6 +243,10 @@ func (a *App) auditTeamUpdated(c echo.Context, before, after models.Team) {
 	if bu != au {
 		d["user_role_id"] = map[string]any{"from": bu, "to": au}
 	}
+	// AXM (LST-108): the team's SES tenant.
+	if bt, at := strDeref(before.SESTenant), strDeref(after.SESTenant); bt != at {
+		d["ses_tenant"] = map[string]any{"from": bt, "to": at}
+	}
 	a.audit(c, auditTeamUpdate, auditTarget{auditTargetTeam, after.ID, after.Name}, auditNoCount, d)
 }
 

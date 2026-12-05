@@ -28,6 +28,12 @@ func (a *App) auditCampaignStatus(c echo.Context, status string, camp models.Cam
 	if len(camp.Lists) > 0 {
 		d["lists"] = json.RawMessage(camp.Lists)
 	}
+	// AXM (LST-108): the tenant the mail goes out with (the one confirmed when it was started).
+	if status == models.CampaignStatusRunning || status == models.CampaignStatusScheduled {
+		if info, err := a.core.SESTenantFor(camp.ID, 0); err == nil && info.Source != core.SESTenantNotEmail {
+			d["ses_tenant"] = sesInfoForAudit(info)
+		}
+	}
 	count := auditNoCount
 	if camp.ToSend > 0 {
 		count = camp.ToSend

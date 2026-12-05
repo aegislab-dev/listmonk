@@ -156,6 +156,9 @@ type Manager struct {
 	drainWait   time.Duration
 
 	tplFuncs template.FuncMap
+
+	// AXM (LST-108): the sender's copy of the SES tenant switch.
+	ses sesSwitch
 }
 
 // CampaignMessage represents an instance of campaign message to be pushed out,
@@ -207,6 +210,10 @@ type Config struct {
 	// Interval to scan the DB for active campaign checkpoints.
 	ScanInterval time.Duration
 
+	// AXM (LST-108): how often the SES tenant switch is read from the database and how old the
+	// last reading may be before it counts as off. Zero is 2 s and 10 s; tests make them shorter.
+	SESTenantRefresh, SESTenantFresh time.Duration
+
 	// ScanCampaigns indicates whether this instance of manager will scan the DB
 	// for active campaigns and process them.
 	// This can be used to run multiple instances of listmonk
@@ -250,6 +257,7 @@ func New(cfg Config, store Store, i *i18n.I18n, l *log.Logger) *Manager {
 		drainWait:    closeDrainWait,
 	}
 	m.tplFuncs = m.makeGnericFuncMap()
+	m.ses.every, m.ses.fresh = cfg.SESTenantRefresh, cfg.SESTenantFresh
 
 	return m
 }
@@ -337,6 +345,10 @@ func (m *Manager) GetCampaignStats(id int) CampStats {
 // until all subscribers are exhausted, at which point, a campaign is marked
 // as "finished".
 func (m *Manager) Run() {
+	// AXM (LST-108): read the SES tenant switch before the first message, and keep reading it.
+	m.refreshSESTenant()
+	go m.watchSESTenant()
+
 	if m.cfg.ScanCampaigns {
 		// Periodically scan campaigns and push running campaigns to nextPipes
 		// to fetch subscribers from the campaign.
@@ -731,10 +743,14 @@ func (m *Manager) worker() {
 			// Set the headers.
 			out.Headers = h
 
+			// AXM (LST-108): the tenant goes with the message if the switch is on now, at the moment
+			// it is handed to the messenger. This line stays right before Push.
+			out.AxmSESTenant = m.sesTenantFor(msg.Campaign)
+
 			// Push the message to the messenger.
 			err := m.messengers[msg.Campaign.Messenger].Push(out)
 			if err != nil {
-				m.log.Printf("error sending message in campaign %s: subscriber %d: %v", msg.Campaign.Name, msg.Subscriber.ID, err)
+				m.log.Printf("error sending message in campaign %s: subscriber %d%s: %v", msg.Campaign.Name, msg.Subscriber.ID, sesTenantLog(out.AxmSESTenant), err)
 			}
 
 			// Increment the send rate or the error counter if there was an error.

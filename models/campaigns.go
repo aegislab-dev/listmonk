@@ -52,6 +52,9 @@ type Campaign struct {
 	LastSubscriberID int `db:"last_subscriber_id" json:"-"`
 	// LegacySendHistory means earlier deliveries may have been removed before the tally existed.
 	LegacySendHistory bool `db:"axm_legacy_send_history" json:"-"`
+	// AxmSESTenant (LST-108) is the SES tenant that was confirmed when the campaign was started or
+	// scheduled (the snapshot). The sender reads it when it picks the campaign up; empty = none.
+	AxmSESTenant string `db:"-" json:"-"`
 	Base
 	CampaignMeta
 

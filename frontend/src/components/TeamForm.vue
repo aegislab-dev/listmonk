@@ -18,6 +18,11 @@
             </option>
           </b-select>
         </b-field>
+        <b-field :label="$t('teams.sesTenant')" label-position="on-border" :type="tenantError ? 'is-danger' : ''"
+          :message="tenantError || $t('teams.sesTenantHelp')">
+          <b-input v-model="form.sesTenant" :maxlength="64" data-cy="team-ses-tenant" placeholder="tenant-name" />
+        </b-field>
+        <p v-if="sesOn === false" class="help mb-3" data-cy="team-ses-tenant-off">{{ $t('teams.sesTenantOffNote') }}</p>
         <p v-if="selectedWide.length" class="notification is-danger is-light" data-cy="team-wide-blocked">
           {{ $t('teams.wideRoleBlocked', { perms: selectedWide.join(', ') }) }}
           <router-link :to="{ path: '/users/roles/users' }" @click.native="$parent.close()">
@@ -64,7 +69,11 @@ export default Vue.extend({
         name: this.data ? this.data.name : '',
         userRoleId: this.data && this.data.userRoleId ? this.data.userRoleId : 0,
         applyToMembers: false,
+        sesTenant: this.data && this.data.sesTenant ? this.data.sesTenant : '',
       },
+      tenantError: '',
+      // Whether the tenant switch is on (null: not known, the person may not read settings).
+      sesOn: null,
       error: '',
       saving: false,
     };
@@ -95,9 +104,19 @@ export default Vue.extend({
 
     onSubmit() {
       this.error = '';
+      this.tenantError = '';
+      // The name of an SES tenant: 1-64 letters, digits, hyphens and underscores (or none).
+      const tenant = this.form.sesTenant.trim();
+      if (tenant && !/^[A-Za-z0-9_-]{1,64}$/.test(tenant)) {
+        this.tenantError = this.$t('teams.sesTenantInvalid');
+        return;
+      }
       this.saving = true;
       const body = {
-        name: this.form.name.trim(), user_role_id: this.form.userRoleId || 0, apply_to_members: this.form.applyToMembers,
+        name: this.form.name.trim(),
+        user_role_id: this.form.userRoleId || 0,
+        apply_to_members: this.form.applyToMembers,
+        ses_tenant: tenant,
       };
       const req = this.isEditing ? this.$api.updateTeam({ id: this.data.id, ...body }) : this.$api.createTeam(body);
       req.then((team) => {
@@ -109,6 +128,9 @@ export default Vue.extend({
   },
 
   mounted() {
+    if (this.$can('settings:get')) {
+      this.$api.getSesTenantSettings().then((s) => { this.sesOn = !!s.enabled; }).catch(() => {});
+    }
     this.$nextTick(() => { if (this.$refs.focus) this.$refs.focus.focus(); });
   },
 });
