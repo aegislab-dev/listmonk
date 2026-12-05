@@ -402,10 +402,10 @@ UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
 
 -- name: add-subscribers-to-lists-by-query
 -- raw: true
--- AXM (LST-109) blocklisted subscribers are skipped and their rows locked FOR SHARE in this same statement, see FORK.md
+-- AXM (LST-109) blocklisted subscribers are skipped, and core.execBulkAdd reruns this when somebody is blocked meanwhile, see FORK.md
 WITH subs AS (%query%)
 INSERT INTO subscriber_lists (subscriber_id, list_id, status)
-    (SELECT a, b, (CASE WHEN $3 != '' THEN $3::subscription_status ELSE 'unconfirmed' END) FROM UNNEST(ARRAY(SELECT s.id FROM subs JOIN subscribers s ON s.id = subs.id WHERE s.status != 'blocklisted' ORDER BY s.id FOR SHARE OF s)) a, UNNEST($2::INT[]) b)
+    (SELECT a, b, (CASE WHEN $3 != '' THEN $3::subscription_status ELSE 'unconfirmed' END) FROM UNNEST(ARRAY(SELECT s.id FROM subs JOIN subscribers s ON s.id = subs.id WHERE s.status != 'blocklisted')) a, UNNEST($2::INT[]) b)
     ON CONFLICT (subscriber_id, list_id) DO NOTHING;
 
 -- name: delete-subscriptions-by-query

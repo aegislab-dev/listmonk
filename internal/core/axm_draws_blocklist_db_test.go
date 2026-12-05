@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 // LST-109: adding people by query to a list must skip blocklisted people. A forced
@@ -188,90 +186,97 @@ func TestBulkAddMixedKeepsOthers(t *testing.T) {
 	}
 }
 
-// addStmt is the write statement of the by-query add, the way the core builds it.
-func (e *drawEnv) addStmt() string {
-	return strings.ReplaceAll(e.q["add-subscribers-to-lists-by-query"], "%query%", "SELECT UNNEST($1::INT[]) AS id")
-}
-
-// While the add is running, a hard bounce must not block the person half way: the bounce
-// waits for the add to finish, so the person's row is written while they still are active,
-// and the blocklist that follows does not turn it into an unsubscribe of the source.
-func TestBulkAddHoldsStatusWhileRunning(t *testing.T) {
-	e := newDrawEnv(t)
-	src := e.list("S", "single")
-	e.subs(src, 10, "confirmed", `{}`)
-	g1, _, _ := e.draw(src, count(4))
-	g2, _, _ := e.draw(src, count(4))
-	p := e.members(g1.ID)[0]
-	before := e.dump()
-
-	tx, err := e.db.Beginx()
-	if err != nil {
-		t.Fatal(err)
+// A person is blocked while the by-query add is running. Both trigger orders and both kinds
+// of block (a hard bounce, which only sets the status; the admin's block, which also
+// unsubscribes every subscription) must leave the subscriptions as the block left them:
+// no new row for the blocked person, no unsubscribe spreading to the source. The add is
+// held at a row trigger of its own insert (a test trigger on the table, waiting for an
+// advisory lock this test holds), so the block commits at exactly that point.
+func TestBulkAddBlockedWhileRunning(t *testing.T) {
+	for _, when := range []string{"BEFORE", "AFTER"} {
+		for _, kind := range []string{"bounce", "admin"} {
+			t.Run(when+"/"+kind, func(t *testing.T) {
+				e := newDrawEnv(t)
+				src := e.list("S", "single")
+				e.subs(src, 10, "confirmed", `{}`)
+				g1, _, _ := e.draw(src, count(4))
+				g2, _, _ := e.draw(src, count(4))
+				p := e.members(g1.ID)[0]
+				// The pause comes after the setup, so that only the add stops at it.
+				e.db.MustExec(`CREATE FUNCTION axm_test_pause() RETURNS TRIGGER LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(777109); RETURN NEW; END $$`)
+				if when == "BEFORE" {
+					// Fires before axm_block_subscription, which reads the status.
+					e.db.MustExec(`CREATE TRIGGER a_pause BEFORE INSERT ON subscriber_lists FOR EACH ROW EXECUTE FUNCTION axm_test_pause()`)
+				} else {
+					e.db.MustExec(`CREATE TRIGGER zz_pause AFTER INSERT ON subscriber_lists FOR EACH ROW EXECUTE FUNCTION axm_test_pause()`)
+				}
+				hold, err := e.db.Beginx()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer hold.Rollback()
+				if _, err := hold.Exec(`SELECT pg_advisory_xact_lock(777109)`); err != nil {
+					t.Fatal(err)
+				}
+				added := make(chan error, 1)
+				go func() { added <- e.c.AddSubscriptionsByQuery("", e.only(p), nil, []int{g2.ID}, "confirmed", "") }()
+				waiting := func() bool {
+					var n int
+					e.db.Get(&n, `SELECT COUNT(*) FROM pg_locks WHERE locktype='advisory' AND objid=777109 AND NOT granted`)
+					return n > 0
+				}
+				for i := 0; !waiting(); i++ {
+					if i > 100 {
+						t.Fatal("the add never reached its insert")
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
+				blocked := make(chan error, 1)
+				go func() {
+					if kind == "bounce" {
+						_, err := e.db.Exec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, p)
+						blocked <- err
+					} else {
+						blocked <- e.c.BlocklistSubscribers([]int{p})
+					}
+				}()
+				// A block that has to wait for the add would be missing the add's rows. Give
+				// it time, then let the add go on either way, so the failure shows in the rows.
+				var blockErr error
+				blockDone := false
+				select {
+				case blockErr = <-blocked:
+					blockDone = true
+				case <-time.After(1500 * time.Millisecond):
+					t.Log("the block had to wait for the add")
+				}
+				afterBlock := e.dump()
+				hold.Rollback()
+				if err := <-added; err != nil {
+					t.Fatal(err)
+				}
+				if !blockDone {
+					blockErr = <-blocked
+				}
+				if blockErr != nil {
+					t.Fatal(blockErr)
+				}
+				if !blockDone {
+					t.Fatal("the block had to wait for the add and never saw its rows")
+				}
+				if got := e.dump(); got != afterBlock {
+					t.Fatalf("the add left rows behind\nbefore it ended:\n%s\nafter:\n%s", afterBlock, got)
+				}
+				if e.status(g2.ID, p) != "none" {
+					t.Fatalf("g2 row for the blocked person: %s", e.status(g2.ID, p))
+				}
+				if kind == "bounce" && (e.status(src, p) != "confirmed" || e.status(g1.ID, p) != "confirmed") {
+					t.Fatalf("src %s g1 %s", e.status(src, p), e.status(g1.ID, p))
+				}
+				if kind == "admin" && (e.status(src, p) != "unsubscribed" || e.status(g1.ID, p) != "unsubscribed") {
+					t.Fatalf("admin block: src %s g1 %s", e.status(src, p), e.status(g1.ID, p))
+				}
+			})
+		}
 	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(e.addStmt(), pq.Array([]int{p}), pq.Array([]int{g2.ID}), "confirmed"); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := e.db.Exec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, p)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		t.Fatalf("the bounce blocked the person while the add was running (%v)", err)
-	case <-time.After(700 * time.Millisecond):
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if e.status(src, p) != "confirmed" || e.status(g1.ID, p) != "confirmed" {
-		t.Fatalf("src %s g1 %s", e.status(src, p), e.status(g1.ID, p))
-	}
-	// The person was active when the add wrote the row, so the row is a normal one.
-	if e.status(g2.ID, p) != "confirmed" {
-		t.Fatalf("g2 %s", e.status(g2.ID, p))
-	}
-	if e.dump() == before {
-		t.Fatal("the add did nothing")
-	}
-}
-
-// A bounce that is not yet committed when the add starts: the add waits for it, then
-// sees the person blocklisted and skips them.
-func TestBulkAddWaitsForRunningBlock(t *testing.T) {
-	e := newDrawEnv(t)
-	src := e.list("S", "single")
-	e.subs(src, 10, "confirmed", `{}`)
-	g1, _, _ := e.draw(src, count(4))
-	g2, _, _ := e.draw(src, count(4))
-	p := e.members(g1.ID)[0]
-	before := e.dump()
-
-	tx, err := e.db.Beginx()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, p); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- e.c.AddSubscriptionsByQuery("", e.only(p), nil, []int{g2.ID}, "confirmed", "") }()
-	select {
-	case err := <-done:
-		t.Fatalf("the add did not wait for the running block (%v)", err)
-	case <-time.After(700 * time.Millisecond):
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	e.mustDump(before, "add after a running block")
 }
