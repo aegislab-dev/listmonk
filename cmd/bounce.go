@@ -86,26 +86,15 @@ func (a *App) DeleteBounces(c echo.Context) error {
 	}
 
 	// "all" deletes what the bounces screen shows: the same campaign_id and source filters as
-	// GET /api/bounces. They are only read when "all" is set (deleting by id ignores them), and
-	// a filter that is present but empty or unreadable is refused, never read as "no filter":
-	// one typo must not delete every bounce.
+	// GET /api/bounces. They are only read when "all" is set (deleting by id ignores them).
 	var (
 		campID int
 		source string
 	)
 	if all {
-		if v, ok := q["campaign_id"]; ok {
-			id, err := strconv.Atoi(q.Get("campaign_id"))
-			if len(v) != 1 || err != nil || id < 1 {
-				return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidID", "error", "campaign_id"))
-			}
-			campID = id
-		}
-		if v, ok := q["source"]; ok {
-			if len(v) != 1 || v[0] == "" {
-				return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "source"))
-			}
-			source = v[0]
+		var err error
+		if campID, source, err = a.parseBounceFilter(q); err != nil {
+			return err
 		}
 	}
 
@@ -132,6 +121,27 @@ func (a *App) DeleteBounces(c echo.Context) error {
 	return c.JSON(http.StatusOK, okResp{resp})
 }
 
+// parseBounceFilter reads the campaign_id and source filters of a bounce action that reaches
+// "what the bounces screen shows" (delete all, block all): the same filters as GET /api/bounces.
+// A filter that is present but empty or unreadable is refused, never read as "no filter": one
+// typo must not delete or block every bounced person. No filter is campID 0 and source "".
+func (a *App) parseBounceFilter(q url.Values) (campID int, source string, err error) {
+	if v, ok := q["campaign_id"]; ok {
+		id, aerr := strconv.Atoi(q.Get("campaign_id"))
+		if len(v) != 1 || aerr != nil || id < 1 {
+			return 0, "", echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidID", "error", "campaign_id"))
+		}
+		campID = id
+	}
+	if v, ok := q["source"]; ok {
+		if len(v) != 1 || v[0] == "" {
+			return 0, "", echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "source"))
+		}
+		source = v[0]
+	}
+	return campID, source, nil
+}
+
 // DeleteBounce handles bounce deletion of a single bounce record.
 func (a *App) DeleteBounce(c echo.Context) error {
 	// Delete bounces from the DB.
@@ -144,30 +154,53 @@ func (a *App) DeleteBounce(c echo.Context) error {
 	return c.JSON(http.StatusOK, okResp{resp})
 }
 
-// BlocklistBouncedSubscribers handles blocklisting of all bounced subscribers.
+// BlocklistBouncedSubscribers handles blocklisting of all bounced subscribers. The optional
+// campaign_id and source filters narrow it to the people who have a bounce inside them: what the
+// bounces screen shows when it is filtered ("select all" must not reach beyond it). Without a
+// filter it is everybody who has a bounce.
 func (a *App) BlocklistBouncedSubscribers(c echo.Context) error {
+	// The query is read once, with its error: URL.Query() drops a pair that is not encoded
+	// right (campaign_id=%zz) and says nothing, which would read a bad filter as no filter.
+	q, qErr := url.ParseQuery(c.Request().URL.RawQuery)
+	if qErr != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "query"))
+	}
+	campID, source, err := a.parseBounceFilter(q)
+	if err != nil {
+		return err
+	}
+	detail := func(d map[string]any) map[string]any {
+		if campID > 0 {
+			d["campaign_id"] = campID
+		}
+		if source != "" {
+			d["source"] = source
+		}
+		return d
+	}
+
 	user := auth.GetUser(c)
 	if all, manage := user.GetPermittedLists(auth.PermTypeManage); !all {
 		// AXM (LST-73): without lists:manage_all only the people who are on no list outside the
 		// user's own.
-		done, skipped, err := a.core.BlocklistBouncedSubscribersBounded(manage)
+		done, skipped, err := a.core.BlocklistBouncedSubscribersBounded(manage, campID, source)
 		if err != nil {
 			return err
 		}
 		a.audit(c, auditSubBlocklist, auditTarget{Type: auditTargetSubscriber}, done,
-			map[string]any{"via": "bounces", "skipped_shared": skipped, "counted": "done"})
+			detail(map[string]any{"via": "bounces", "skipped_shared": skipped, "counted": "done"}))
 		return c.JSON(http.StatusOK, okResp{bounceResult{Done: done, Skipped: skipped}})
 	}
 
-	n, err := a.core.CountBouncedSubscribers()
+	n, err := a.core.CountBouncedSubscribers(campID, source)
 	if err != nil {
 		a.log.Printf("error counting bounced subscribers for the audit log: %v", err)
 		n = auditNoCount
 	}
-	if err := a.core.BlocklistBouncedSubscribers(); err != nil {
+	if err := a.core.BlocklistBouncedSubscribersFiltered(campID, source); err != nil {
 		return err
 	}
-	a.audit(c, auditSubBlocklist, auditTarget{Type: auditTargetSubscriber}, n, map[string]any{"via": "bounces"})
+	a.audit(c, auditSubBlocklist, auditTarget{Type: auditTargetSubscriber}, n, detail(map[string]any{"via": "bounces"}))
 
 	return c.JSON(http.StatusOK, okResp{true})
 }

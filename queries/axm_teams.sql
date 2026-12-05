@@ -199,15 +199,21 @@ WHERE subscriber_id = ANY($1::INT[])
         OR ($2 = TRUE AND ($4::INT = 0 OR campaign_id = $4::INT) AND ($5::TEXT = '' OR source = $5::TEXT)));
 
 -- name: axm-bounced-among
--- Of the subscribers $1, those who still have a bounce record (a subscriber comes once per
--- bounce). The bounce rows are locked FOR UPDATE until the end of the transaction: clearing a
--- bounce does not lock the subscriber, so without this an administrator could delete the last
--- bounce between this look and the blocklist, and the person would be blocked with none.
-SELECT subscriber_id FROM bounces WHERE subscriber_id = ANY($1::INT[]) ORDER BY id FOR UPDATE;
+-- Of the subscribers $1, those who still have a bounce record inside the filter ($2 campaign id,
+-- 0 = any; $3 source, '' = any; a subscriber comes once per bounce). The bounce rows are locked
+-- FOR UPDATE until the end of the transaction: clearing a bounce does not lock the subscriber,
+-- so without this an administrator could delete the last bounce between this look and the
+-- blocklist, and the person would be blocked with none.
+SELECT subscriber_id FROM bounces
+WHERE subscriber_id = ANY($1::INT[])
+    AND ($2::INT = 0 OR campaign_id = $2::INT) AND ($3::TEXT = '' OR source = $3::TEXT)
+ORDER BY id FOR UPDATE;
 
 -- name: axm-bounced-subscribers
--- Everybody who has a bounce record (what "block everyone who bounced" reaches).
-SELECT DISTINCT subscriber_id FROM bounces;
+-- Everybody who has a bounce record inside the filter ($1 campaign id, 0 = any; $2 source,
+-- '' = any): what "block everyone who bounced" reaches.
+SELECT DISTINCT subscriber_id FROM bounces
+WHERE ($1::INT = 0 OR campaign_id = $1::INT) AND ($2::TEXT = '' OR source = $2::TEXT);
 
 -- name: axm-lock-subscribers
 -- Team boundary (LST-42). Takes the row locks of subscribers $1 for the rest of the
