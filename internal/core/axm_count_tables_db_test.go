@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"net/http"
 	urlpkg "net/url"
 	"os"
@@ -109,17 +110,44 @@ func TestCountSubscribersMatchingTables(t *testing.T) {
 	}
 }
 
-// What the screen and the export do with a condition whose statement is wrong stays as it was: the
-// COUNT's own error, as a 500.
+// A condition that names a parameter the COUNT does not have is the writer's mistake: a 400 with the
+// database's own words, from the screen, the export and the count of a bulk action (LST-111; it was
+// a 500).
 func TestCountCallersKeepPlanErrors(t *testing.T) {
 	e := newBulkEnv(t)
 	e.c.i18n = realI18n(t)
 	for _, ids := range [][]int{{e.listA}, {e.listA, e.listB}} {
 		_, _, err := e.c.QuerySubscribers("", "subscribers.id >= $4", ids, "", "asc", "", 0, 100)
-		wantHTTP(t, err, http.StatusInternalServerError, "got 3 parameters but the statement requires 4")
+		wantHTTP(t, err, http.StatusBadRequest, "got 3 parameters but the statement requires 4")
+		// A number left out is the server's own error (42P18).
+		_, _, err = e.c.QuerySubscribers("", "subscribers.id >= $5", ids, "", "asc", "", 0, 100)
+		wantHTTP(t, err, http.StatusBadRequest, "parameter")
 	}
 	_, err := e.c.ExportSubscribers("", "subscribers.id >= $6", nil, []int{e.listA}, "", 100)
-	wantHTTP(t, err, http.StatusInternalServerError, "could not determine data type of parameter $4")
+	wantHTTP(t, err, http.StatusBadRequest, "could not determine data type of parameter $4")
+	_, err = e.c.CountSubscribersMatching("", "subscribers.id >= $4", []int{e.listA}, "")
+	wantHTTP(t, err, http.StatusBadRequest, "got 3 parameters but the statement requires 4")
+}
+
+// Only the writer's parameter mistakes are told apart: a cancelled statement, a lost connection and
+// the like stay the server's.
+func TestIsParamBindError(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{errors.New("pq: got 3 parameters but the statement requires 4"), true},
+		{&pq.Error{Code: "42P18"}, true},
+		{&pq.Error{Code: "42P02"}, true},
+		{&pq.Error{Code: "57014"}, false}, // query_canceled
+		{&pq.Error{Code: "42601"}, false}, // syntax_error
+		{errors.New("driver: bad connection"), false},
+		{errors.New("canceling statement due to statement timeout"), false},
+	} {
+		if got := isParamBindError(c.err); got != c.want {
+			t.Errorf("%v: %v, want %v", c.err, got, c.want)
+		}
+	}
 }
 
 // A COUNT whose table check fails does not run: the check and the COUNT share a transaction, and
