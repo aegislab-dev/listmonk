@@ -710,7 +710,10 @@ func (a *App) DeleteSubscribersByQuery(c echo.Context) error {
 
 	// Count the subscribers the conditions reach before they go (for the audit log). A user
 	// who may not manage all lists leaves out the people who are on other lists too.
-	cond, bq := a.guardBulkQuery(user, req, core.AndSQLExp(req.Query, attribExp), listIDs)
+	cond, bq, err := a.guardBulkQuery(user, req, core.AndSQLExp(req.Query, attribExp), listIDs)
+	if err != nil {
+		return err
+	}
 
 	// Delete the subscribers from the DB.
 	if err := a.bulkByQuery(user, false, req, cond, listIDs, &bq); err != nil {
@@ -760,7 +763,10 @@ func (a *App) BlocklistSubscribersByQuery(c echo.Context) error {
 
 	// Count the subscribers the conditions reach before they change (for the audit log). A
 	// user who may not manage all lists leaves out the people who are on other lists too.
-	cond, bq := a.guardBulkQuery(user, req, core.AndSQLExp(req.Query, attribExp), listIDs)
+	cond, bq, err := a.guardBulkQuery(user, req, core.AndSQLExp(req.Query, attribExp), listIDs)
+	if err != nil {
+		return err
+	}
 
 	// Update the subscribers in the DB.
 	if err := a.bulkByQuery(user, true, req, cond, listIDs, &bq); err != nil {
@@ -807,7 +813,10 @@ func (a *App) ManageSubscriberListsByQuery(c echo.Context) error {
 	}
 
 	// Count the subscribers the conditions reach before they change (for the audit log).
-	bq := a.countBulkQuery(req, query, sourceListIDs)
+	bq, err := a.countBulkQuery(req, query, sourceListIDs)
+	if err != nil {
+		return err
+	}
 
 	// Run the action in the DB.
 	switch req.Action {
