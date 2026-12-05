@@ -72,6 +72,8 @@ type SQLExpCheck struct {
 	ListIDs    []int
 	SubIDs     []int // the export of these subscribers only
 	BatchSize  int   // the export
+	Offset     int   // the page of a search
+	Limit      int
 }
 
 // sqlExpStmt is one statement the request runs with the condition in it: the template, its
@@ -115,10 +117,17 @@ func (c *Core) CheckSQLExp(in SQLExpCheck) error {
 				exp = sanitizeSQLExp(exp)
 			}
 		}
-		if err := c.checkSQLExpIn(st, exp); err != nil {
-			c.log.Printf("error checking the SQL expression (%s): %v", st.name, err)
+		syntaxErr, failure := c.checkSQLExpIn(st, exp)
+		if failure != nil {
+			// Fail closed: a check that did not finish lets nothing run.
+			c.log.Printf("error checking the SQL expression (%s): %v", st.name, failure)
+			return echo.NewHTTPError(http.StatusInternalServerError,
+				c.i18n.Ts("globals.messages.errorFetching", "name", "{globals.terms.subscribers}", "error", pqErrMsg(failure)))
+		}
+		if syntaxErr != nil {
+			c.log.Printf("error checking the SQL expression (%s): %v", st.name, syntaxErr)
 			return echo.NewHTTPError(http.StatusBadRequest,
-				c.i18n.Ts("subscribers.errorPreparingQuery", "error", pqErrMsg(err)))
+				c.i18n.Ts("subscribers.errorPreparingQuery", "error", pqErrMsg(syntaxErr)))
 		}
 	}
 	return nil
@@ -152,7 +161,7 @@ func (c *Core) sqlExpStatements(in SQLExpCheck, ids []int, dynamic bool) []sqlEx
 			page, count = c.q.AxmQuerySubscribersMulti, c.q.AxmQuerySubscribersMultiCount
 		}
 		return []sqlExpStmt{
-			{"search", page, append(append([]any{}, a...), 0, 0), trims},
+			{"search", page, append(append([]any{}, a...), in.Offset, in.Limit), trims},
 			{"count", count, a, trims},
 		}
 	}
@@ -207,18 +216,45 @@ func (c *Core) sqlExpStatements(in SQLExpCheck, ids []int, dynamic bool) []sqlEx
 	return nil
 }
 
-// checkSQLExpIn plans one statement with the condition in the two slots.
-func (c *Core) checkSQLExpIn(st sqlExpStmt, exp string) error {
+// checkSQLExpIn plans one statement with the condition in the two slots. It returns a syntax
+// error when both slots refuse the condition, and a failure when a plan could not be made
+// for a reason that is not the condition's (a cancelled plan, a lost connection): then nothing
+// is known about the condition, and the request must not run.
+func (c *Core) checkSQLExpIn(st sqlExpStmt, exp string) (syntaxErr, failure error) {
 	plan := func(slot string) error {
 		stmt := strings.NewReplacer("%query%", slot, "%order%", "subscribers.id").Replace(st.tpl)
 		return sqlExpExplain(c, stmt, st.args...)
 	}
 	err := plan("ARRAY[\n" + exp + "\n] IS NOT NULL")
 	if !isSyntaxError(err) {
-		return nil
+		return nil, planFailure(err)
 	}
 	// A scalar SELECT is no array element; the same text is a condition inside EXISTS.
 	if err2 := plan("EXISTS (WITH axm_chk AS (\n" + exp + "\n) SELECT 1)"); !isSyntaxError(err2) {
+		return nil, planFailure(err2)
+	}
+	return err, nil
+}
+
+// planFailure tells a failed plan that says nothing about the parentheses from one that is the
+// statement's own answer. Passed on (nil): no error; a table the conditions may not read (the
+// table check); and the database's errors of the statement itself, which the statement gives
+// again when it runs (class 42, a name or a type that does not fit; class 22, a value that
+// does not fit; a parameter the statement does not have). Everything else (a cancelled plan 57014, a lost connection, a full server,
+// an error that is not the database's) is a failure.
+func planFailure(err error) error {
+	if err == nil || strings.HasPrefix(err.Error(), "table '") {
+		return nil
+	}
+	var pe *pq.Error
+	if errors.As(err, &pe) {
+		if strings.HasPrefix(string(pe.Code), "42") || strings.HasPrefix(string(pe.Code), "22") {
+			return nil
+		}
+	}
+	// A condition that uses a parameter the statement does not have ($4 in a count of three): the
+	// driver refuses it before the server sees it, and the statement refuses it again when it runs.
+	if strings.HasPrefix(err.Error(), "pq: got ") && strings.Contains(err.Error(), " parameters but the statement requires ") {
 		return nil
 	}
 	return err

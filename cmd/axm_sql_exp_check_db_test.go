@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/knadh/listmonk/internal/auth"
+	"github.com/knadh/listmonk/internal/core"
 	"github.com/labstack/echo/v4"
 	"github.com/lib/pq"
 )
@@ -211,5 +212,57 @@ func TestSQLExpTrailingNote(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A plan of the check that fails for a reason that is not the condition's (cancelled by the
+// server) refuses the request: nothing is read, changed or exported.
+func TestSQLExpCheckCancelledRefusesTheRequest(t *testing.T) {
+	e := newChkEnv(t)
+	for _, k := range chkKinds() {
+		for who, u := range e.users() {
+			x := "nobody"
+			if k.reads {
+				x = "s1"
+			}
+			restore := core.WrapSQLExpExplain(func(orig func(*core.Core, string, ...any) error) func(*core.Core, string, ...any) error {
+				return func(c *core.Core, stmt string, args ...any) error {
+					return &pq.Error{Code: "57014", Message: "canceling statement due to user request"}
+				}
+			})
+			before, audits := e.state(), e.subAudits()
+			code, body := k.run(e, u, "subscribers.name = '"+x+"'", e.aList)
+			restore()
+			if code != 500 || strings.Contains(body, "s1@") {
+				t.Errorf("%s as %s: %d %.200s", k.name, who, code, body)
+			}
+			if e.state() != before || e.subAudits() != audits {
+				t.Errorf("%s as %s: something changed", k.name, who)
+			}
+		}
+	}
+}
+
+// The check of a search plans the page the request asks for (OFFSET and LIMIT).
+func TestSQLExpSearchChecksTheRequestedPage(t *testing.T) {
+	e := newChkEnv(t)
+	var args [][]string
+	t.Cleanup(core.WrapSQLExpExplain(func(orig func(*core.Core, string, ...any) error) func(*core.Core, string, ...any) error {
+		return func(c *core.Core, stmt string, a ...any) error {
+			row := []string{}
+			for _, v := range a {
+				row = append(row, fmt.Sprint(v))
+			}
+			args = append(args, row)
+			return orig(c, stmt, a...)
+		}
+	}))
+	code, body := e.reply(e.a.QuerySubscribers, e.memberU, "GET",
+		"/x?list_id="+itoa(e.aList)+"&page=2&per_page=2&query="+url.QueryEscape("subscribers.id > 0"), "")
+	if code != 200 || strings.Count(body, "@example") != 2 {
+		t.Fatalf("%d %.300s", code, body)
+	}
+	if len(args) == 0 || len(args[0]) != 5 || args[0][3] != "2" || args[0][4] != "2" {
+		t.Fatalf("the check planned the page with %v, the search runs OFFSET 2 LIMIT 2", args)
 	}
 }

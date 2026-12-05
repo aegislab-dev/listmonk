@@ -2,9 +2,13 @@ package core
 
 import (
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/labstack/echo/v4"
+	"github.com/lib/pq"
 )
 
 // LST-110: the check of a user's condition (CheckSQLExp) against a real database.
@@ -121,11 +125,11 @@ func TestSQLExpCheckStatements(t *testing.T) {
 		in   SQLExpCheck
 		want []stmtSeen // the template and the values, in order
 	}{
-		{"search", SQLExpCheck{Kind: SQLExpSearch, Search: "s", SubStatus: "confirmed"}, []stmtSeen{
-			{q.AxmQuerySubscribersMulti, []string{ab, "confirmed", "s", "0", "0"}},
+		{"search", SQLExpCheck{Kind: SQLExpSearch, Search: "s", SubStatus: "confirmed", Offset: 20, Limit: 10}, []stmtSeen{
+			{q.AxmQuerySubscribersMulti, []string{ab, "confirmed", "s", "20", "10"}},
 			{q.AxmQuerySubscribersMultiCount, []string{ab, "confirmed", "s"}}}},
-		{"search of one list", SQLExpCheck{Kind: SQLExpSearch, ListIDs: []int{e.listA}}, []stmtSeen{
-			{q.QuerySubscribers, []string{"{" + a + "}", "", "", "0", "0"}},
+		{"search of one list", SQLExpCheck{Kind: SQLExpSearch, ListIDs: []int{e.listA}, Offset: 2, Limit: 2}, []stmtSeen{
+			{q.QuerySubscribers, []string{"{" + a + "}", "", "", "2", "2"}},
 			{q.QuerySubscribersCount, []string{"{" + a + "}", "", ""}}}},
 		{"export", SQLExpCheck{Kind: SQLExpExport, Search: "s", SubStatus: "confirmed", SubIDs: []int{e.seoul}, BatchSize: 7}, []stmtSeen{
 			{q.QuerySubscribersForExport, []string{ab, "0", "{" + fmt.Sprint(e.seoul) + "}", "confirmed", "s", "7"}},
@@ -240,6 +244,63 @@ func TestSQLExpCheckTrimsLikeTheStatements(t *testing.T) {
 					if (err != nil) != (realErr != nil) {
 						t.Errorf("%s lists %v attrib %v semicolons %d: check %v, the statements %v", k.name, lists, attrib, semis, err, realErr)
 					}
+				}
+			}
+		}
+	}
+}
+
+// A plan that fails for a reason that is not the condition's (cancelled, a lost connection)
+// leaves nothing known about the parentheses: the request is refused (500), not run. The
+// statement's own errors (a column that does not exist, a value that does not fit) are the
+// statement's to answer and pass.
+func TestSQLExpCheckFailsClosed(t *testing.T) {
+	e := newScopeEnv(t)
+	for _, tc := range []struct {
+		name string
+		fail error
+		code int // 0: passes
+	}{
+		{"cancelled", &pq.Error{Code: "57014", Message: "canceling statement due to user request"}, 500},
+		{"connection", &pq.Error{Code: "08006", Message: "connection failure"}, 500},
+		{"not the database's", errors.New("driver: bad connection"), 500},
+		{"unknown column", &pq.Error{Code: "42703", Message: "column does not exist"}, 0},
+		{"value that does not fit", &pq.Error{Code: "22P02", Message: "invalid input syntax"}, 0},
+		{"parameter the statement does not have", errors.New("pq: got 3 parameters but the statement requires 4"), 0},
+		{"table not allowed", errors.New("table 'users' is not allowed"), 0},
+	} {
+		for _, k := range chkKinds {
+			// Fail the first plan, or the second (the CTE slot's) when the first says syntax error.
+			for _, secondSlot := range []bool{false, true} {
+				calls := 0
+				restore := WrapSQLExpExplain(func(orig func(*Core, string, ...any) error) func(*Core, string, ...any) error {
+					return func(c *Core, stmt string, args ...any) error {
+						calls++
+						if !secondSlot {
+							if calls == 1 {
+								return tc.fail
+							}
+							return orig(c, stmt, args...)
+						}
+						if calls == 1 {
+							return &pq.Error{Code: "42601", Message: "syntax error"}
+						}
+						if calls == 2 {
+							return tc.fail
+						}
+						return orig(c, stmt, args...)
+					}
+				})
+				err := e.c.CheckSQLExp(SQLExpCheck{Kind: k.kind, Exp: "TRUE", ListIDs: []int{e.listA}, BatchSize: 2})
+				restore()
+				code := 0
+				if he, ok := err.(*echo.HTTPError); ok {
+					code = he.Code
+				} else if err != nil {
+					t.Fatalf("%s %s: %v", tc.name, k.name, err)
+				}
+				if code != tc.code {
+					t.Errorf("%s %s second slot %v: answer %d, want %d", tc.name, k.name, secondSlot, code, tc.code)
 				}
 			}
 		}

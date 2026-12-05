@@ -141,7 +141,7 @@ func (a *App) QuerySubscribers(c echo.Context) error {
 
 	// The condition stays inside its own parentheses (LST-110).
 	if err := a.core.CheckSQLExp(core.SQLExpCheck{Kind: core.SQLExpSearch, Exp: query, WithAttrib: filtered != query,
-		Search: searchStr, SubStatus: subStatus, ListIDs: listIDs}); err != nil {
+		Search: searchStr, SubStatus: subStatus, ListIDs: listIDs, Offset: pg.Offset, Limit: pg.Limit}); err != nil {
 		return err
 	}
 
