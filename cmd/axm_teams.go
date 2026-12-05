@@ -161,6 +161,8 @@ type teamReq struct {
 	Name           string `json:"name"`
 	UserRoleID     int    `json:"user_role_id"`
 	ApplyToMembers bool   `json:"apply_to_members"`
+	// SESTenant (LST-108): absent keeps the team's tenant, "" takes it off.
+	SESTenant *string `json:"ses_tenant"`
 }
 
 // CreateTeam makes a team.
@@ -169,12 +171,16 @@ func (a *App) CreateTeam(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return err
 	}
-	out, err := a.core.CreateTeam(req.Name, req.UserRoleID)
+	out, err := a.core.CreateTeamTenant(req.Name, req.UserRoleID, req.SESTenant)
 	if err != nil {
 		return err
 	}
 	a.refreshTeamUsers()
-	a.audit(c, auditTeamCreate, auditTarget{auditTargetTeam, out.ID, out.Name}, auditNoCount, nil)
+	var data map[string]any
+	if t := strDeref(out.SESTenant); t != "" {
+		data = map[string]any{"ses_tenant": t}
+	}
+	a.audit(c, auditTeamCreate, auditTarget{auditTargetTeam, out.ID, out.Name}, auditNoCount, data)
 	return c.JSON(http.StatusOK, okResp{out})
 }
 
@@ -185,7 +191,7 @@ func (a *App) UpdateTeam(c echo.Context) error {
 		return err
 	}
 	before, _ := a.core.GetTeam(getID(c))
-	out, err := a.core.UpdateTeam(getID(c), req.Name, req.UserRoleID, req.ApplyToMembers)
+	out, err := a.core.UpdateTeamTenant(getID(c), req.Name, req.UserRoleID, req.ApplyToMembers, req.SESTenant)
 	if err != nil {
 		return err
 	}

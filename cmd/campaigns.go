@@ -548,8 +548,21 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 			}
 		}
 	}
+	// AXM (LST-108): a stored header that the tenant feature owns (written before it, or not through
+	// the API) stops a start or a schedule, as it stops a save.
+	if req.Status == models.CampaignStatusRunning || req.Status == models.CampaignStatusScheduled {
+		camp, err := a.core.GetCampaign(id, "", "")
+		if err != nil {
+			return err
+		}
+		if camp.Status == models.CampaignStatusDraft || camp.Status == models.CampaignStatusPaused {
+			if name := badCampaignHeader(camp.Headers); name != "" {
+				return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("campaigns.headerNotAllowed", "name", name))
+			}
+		}
+	}
 	// Update the campaign status in the DB.
-	out, err := a.core.UpdateCampaignStatus(id, req.Status, from, req.UpdatedAt, req.SendAtPassed)
+	out, err := a.core.UpdateCampaignStatusBy(id, req.Status, from, req.UpdatedAt, req.SendAtPassed, auth.GetUser(c).ID)
 	if err != nil {
 		return err
 	}
@@ -782,6 +795,15 @@ func (a *App) TestCampaign(c echo.Context) error {
 	if len(a.cfg.SenderDomains) > 0 {
 		camp.FromEmail = resolveFrom(auth.GetUser(c), a.cfg.DefaultFrom, a.cfg.FromEmail, a.cfg.SenderDomains)
 	}
+	// AXM (LST-108): the test goes out with the tenant the same rule gives the user who tests it, for
+	// the messenger the request names. Whether the tenant is attached is decided by the worker when
+	// it hands the message over, by reading the switch then.
+	tenant, err := a.core.SESTenantForMessenger(id, auth.GetUser(c).ID, req.Messenger)
+	if err != nil {
+		a.testLimiter.giveBack(auth.GetUser(c).ID, slot, len(recips))
+		return err
+	}
+	camp.AxmSESTenant = tenant.Name
 	camp.Body = req.Body
 	camp.AltBody = req.AltBody
 	camp.Messenger = req.Messenger
@@ -1038,6 +1060,11 @@ func (a *App) validateCampaignFields(c campReq, user auth.User) (campReq, error)
 
 	if len(c.Headers) == 0 {
 		c.Headers = make([]map[string]string, 0)
+	}
+
+	// AXM (LST-108): a header the tenant feature owns, or one that cannot be a header, is refused.
+	if name := badCampaignHeader(c.Headers); name != "" {
+		return c, errors.New(a.i18n.Ts("campaigns.headerNotAllowed", "name", name))
 	}
 
 	// Validate and initialize attribs.

@@ -50,10 +50,13 @@ func TeamName(tag string) string {
 
 // Team is a team role seen by the admin: its tag, its lists and its members.
 type Team struct {
-	ID         int          `db:"id" json:"id"`
-	Name       string       `db:"name" json:"name"`
-	Tag        string       `db:"tag" json:"tag"`
-	UserRoleID *int         `db:"user_role_id" json:"user_role_id"`
+	ID         int    `db:"id" json:"id"`
+	Name       string `db:"name" json:"name"`
+	Tag        string `db:"tag" json:"tag"`
+	UserRoleID *int   `db:"user_role_id" json:"user_role_id"`
+	// SESTenant is the SES tenant that mail of campaigns started by the team's members goes out
+	// with (LST-108); nil = none.
+	SESTenant  *string      `db:"ses_tenant" json:"ses_tenant"`
 	Lists      int          `db:"lists" json:"lists"`
 	Members    []TeamMember `db:"-" json:"members"`
 	NumMembers int          `db:"members" json:"-"`

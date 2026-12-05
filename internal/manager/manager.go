@@ -731,10 +731,14 @@ func (m *Manager) worker() {
 			// Set the headers.
 			out.Headers = h
 
+			// AXM (LST-108): the tenant goes with the message if the switch is on now, at the moment
+			// it is handed to the messenger. This line stays right before Push.
+			out.AxmSESTenant = m.sesTenantFor(msg.Campaign)
+
 			// Push the message to the messenger.
 			err := m.messengers[msg.Campaign.Messenger].Push(out)
 			if err != nil {
-				m.log.Printf("error sending message in campaign %s: subscriber %d: %v", msg.Campaign.Name, msg.Subscriber.ID, err)
+				m.log.Printf("error sending message in campaign %s: subscriber %d%s: %v", msg.Campaign.Name, msg.Subscriber.ID, sesTenantLog(out.AxmSESTenant), err)
 			}
 
 			// Increment the send rate or the error counter if there was an error.
