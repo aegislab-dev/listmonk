@@ -661,8 +661,16 @@ func (c *Core) getSubscriberCountOpt(searchStr, queryExp, subStatus string, list
 	if listIDs == nil {
 		listIDs = []int{}
 	}
-	// LST-106: check the tables of the COUNT before it runs. It fails closed: only a clean check lets the COUNT run.
-	refused, planErr := checkSubCountTables(c, stmt, pq.Array(listIDs), subStatus, searchStr)
+	tx, err := c.db.BeginTxx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		c.log.Printf("error preparing subscriber query: %v", err)
+		return 0, echo.NewHTTPError(http.StatusBadRequest, c.i18n.Ts("subscribers.errorPreparingQuery", "error", pqErrMsg(err)))
+	}
+	defer tx.Rollback()
+
+	// LST-106: check the tables of the COUNT in its own transaction before it runs. It fails closed:
+	// only a clean check lets the COUNT run, and the relations checked stay locked until it is done.
+	refused, planErr := checkSubCountTables(tx, stmt, pq.Array(listIDs), subStatus, searchStr)
 	if planErr != nil {
 		return 0, echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("globals.messages.errorFetching", "name", "{globals.terms.subscribers}", "error", pqErrMsg(planErr)))
@@ -672,12 +680,6 @@ func (c *Core) getSubscriberCountOpt(searchStr, queryExp, subStatus string, list
 		return 0, echo.NewHTTPError(http.StatusBadRequest,
 			c.i18n.Ts("subscribers.errorPreparingQuery", "error", refused.Error()))
 	}
-	tx, err := c.db.BeginTxx(context.Background(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		c.log.Printf("error preparing subscriber query: %v", err)
-		return 0, echo.NewHTTPError(http.StatusBadRequest, c.i18n.Ts("subscribers.errorPreparingQuery", "error", pqErrMsg(err)))
-	}
-	defer tx.Rollback()
 
 	// Execute the readonly query and get the count of results.
 	total := 0
@@ -698,6 +700,14 @@ func validateQueryTables(db *sqlx.DB, query string, allowedTables map[string]str
 	}
 	defer tx.Rollback()
 
+	return validateQueryTablesIn(tx, query, allowedTables, args...)
+}
+
+// validateQueryTablesIn does the check of validateQueryTables inside a transaction that is already
+// open, which stays open: the COUNT of a subscriber query runs in the transaction that checked it,
+// so the relations it checked stay locked until it is done (LST-106).
+func validateQueryTablesIn(tx *sqlx.Tx, query string, allowedTables map[string]struct{}, args ...any) error {
+	var err error
 	var plan string
 	if err = tx.QueryRow("EXPLAIN (FORMAT JSON) "+query, args...).Scan(&plan); err != nil {
 		return err

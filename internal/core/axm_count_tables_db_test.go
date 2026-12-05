@@ -32,18 +32,20 @@ func realI18n(t *testing.T) *i18n.I18n {
 	return i
 }
 
-// failExplainAt makes the n-th table check (1 = the first) fail with a statement timeout. It returns
-// a pointer to the number of checks so far.
+// failExplainAt makes the n-th table check (1 = the first) fail with a statement timeout, after it has
+// put its transaction into the aborted state. It returns a pointer to the number of checks so far.
 func failExplainAt(t *testing.T, n int) *int {
 	t.Helper()
 	calls := 0
 	t.Cleanup(WrapCountTableCheck(func(orig CheckSubCountTablesFunc) CheckSubCountTablesFunc {
-		return func(c *Core, stmt string, args ...any) (error, error) {
+		return func(tx *sqlx.Tx, stmt string, args ...any) (error, error) {
 			calls++
 			if calls == n {
+				// The transaction is aborted: a COUNT that still ran in it would answer "current transaction is aborted".
+				_, _ = tx.Exec("SELECT 1/0")
 				return nil, &pq.Error{Code: "57014", Message: "canceling statement due to statement timeout"}
 			}
-			return orig(c, stmt, args...)
+			return orig(tx, stmt, args...)
 		}
 	}))
 	return &calls
@@ -120,7 +122,8 @@ func TestCountCallersKeepPlanErrors(t *testing.T) {
 	wantHTTP(t, err, http.StatusInternalServerError, "could not determine data type of parameter $4")
 }
 
-// A COUNT whose table check fails does not run: the check's failure ends the call with a 500.
+// A COUNT whose table check fails does not run: the check and the COUNT share a transaction, and
+// the check's failure ends the call with a 500.
 func TestCountCheckFailureStopsTheCount(t *testing.T) {
 	e := newBulkEnv(t)
 	e.c.i18n = realI18n(t)
@@ -144,6 +147,9 @@ func TestCountCheckFailureStopsTheCount(t *testing.T) {
 		calls := failExplainAt(t, 1)
 		err := f()
 		wantHTTP(t, err, http.StatusInternalServerError, "canceling statement")
+		if strings.Contains(err.Error(), "aborted") {
+			t.Errorf("%s: the COUNT ran after the failed check: %v", name, err)
+		}
 		if *calls != 1 {
 			t.Errorf("%s: %d plan reads, want 1", name, *calls)
 		}
@@ -229,5 +235,43 @@ func TestCountStaleCacheRefusesBulkCount(t *testing.T) {
 	}
 	if got, err := c.CountSubscribersMatching("", "", nil, ""); err != nil || got != cached+1 {
 		t.Errorf("after the refresh: %d %v, want %d", got, err, cached+1)
+	}
+}
+
+// The relations a COUNT's check names stay locked until the COUNT is done: a change of their
+// definition has to wait for it (LST-106). Right after the check, a schema change on another
+// connection cannot get its lock; once the COUNT has ended it can.
+func TestCountKeepsCheckedRelationsLocked(t *testing.T) {
+	e := newBulkEnv(t)
+	e.c.i18n = realI18n(t)
+	alter := func() error {
+		tx, err := e.db.Beginx()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`SET LOCAL lock_timeout = '150ms'`); err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.Exec(`ALTER TABLE subscribers ADD COLUMN lst106_probe INT`)
+		return err
+	}
+	var duringCheck error
+	t.Cleanup(WrapCountTableCheck(func(orig CheckSubCountTablesFunc) CheckSubCountTablesFunc {
+		return func(tx *sqlx.Tx, stmt string, args ...any) (error, error) {
+			refused, planErr := orig(tx, stmt, args...)
+			duringCheck = alter()
+			return refused, planErr
+		}
+	}))
+	n, err := e.c.CountSubscribersMatching("", `subscribers.attribs->>'city' = 'Seoul'`, []int{e.listA}, "")
+	if err != nil || n != 1 {
+		t.Fatalf("count: %d %v", n, err)
+	}
+	if duringCheck == nil || !strings.Contains(duringCheck.Error(), "lock timeout") {
+		t.Errorf("a schema change got through while the COUNT's transaction was open: %v", duringCheck)
+	}
+	if err := alter(); err != nil {
+		t.Errorf("a schema change still waits after the COUNT: %v", err)
 	}
 }
