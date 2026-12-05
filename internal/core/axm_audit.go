@@ -225,10 +225,12 @@ func (c *Core) ListNames(ids []int) (map[int]string, error) {
 	return out, nil
 }
 
-// CountBouncedSubscribers counts the subscribers that have a bounce record.
-func (c *Core) CountBouncedSubscribers() (int, error) {
+// CountBouncedSubscribers counts the subscribers that have a bounce record inside the filter
+// (campID 0 = any campaign, source "" = any source).
+func (c *Core) CountBouncedSubscribers(campID int, source string) (int, error) {
 	n := 0
-	err := c.db.Get(&n, `SELECT COUNT(DISTINCT subscriber_id) FROM bounces`)
+	err := c.db.Get(&n, `SELECT COUNT(DISTINCT subscriber_id) FROM bounces
+		WHERE ($1::INT = 0 OR campaign_id = $1::INT) AND ($2::TEXT = '' OR source = $2::TEXT)`, campID, source)
 	return n, err
 }
 
