@@ -1,7 +1,8 @@
-// LST-70: "select all, delete" on a bounces screen that is filtered by campaign / source must
-// carry the filter to the server, so it deletes what the screen shows and not every bounce.
-// The list is stubbed (more rows than a page, so the "select all" link shows); the delete is
-// stubbed too and only its query is read. The server side is covered by the Go DB test.
+// LST-70 / LST-107: "select all, delete" and "select all, block" on a bounces screen that is
+// filtered by campaign / source must carry the filter to the server, so they reach what the
+// screen shows and not every bounce. The list is stubbed (more rows than a page, so the "select
+// all" link shows); the delete and the block are stubbed too and only their query is read. The
+// server side is covered by the Go DB tests.
 const rows = Array.from({ length: 5 }, (_, i) => ({
   id: i + 1,
   type: 'soft',
@@ -29,7 +30,7 @@ const selectAllAndDelete = ({ confirm = true } = {}) => {
   }
 };
 
-describe('Bounces: delete all inside the filter', () => {
+describe('Bounces: delete / block all inside the filter', () => {
   beforeEach(() => {
     cy.viewport(1440, 1000);
     cy.intercept('DELETE', /\/api\/bounces/, { data: true }).as('del');
@@ -110,7 +111,7 @@ describe('Bounces: delete all inside the filter', () => {
 
   it('says the people left out of "block all" are people, not records', () => {
     cy.intercept('PUT', '/api/subscribers/blocklist', { data: { done: 1, skipped: 2 } }).as('block');
-    cy.intercept('PUT', '/api/bounces/blocklist', { data: { done: 1, skipped: 2 } }).as('blockAll');
+    cy.intercept('PUT', /\/api\/bounces\/blocklist/, { data: { done: 1, skipped: 2 } }).as('blockAll');
     stubList();
     cy.loginAndVisit('/admin/subscribers/bounces');
     cy.wait('@list');
@@ -121,5 +122,80 @@ describe('Bounces: delete all inside the filter', () => {
     cy.wait('@blockAll');
     cy.get('.modal.is-active').should('contain', 'Some people were left out')
       .and('contain', '2 people who are also on other teams');
+  });
+
+  // LST-107: "block" with "select all" carries the same filter. The rows are not blocked one by
+  // one (PUT /api/subscribers/blocklist) and the screen without a filter sends none.
+  describe('block all', () => {
+    beforeEach(() => {
+      cy.intercept('PUT', /\/api\/bounces\/blocklist/, { data: true }).as('blockAll');
+      cy.intercept('PUT', '/api/subscribers/blocklist', { data: true }).as('blockRows');
+    });
+
+    const selectAllAndBlock = ({ confirm = true } = {}) => {
+      cy.wait('@list');
+      cy.get('thead .b-checkbox').first().click();
+      cy.get('.actions a').contains('25').click();
+      cy.get('a[data-cy=btn-manage-blocklist]').click();
+      if (confirm) {
+        cy.get('.modal.is-active button.is-primary').last().click();
+      }
+    };
+
+    it('sends the campaign and the source', () => {
+      stubList();
+      cy.loginAndVisit(encodeURIComponent('/admin/subscribers/bounces?campaign_id=7&source=ses'));
+      selectAllAndBlock();
+      cy.wait('@blockAll').its('request.query').should('deep.equal', { campaign_id: '7', source: 'ses' });
+    });
+
+    it('sends only the filter that is set', () => {
+      stubList();
+      cy.loginAndVisit('/admin/subscribers/bounces?source=ses');
+      selectAllAndBlock();
+      cy.wait('@blockAll').its('request.query').should('deep.equal', { source: 'ses' });
+    });
+
+    it('sends no filter when the screen is not filtered', () => {
+      stubList();
+      cy.loginAndVisit('/admin/subscribers/bounces');
+      selectAllAndBlock();
+      cy.wait('@blockAll').its('request.query').should('deep.equal', {});
+    });
+
+    // A value the screen cannot read is not dropped (that would block every bounced person), it
+    // goes to the server, which refuses it.
+    it('passes an unreadable filter on: ?campaign_id=abc', () => {
+      stubList();
+      cy.loginAndVisit(encodeURIComponent('/admin/subscribers/bounces?campaign_id=abc'));
+      selectAllAndBlock();
+      cy.wait('@blockAll').its('request.query').should('deep.equal', { campaign_id: 'abc' });
+    });
+
+    // The confirm dialog outlives the screen: browser back leaves it open on another list. What
+    // it blocks is what was selected when it opened, filter included.
+    it('keeps the filter of the selection when back is pressed behind the open dialog', () => {
+      stubList();
+      cy.loginAndVisit('/admin/subscribers/bounces');
+      cy.wait('@list');
+      cy.get('tbody a').contains('ses').first().click();
+      cy.location('search').should('contain', 'source=ses');
+      selectAllAndBlock({ confirm: false });
+      cy.go('back');
+      cy.location('search').should('eq', '');
+      cy.get('.modal.is-active button.is-primary').last().click();
+      cy.wait('@blockAll').its('request.query').should('deep.equal', { source: 'ses' });
+    });
+
+    it('blocks the chosen rows by subscriber, not through the filter', () => {
+      stubList();
+      cy.loginAndVisit('/admin/subscribers/bounces?source=ses');
+      cy.wait('@list');
+      cy.get('tbody .b-checkbox').first().click();
+      cy.get('a[data-cy=btn-manage-blocklist]').click();
+      cy.get('.modal.is-active button.is-primary').last().click();
+      cy.wait('@blockRows').its('request.body').should('deep.equal', { ids: [100] });
+      cy.get('@blockAll.all').should('have.length', 0);
+    });
   });
 });

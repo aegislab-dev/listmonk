@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/knadh/listmonk/internal/auth"
 	"github.com/labstack/echo/v4"
+	"github.com/lib/pq"
 )
 
 // LST-70: "select all, delete" on a bounces screen that is filtered by campaign or source
@@ -146,6 +148,142 @@ func TestDeleteAllBouncesStaysInsideFilter(t *testing.T) {
 		}
 		if code, _ := del(q); code != 200 || total() != 4 {
 			t.Errorf("by id with %v: code %d, %d left (want 4)", f, code, total())
+		}
+	}
+}
+
+// LST-107: "select all, block" on a bounces screen that is filtered by campaign or source blocks
+// the people who have a bounce inside the filter, not everybody who ever bounced.
+func TestBlocklistAllBouncedStaysInsideFilter(t *testing.T) {
+	e := newRulesEnv(t)
+	var campA, campB int
+	e.get(&campA, `INSERT INTO campaigns(uuid,name,subject,from_email,body,messenger) VALUES(gen_random_uuid(),'A','S','test@example.invalid.example.net','b','email') RETURNING id`)
+	e.get(&campB, `INSERT INTO campaigns(uuid,name,subject,from_email,body,messenger) VALUES(gen_random_uuid(),'B','S','test@example.invalid.example.net','b','email') RETURNING id`)
+
+	// Five people on one list. Bounces: p1 A/api, p2 A/ses, p3 B/api, p4 no campaign/api, p5 none.
+	p := make([]int, 5)
+	for i := range p {
+		p[i] = e.person("bl"+itoa(i+1), e.aList, "confirmed")
+	}
+	e.db.MustExec(`DELETE FROM bounces`)
+	for _, r := range []struct {
+		who    int
+		camp   any
+		source string
+	}{{p[0], campA, "api"}, {p[1], campA, "ses"}, {p[2], campB, "api"}, {p[3], nil, "api"}} {
+		e.db.MustExec(`INSERT INTO bounces (subscriber_id, campaign_id, type, source, meta) VALUES ($1, $2, 'soft', $3, '{}')`, r.who, r.camp, r.source)
+	}
+	reset := func() {
+		e.db.MustExec(`UPDATE subscribers SET status = 'enabled' WHERE id = ANY($1)`, pq.Array(p))
+		e.db.MustExec(`UPDATE subscriber_lists SET status = 'confirmed' WHERE subscriber_id = ANY($1)`, pq.Array(p))
+		e.db.MustExec(`DELETE FROM axm_audit_log WHERE action = 'subscriber.blocklist'`)
+		for i, id := range p {
+			var n int
+			e.get(&n, `SELECT COUNT(*) FROM subscribers s JOIN subscriber_lists sl ON sl.subscriber_id = s.id
+				WHERE s.id = $1 AND s.status = 'enabled' AND sl.status = 'confirmed'`, id)
+			if n != 1 {
+				t.Fatalf("reset: p%d is not enabled and confirmed", i+1)
+			}
+		}
+	}
+	put := func(raw string) (int, string) {
+		req := httptest.NewRequest(http.MethodPut, "/api/bounces/blocklist?"+raw, nil)
+		c := echo.New().NewContext(req, httptest.NewRecorder())
+		c.Set(auth.UserHTTPCtxKey, e.as(e.superAdmin))
+		if err := e.a.BlocklistBouncedSubscribers(c); err != nil {
+			he, ok := err.(*echo.HTTPError)
+			if !ok {
+				t.Fatal(err)
+			}
+			return he.Code, fmt.Sprint(he.Message)
+		}
+		return http.StatusOK, ""
+	}
+	// who is blocked after the request: blocked people are blocklisted and unsubscribed from the
+	// list, everybody else is enabled and still confirmed.
+	check := func(name string, blocked ...int) {
+		t.Helper()
+		want := map[int]bool{}
+		for _, i := range blocked {
+			want[p[i-1]] = true
+		}
+		for i, id := range p {
+			var st, sl string
+			e.get(&st, `SELECT status::TEXT FROM subscribers WHERE id = $1`, id)
+			e.get(&sl, `SELECT status::TEXT FROM subscriber_lists WHERE subscriber_id = $1`, id)
+			ws, wl := "enabled", "confirmed"
+			if want[id] {
+				ws, wl = "blocklisted", "unsubscribed"
+			}
+			if st != ws || sl != wl {
+				t.Errorf("%s: p%d is %s / %s, want %s / %s", name, i+1, st, sl, ws, wl)
+			}
+		}
+	}
+
+	camp := func(id int) string { return "campaign_id=" + itoa(id) }
+	for _, c := range []struct {
+		name    string
+		raw     string
+		blocked []int
+		filter  map[string]any
+	}{
+		{"no filter blocks everybody who bounced", "", []int{1, 2, 3, 4}, nil},
+		{"campaign filter", camp(campA), []int{1, 2}, map[string]any{"campaign_id": float64(campA)}},
+		{"source filter", "source=api", []int{1, 3, 4}, map[string]any{"source": "api"}},
+		{"campaign and source", camp(campA) + "&source=ses", []int{2}, map[string]any{"campaign_id": float64(campA), "source": "ses"}},
+		{"unknown campaign blocks nobody", camp(campB + 1000), nil, map[string]any{"campaign_id": float64(campB + 1000)}},
+		{"unknown source blocks nobody", "source=nope", nil, map[string]any{"source": "nope"}},
+	} {
+		reset()
+		if code, msg := put(c.raw); code != 200 {
+			t.Errorf("%s: code %d %q", c.name, code, msg)
+			continue
+		}
+		check(c.name, c.blocked...)
+		rows := e.audits("action = 'subscriber.blocklist'")
+		if len(rows) != 1 || rows[0].Count == nil || *rows[0].Count != len(c.blocked) {
+			t.Errorf("%s: audit %+v, want one row with count %d", c.name, rows, len(c.blocked))
+			continue
+		}
+		var detail map[string]any
+		json.Unmarshal(rows[0].Detail, &detail)
+		if detail["via"] != "bounces" {
+			t.Errorf("%s: audit detail %v", c.name, detail)
+		}
+		for _, k := range []string{"campaign_id", "source"} {
+			if detail[k] != c.filter[k] {
+				t.Errorf("%s: audit detail %s = %v, want %v", c.name, k, detail[k], c.filter[k])
+			}
+		}
+	}
+
+	// A filter that cannot be read is refused with the wording the delete uses, and nobody is
+	// blocked: it must never read as "no filter".
+	badCamp := e.a.i18n.Ts("globals.messages.invalidID", "error", "campaign_id")
+	badSource := e.a.i18n.Ts("globals.messages.invalidFields", "name", "source")
+	badQuery := e.a.i18n.Ts("globals.messages.invalidFields", "name", "query")
+	for _, c := range []struct{ raw, msg string }{
+		{"campaign_id=abc", badCamp},
+		{"campaign_id=0", badCamp},
+		{"campaign_id=", badCamp},
+		{"campaign_id=" + itoa(campA) + "&campaign_id=" + itoa(campB), badCamp},
+		{"source=", badSource},
+		{"source=api&source=ses", badSource},
+		{"campaign_id=%zz", badQuery},
+		{"campaign_id=1%", badQuery},
+		{"source=%zz", badQuery},
+		{"source=a%2", badQuery},
+		{"campaign_id=7;x=1", badQuery},
+		{"source=api&campaign_id=%zz", badQuery},
+	} {
+		reset()
+		if code, msg := put(c.raw); code != 400 || msg != c.msg {
+			t.Errorf("?%s: code %d %q (want 400 %q)", c.raw, code, msg, c.msg)
+		}
+		check("refused ?" + c.raw)
+		if rows := e.audits("action = 'subscriber.blocklist'"); len(rows) != 0 {
+			t.Errorf("?%s: a refused request wrote an audit row: %+v", c.raw, rows)
 		}
 	}
 }
