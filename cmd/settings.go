@@ -367,6 +367,20 @@ func (a *App) UpdateSettingsByKey(c echo.Context) error {
 		b, _ = json.Marshal(footer)
 	}
 
+	// AXM (LST-108): the same refusal as the full save: a server's headers cannot set the tenant.
+	if key == "smtp" {
+		var servers []struct {
+			EmailHeaders []map[string]string `json:"email_headers"`
+		}
+		if err := json.Unmarshal(b, &servers); err == nil {
+			for _, s := range servers {
+				if badServerHeaders(s.EmailHeaders) {
+					return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("settings.smtp.sesTenantHeader"))
+				}
+			}
+		}
+	}
+
 	if key == "axm.sender_domains" || key == "axm.test_domains" || key == "axm.default_from" || key == "axm.default_reply_to" || key == "axm.from_addresses" {
 		set, err := a.core.GetSettings()
 		if err != nil {

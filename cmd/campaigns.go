@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/knadh/listmonk/internal/auth"
-	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/notifs"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v4"
@@ -796,18 +795,15 @@ func (a *App) TestCampaign(c echo.Context) error {
 	if len(a.cfg.SenderDomains) > 0 {
 		camp.FromEmail = resolveFrom(auth.GetUser(c), a.cfg.DefaultFrom, a.cfg.FromEmail, a.cfg.SenderDomains)
 	}
-	// AXM (LST-108): the test goes out with the tenant the same rule gives the user who tests it, and
-	// this process reads the switch from the database now. Whether the tenant is attached is decided
-	// by the worker when it hands the message over.
-	tenant, err := a.core.SESTenantFor(id, auth.GetUser(c).ID)
+	// AXM (LST-108): the test goes out with the tenant the same rule gives the user who tests it, for
+	// the messenger the request names. Whether the tenant is attached is decided by the worker when
+	// it hands the message over, by reading the switch then.
+	tenant, err := a.core.SESTenantForMessenger(id, auth.GetUser(c).ID, req.Messenger)
 	if err != nil {
 		a.testLimiter.giveBack(auth.GetUser(c).ID, slot, len(recips))
 		return err
 	}
-	a.manager.SetSESTenantEnabled(tenant.Enabled)
-	if core.IsEmailMessenger(req.Messenger) {
-		camp.AxmSESTenant = tenant.Name
-	}
+	camp.AxmSESTenant = tenant.Name
 	camp.Body = req.Body
 	camp.AltBody = req.AltBody
 	camp.Messenger = req.Messenger

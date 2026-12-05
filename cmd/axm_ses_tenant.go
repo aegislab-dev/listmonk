@@ -81,23 +81,25 @@ func (a *App) GetSESTenantSettings(c echo.Context) error {
 // and always works; turning it on or changing the default needs the revision that was read.
 func (a *App) UpdateSESTenantSettings(c echo.Context) error {
 	var req struct {
-		Enabled  bool    `json:"enabled"`
+		Enabled  *bool   `json:"enabled"`
 		Default  *string `json:"default"`
 		Revision string  `json:"revision"`
 	}
 	if err := c.Bind(&req); err != nil {
 		return err
 	}
+	// The switch must be named: an empty body is not an emergency off.
+	if req.Enabled == nil {
+		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "enabled"))
+	}
 	before, err := a.core.GetSESTenantSettings()
 	if err != nil {
 		return err
 	}
-	out, err := a.core.UpdateSESTenantSettings(req.Enabled, req.Default, req.Revision)
+	out, err := a.core.UpdateSESTenantSettings(*req.Enabled, req.Default, req.Revision)
 	if err != nil {
 		return err
 	}
-	// This instance sends by the new value at once; the others read it within seconds.
-	a.manager.SetSESTenantEnabled(out.Enabled)
 
 	var keys []string
 	if before.Enabled != out.Enabled {

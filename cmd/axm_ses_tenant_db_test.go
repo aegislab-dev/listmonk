@@ -483,8 +483,6 @@ func sesManager(e *sesEnv, msgr manager.Messenger, scan bool) *manager.Manager {
 	m := e.startManagerWith(e.store, msgr, io.Discard, func(c *manager.Config) {
 		c.ScanCampaigns = scan
 		c.Concurrency = 1
-		c.SESTenantRefresh = 30 * time.Millisecond
-		c.SESTenantFresh = 400 * time.Millisecond
 	})
 	e.t.Cleanup(m.Close)
 	return m
@@ -509,8 +507,8 @@ func TestSESTenantSwitchOffReachesQueuedMessages(t *testing.T) {
 		t.Fatal("no message")
 	}
 	// The worker holds the first message; the rest wait. Turn the switch off from another "instance".
+	// The off has succeeded: the very next message handed over is already without the tenant.
 	e.setSwitch(false, "")
-	time.Sleep(300 * time.Millisecond)
 	close(msgr.allow)
 	waitFor(t, "all messages", func() bool { return len(msgr.tenants()) >= 6 })
 	got := msgr.tenants()
@@ -524,36 +522,186 @@ func TestSESTenantSwitchOffReachesQueuedMessages(t *testing.T) {
 	}
 }
 
-// A switch that cannot be read for longer than the limit counts as off, and comes back when it can
-// be read again (S4); another instance changing the row is seen within the interval (S3).
-func TestSESTenantSwitchStaleIsOff(t *testing.T) {
+// The switch is read from the database for every message that is handed over: the first hand-over
+// after an off (set by another instance) has no tenant, with no wait in between, and a switch that
+// cannot be read counts as off and comes back when it can be read (S3, S4).
+func TestSESTenantSwitchIsReadAtHandOver(t *testing.T) {
 	e := newSESEnv(t)
-	sub := e.pfSub("enabled", "", map[int]string{e.aList: "confirmed"})
-	_ = sub
 	flaky := &flakyStore{store: e.store}
-	id := e.draft(e.aList)
-	if err := e.start(id, models.CampaignStatusRunning, e.ua); err != nil {
-		t.Fatal(err)
-	}
-	// Three campaigns' worth of messages would need a second send; one message at a time.
-	msgr := &tenantMessenger{}
-	m := e.startManagerWith(flaky, msgr, io.Discard, func(c *manager.Config) {
+	m := e.startManagerWith(flaky, &tenantMessenger{}, io.Discard, func(c *manager.Config) {
 		c.ScanCampaigns = false
-		c.SESTenantRefresh = 30 * time.Millisecond
-		c.SESTenantFresh = 300 * time.Millisecond
 	})
 	defer m.Close()
 	camp := &models.Campaign{AxmSESTenant: "tenant-a"}
-	_ = camp
-	waitFor(t, "the switch is read", func() bool { return m.SESTenantAttached(camp) == "tenant-a" })
-	// The database cannot be read any more.
+	if got := m.SESTenantAttached(camp); got != "tenant-a" {
+		t.Fatalf("on: %q", got)
+	}
+	// The database cannot be read: off.
 	flaky.fail.Store(true)
-	waitFor(t, "stale means off", func() bool { return m.SESTenantAttached(camp) == "" })
+	if got := m.SESTenantAttached(camp); got != "" {
+		t.Fatalf("unreadable: %q", got)
+	}
 	flaky.fail.Store(false)
-	waitFor(t, "the switch is read again", func() bool { return m.SESTenantAttached(camp) == "tenant-a" })
-	// Another instance turns it off in the database.
+	if got := m.SESTenantAttached(camp); got != "tenant-a" {
+		t.Fatalf("readable again: %q", got)
+	}
+	// Another instance turns it off in the database: the very next hand-over has none.
 	e.setSwitch(false, "")
-	waitFor(t, "off is seen", func() bool { return m.SESTenantAttached(camp) == "" })
+	if got := m.SESTenantAttached(camp); got != "" {
+		t.Fatalf("off, the next hand-over: %q", got)
+	}
+	// A campaign with no confirmed tenant never has one.
+	e.setSwitch(true, "")
+	if got := m.SESTenantAttached(&models.Campaign{}); got != "" {
+		t.Fatalf("no snapshot: %q", got)
+	}
+}
+
+// A test message that waits in the queue (the test send pushes a campaign message with the tenant
+// the rule gave) goes out without it when the switch was turned off while it waited (Q2).
+func TestSESTenantQueuedTestMessages(t *testing.T) {
+	e := newSESEnv(t)
+	id := e.draft(e.aList)
+	e.db.MustExec(`UPDATE campaigns SET content_type = 'html', body = '<p>Hi</p>' WHERE id = $1`, id)
+	msgr := &tenantMessenger{allow: make(chan struct{}), seen: make(chan struct{})}
+	m := sesManager(e, msgr, false)
+	camp, err := e.core.GetCampaignForPreview(id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := e.core.SESTenantFor(id, e.ua)
+	if err != nil || info.Name != "tenant-a" {
+		t.Fatalf("%+v %v", info, err)
+	}
+	camp.AxmSESTenant = info.Name
+	camp.Messenger = "email"
+	if err := camp.CompileTemplate(m.TemplateFuncs(&camp)); err != nil {
+		t.Fatal(err)
+	}
+	push := func(n int) {
+		sub := models.Subscriber{Base: models.Base{ID: n}, UUID: "11111111-1111-1111-1111-11111111111" + fmt.Sprint(n), Email: fmt.Sprintf("q%d@example.invalid", n), Name: "Q"}
+		msg, err := m.NewCampaignMessage(&camp, sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.PushCampaignMessage(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n := 1; n <= 4; n++ {
+		push(n)
+	}
+	select {
+	case <-msgr.seen:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no message")
+	}
+	// The worker holds message 1 (handed over with the tenant); 2-4 wait in the queue.
+	e.setSwitch(false, "")
+	close(msgr.allow)
+	waitFor(t, "all messages", func() bool { return len(msgr.tenants()) >= 4 })
+	got := msgr.tenants()
+	if got[0] != "tenant-a" {
+		t.Fatalf("the first: %q", got)
+	}
+	for _, tn := range got[1:] {
+		if tn != "" {
+			t.Fatalf("a queued test message went out with %q after the off: %q", tn, got)
+		}
+	}
+}
+
+// The switch is off when a campaign is started: the sender's team is still recorded, so that a campaign
+// that is paused and resumed after the switch was turned on goes out with that team's tenant, not the
+// default (R9).
+func TestSESTenantStartedWhileOffKeepsItsTeam(t *testing.T) {
+	e := newSESEnv(t)
+	e.setSwitch(false, "")
+	e.db.MustExec(`UPDATE settings SET value = '"review-default"'::JSONB WHERE key = 'axm.ses_tenant_default'`)
+	id := e.draft(e.aList)
+	if err := e.start(id, models.CampaignStatusScheduled, e.ua); err != nil {
+		t.Fatal(err)
+	}
+	r, ok := e.record(id)
+	if !ok || r.Team == nil || *r.Team != e.team1 || r.Tenant != nil || r.Source != core.SESTenantOff {
+		t.Fatalf("started while off: %+v %v", r, ok)
+	}
+	if got, _ := e.core.NextSESTenants([]int{id}); got[id] != "" {
+		t.Fatalf("a snapshot with the switch off: %v", got)
+	}
+	// Paused, the switch is turned on, and the same member resumes it: team 가's tenant.
+	e.db.MustExec(`UPDATE campaigns SET status = 'paused' WHERE id = $1`, id)
+	e.setSwitch(true, "review-default")
+	if err := e.start(id, models.CampaignStatusRunning, e.ua); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = e.record(id)
+	if r.Tenant == nil || *r.Tenant != "tenant-a" || r.Source != core.SESTenantTeam || r.Team == nil || *r.Team != e.team1 {
+		t.Fatalf("resumed after the switch was turned on: %+v", r)
+	}
+	// Somebody else resuming it keeps the recorded team too.
+	id2 := e.draft(e.aList)
+	e.setSwitch(false, "review-default")
+	if err := e.start(id2, models.CampaignStatusRunning, e.ua); err != nil {
+		t.Fatal(err)
+	}
+	e.db.MustExec(`UPDATE campaigns SET status = 'paused' WHERE id = $1`, id2)
+	e.setSwitch(true, "review-default")
+	if err := e.start(id2, models.CampaignStatusRunning, e.admin); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ = e.record(id2); r.Tenant == nil || *r.Tenant != "tenant-a" {
+		t.Fatalf("resumed by another user: %+v", r)
+	}
+}
+
+// A test send whose request names SMTP for a draft saved for another messenger gets the tenant by the
+// messenger of the request (R10); the stored one decides when the request names none.
+func TestSESTenantTestSendMessengerOfTheRequest(t *testing.T) {
+	e := newSESEnv(t)
+	id := e.draft(e.aList)
+	e.db.MustExec(`UPDATE campaigns SET messenger = 'webhook' WHERE id = $1`, id)
+	if info, err := e.core.SESTenantFor(id, e.ua); err != nil || info.Source != core.SESTenantNotEmail || info.Name != "" {
+		t.Fatalf("stored postback: %+v %v", info, err)
+	}
+	if info, err := e.core.SESTenantForMessenger(id, e.ua, "email"); err != nil || info.Name != "tenant-a" || info.Source != core.SESTenantTeam {
+		t.Fatalf("request names SMTP: %+v %v", info, err)
+	}
+	if info, err := e.core.SESTenantForMessenger(id, e.ua, "email-main"); err != nil || info.Name != "tenant-a" {
+		t.Fatalf("request names a named SMTP: %+v %v", info, err)
+	}
+	e.db.MustExec(`UPDATE campaigns SET messenger = 'email' WHERE id = $1`, id)
+	if info, err := e.core.SESTenantForMessenger(id, e.ua, "webhook"); err != nil || info.Source != core.SESTenantNotEmail {
+		t.Fatalf("request names postback: %+v %v", info, err)
+	}
+}
+
+// The keyed settings API refuses a server header that sets the tenant, as the full save does (H2), and
+// the dedicated API takes no body that does not name the switch (S5).
+func TestSESTenantSettingsEdges(t *testing.T) {
+	e := newSESEnv(t)
+	te := &testSendEnv{teamsEnv: e.teamsEnv}
+	for _, body := range []string{
+		`[{"name":"x","email_headers":[{"X-SES-TENANT":"server-test"}]}]`,
+		`[{"name":"x","email_headers":[{"x-ses-tenant ":"server-test"}]}]`,
+	} {
+		_, he := te.do(e.a.UpdateSettingsByKey, e.as(e.superAdmin), httptestReq("PUT", body), 0, map[string]string{"key": "smtp"})
+		if he == nil || he.Code != http.StatusBadRequest {
+			t.Fatalf("keyed smtp %s: %v", body, he)
+		}
+	}
+	// An empty object or a body without the switch changes nothing.
+	for _, body := range []string{`{}`, `{"default":"x"}`, `{"revision":"r"}`} {
+		e.setSwitch(true, "keep")
+		_, he := te.do(e.a.UpdateSESTenantSettings, e.as(e.superAdmin), httptestReq("PUT", body), 0, nil)
+		if he == nil || he.Code != http.StatusBadRequest {
+			t.Fatalf("body %s: %v", body, he)
+		}
+		cur, err := e.core.GetSESTenantSettings()
+		if err != nil || !cur.Enabled || cur.Default != "keep" {
+			t.Fatalf("body %s changed the settings: %+v %v", body, cur, err)
+		}
+	}
 }
 
 // flakyStore fails the switch reading on demand.
@@ -587,10 +735,7 @@ func TestSESTenantEndToEndSMTP(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		e.pfSub("enabled", "", map[int]string{e.aList: "confirmed"})
 	}
-	m := e.startManagerWith(e.store, emailer, io.Discard, func(c *manager.Config) {
-		c.SESTenantRefresh = 30 * time.Millisecond
-		c.SESTenantFresh = 500 * time.Millisecond
-	})
+	m := e.startManagerWith(e.store, emailer, io.Discard, nil)
 	defer m.Close()
 
 	id := e.draft(e.aList)
@@ -627,7 +772,6 @@ func TestSESTenantEndToEndSMTP(t *testing.T) {
 
 	// Off: the next campaign carries no tenant, and the server's tenant header is gone too.
 	e.setSwitch(false, "")
-	time.Sleep(200 * time.Millisecond)
 	fake.Reset()
 	id2 := e.draft(e.aList)
 	if err := e.start(id2, models.CampaignStatusRunning, e.ua); err != nil {

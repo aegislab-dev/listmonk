@@ -4,8 +4,9 @@
 -- The only input of the tenant rule (core.SESTenantFor), read as one row: the campaign's status and
 -- messenger, what was recorded for it (team and the confirmed tenant), the team of user $2 (a list
 -- role with a team tag) and its tenant, the tenant of the recorded team, and the switch and the
--- default. The caller gives only the IDs, so nothing it read earlier can differ from this.
-SELECT c.status::TEXT AS status, c.messenger,
+-- default. The caller gives only the IDs (and, for a test send, the messenger the request names
+-- instead of the stored one; '' = the stored one), so nothing it read earlier can differ from this.
+SELECT c.status::TEXT AS status, COALESCE(NULLIF($3, ''), c.messenger) AS messenger,
     (r.campaign_id IS NOT NULL) AS has_record,
     r.team_role_id AS rec_team_id, rt.name AS rec_team_name, rt.axm_ses_tenant AS rec_team_tenant,
     r.tenant AS rec_tenant, COALESCE(r.tenant_source, '') AS rec_source,

@@ -84,7 +84,7 @@ func IsEmailMessenger(m string) bool {
 // resolveSESTenant is the rule (LST-108). It is a function of the row alone.
 //
 //   - A campaign that does not go by SMTP has no tenant (not_email), and so has everything while the
-//     switch is off.
+//     switch is off (a draft or a paused campaign still gets its team settled, see below).
 //   - A running or scheduled campaign has the tenant that was confirmed when it was started or
 //     scheduled (the recorded snapshot); with no record, none.
 //   - A draft, and a paused campaign with no record, take the team of whoever sends now. A paused
@@ -97,12 +97,11 @@ func resolveSESTenant(in sesInputs) SESTenantInfo {
 		info.Source = SESTenantNotEmail
 		return info
 	}
-	if !in.Enabled {
-		info.Source = SESTenantOff
-		return info
-	}
-
 	if in.Status == models.CampaignStatusRunning || in.Status == models.CampaignStatusScheduled {
+		if !in.Enabled {
+			info.Source = SESTenantOff
+			return info
+		}
 		if in.HasRecord {
 			info.Name = strOf(in.RecTenant)
 			info.Source = in.RecSource
@@ -132,6 +131,13 @@ func resolveSESTenant(in sesInputs) SESTenantInfo {
 	if teamID != nil {
 		info.TeamID, info.TeamName = *teamID, teamName
 	}
+	// With the switch off there is no tenant, but the team is still settled (and recorded when the
+	// campaign is started) so that a campaign started while it is off keeps its sender's team and
+	// gets that team's tenant when it is resumed after the switch is turned on.
+	if !in.Enabled {
+		info.Source = SESTenantOff
+		return info
+	}
 	switch {
 	case teamID != nil && teamTenant != "":
 		info.Name, info.Source = teamTenant, SESTenantTeam
@@ -155,8 +161,15 @@ func (c *Core) sesTenantFail(err error) error {
 // (LST-108). It takes nothing but the two IDs, so every caller gets the same answer from the same
 // database state.
 func (c *Core) SESTenantFor(campID, userID int) (SESTenantInfo, error) {
+	return c.SESTenantForMessenger(campID, userID, "")
+}
+
+// SESTenantForMessenger is SESTenantFor for a test send whose request names a messenger of its own
+// (a draft saved for a webhook may be tested by SMTP): that messenger, not the stored one, decides
+// whether the mail goes by SMTP. "" means the campaign's own.
+func (c *Core) SESTenantForMessenger(campID, userID int, messenger string) (SESTenantInfo, error) {
 	var in sesInputs
-	if err := c.q.AxmSESTenantInputs.Get(&in, campID, userID); err != nil {
+	if err := c.q.AxmSESTenantInputs.Get(&in, campID, userID, messenger); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return SESTenantInfo{}, echo.NewHTTPError(http.StatusBadRequest,
 				c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.campaign}"))
@@ -169,7 +182,7 @@ func (c *Core) SESTenantFor(campID, userID int) (SESTenantInfo, error) {
 // sesTenantForTx is SESTenantFor on a transaction (the campaign row is locked by it).
 func (c *Core) sesTenantForTx(tx *sqlx.Tx, campID, userID int) (SESTenantInfo, error) {
 	var in sesInputs
-	if err := tx.Stmtx(c.q.AxmSESTenantInputs).Get(&in, campID, userID); err != nil {
+	if err := tx.Stmtx(c.q.AxmSESTenantInputs).Get(&in, campID, userID, ""); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return SESTenantInfo{}, echo.NewHTTPError(http.StatusBadRequest,
 				c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.campaign}"))
