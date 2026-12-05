@@ -136,6 +136,8 @@ FROM subscribers s WHERE s.id = ANY($1::INT[]);
 
 -- name: axm-query-subscribers-multi
 -- raw: true
+-- LST-105: the user's condition is in parentheses, so an OR in it stays inside this one condition
+-- and cannot get out of the list, status, search and cursor conditions above it.
 -- query-subscribers for more than one list ID (LST-42). The upstream query joins
 -- subscriber_lists, so a subscriber on two of the lists comes back twice. Here the same join
 -- and conditions only pick the IDs, and the rows are read once per subscriber. The join stays
@@ -151,7 +153,7 @@ SELECT subscribers.* FROM subscribers
         )
         WHERE (CARDINALITY($1) = 0 OR subscriber_lists.list_id = ANY($1::INT[]))
         AND (CASE WHEN $3 != '' THEN name ~* $3 OR email ~* $3 ELSE TRUE END)
-        AND %query%
+        AND (%query%)
     )
     ORDER BY %order% OFFSET $4 LIMIT (CASE WHEN $5 < 1 THEN NULL ELSE $5 END);
 
@@ -167,7 +169,7 @@ SELECT COUNT(DISTINCT subscribers.id) AS total FROM subscribers
     )
     WHERE (CARDINALITY($1) = 0 OR subscriber_lists.list_id = ANY($1::INT[]))
     AND (CASE WHEN $3 != '' THEN name ~* $3 OR email ~* $3 ELSE TRUE END)
-    AND %query%;
+    AND (%query%);
 
 -- name: axm-bounce-subscribers
 -- Team boundary on bounce records (LST-73). Who the bounces belong to: the bounces with the IDs $1
