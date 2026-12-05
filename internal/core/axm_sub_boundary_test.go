@@ -19,7 +19,7 @@ func TestSharedSubscriberExclusion(t *testing.T) {
 			t.Fatalf("%v: %s", c.ids, got)
 		}
 	}
-	if got := AndSQLExp("a = 1 OR b = 2", SharedSubscriberExclusion([]int{3})); got != "(a = 1 OR b = 2) AND ("+head+"{3}'::INT[]))))" {
+	if got := AndSQLExp("a = 1 OR b = 2", SharedSubscriberExclusion([]int{3})); got != "(a = 1 OR b = 2\n) AND ("+head+"{3}'::INT[])))\n)" {
 		t.Fatalf("%s", got)
 	}
 }
