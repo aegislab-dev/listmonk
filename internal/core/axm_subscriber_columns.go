@@ -75,7 +75,8 @@ func AttribFilterExp(raw []byte) (string, error) {
 // jsonPercent is the JSON escape of a percent sign: a backslash, then u0025.
 var jsonPercent = string(rune(92)) + "u0025"
 
-// AndSQLExp joins two optional SQL conditions.
+// AndSQLExp joins two optional SQL conditions. Each one ends in a line break: a -- note at the
+// end of the first would otherwise hide the closing parenthesis and the second condition (LST-110).
 func AndSQLExp(a, b string) string {
 	switch {
 	case a == "":
@@ -83,7 +84,7 @@ func AndSQLExp(a, b string) string {
 	case b == "":
 		return a
 	}
-	return "(" + a + ") AND (" + b + ")"
+	return "(" + a + "\n) AND (" + b + "\n)"
 }
 
 // AttribText shows one attribute value the way the subscribers table does: text as it is,

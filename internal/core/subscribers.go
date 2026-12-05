@@ -134,11 +134,11 @@ func (c *Core) QuerySubscribers(searchStr, queryExp string, listIDs []int, subSt
 
 	// stmt is the raw SQL query.
 	// One pass: text put in for one placeholder is never scanned for the other.
-	stmt := strings.NewReplacer("%query%", cond, "%order%", orderExp).Replace(c.q.QuerySubscribers)
+	stmt := strings.NewReplacer("%query%", cond+"\n", "%order%", orderExp).Replace(c.q.QuerySubscribers)
 	// With more than one list the upstream join returns a subscriber once per list they are
 	// on, so a query that reads every subscriber once takes its place (LST-42).
 	if len(listIDs) > 1 {
-		stmt = strings.NewReplacer("%query%", cond, "%order%", orderExp).Replace(c.q.AxmQuerySubscribersMulti)
+		stmt = strings.NewReplacer("%query%", cond+"\n", "%order%", orderExp).Replace(c.q.AxmQuerySubscribersMulti)
 	}
 
 	// Validate the tables used in the query.
@@ -265,7 +265,7 @@ func (c *Core) ExportSubscribers(searchStr, query string, subIDs, listIDs []int,
 		cond = query
 	}
 
-	stmt := strings.ReplaceAll(c.q.QuerySubscribersForExport, "%query%", cond)
+	stmt := strings.ReplaceAll(c.q.QuerySubscribersForExport, "%query%", cond+"\n")
 
 	// Validate the tables used in the query.
 	if err := validateQueryTables(c.db, stmt, allowedSubQueryTables,
@@ -290,8 +290,14 @@ func (c *Core) ExportSubscribers(searchStr, query string, subIDs, listIDs []int,
 			c.i18n.Ts("subscribers.errorPreparingQuery", "error", pqErrMsg(err)))
 	}
 
-	id := 0
+	id, batch := 0, 0
 	return func() ([]models.SubscriberExport, error) {
+		batch++
+		if err := exportBatchFault(batch); err != nil {
+			c.log.Printf("error exporting subscribers by query (batch %d): %v", batch, err)
+			return nil, echo.NewHTTPError(http.StatusInternalServerError,
+				c.i18n.Ts("globals.messages.errorFetching", "name", "{globals.terms.subscribers}", "error", err.Error()))
+		}
 		var out []models.SubscriberExport
 		if err := tx.Select(&out, pq.Array(listIDs), id, pq.Array(subIDs), subStatus, searchStr, batchSize); err != nil {
 			c.log.Printf("error exporting subscribers by query: %v", err)
@@ -652,10 +658,10 @@ func (c *Core) getSubscriberCountOpt(searchStr, queryExp, subStatus string, list
 
 	// Create a readonly transaction that just does COUNT() to obtain the count of results
 	// and to ensure that the arbitrary query is indeed readonly.
-	stmt := strings.ReplaceAll(c.q.QuerySubscribersCount, "%query%", queryExp)
+	stmt := strings.ReplaceAll(c.q.QuerySubscribersCount, "%query%", queryExp+"\n")
 	// More than one list: count people, not subscription rows (LST-42).
 	if len(listIDs) > 1 {
-		stmt = strings.ReplaceAll(c.q.AxmQuerySubscribersMultiCount, "%query%", queryExp)
+		stmt = strings.ReplaceAll(c.q.AxmQuerySubscribersMultiCount, "%query%", queryExp+"\n")
 	}
 	// A NULL array makes the list condition false; the check must see what the COUNT sees (LST-106).
 	if listIDs == nil {
@@ -779,7 +785,7 @@ func (c *Core) querySubscriberIDs(searchStr, queryExp string, listIDs []int, sub
 	}
 
 	// Validate the same query and arguments used to select the IDs.
-	stmt := strings.ReplaceAll(c.q.QuerySubscribersTpl, "%query%", cond)
+	stmt := strings.ReplaceAll(c.q.QuerySubscribersTpl, "%query%", cond+"\n")
 	args := []any{false, pq.Array(listIDs), subStatus, searchStr}
 	if err := validateQueryTables(c.db, stmt, allowedSubQueryTables, args...); err != nil {
 		return nil, err
