@@ -144,8 +144,8 @@ describe('Campaigns', () => {
     cy.get('td[data-label=Status] a').click();
     cy.get('.b-tabs nav a').eq(1).click();
     cy.window().then((win) => {
-      win.tinymce.editors[0].setContent(htmlBody);
-      win.tinymce.editors[0].save();
+      win.tinymce.get()[0].setContent(htmlBody);
+      win.tinymce.get()[0].save();
     });
     cy.get('button[data-cy=btn-save]').click();
 
@@ -271,8 +271,8 @@ describe('Campaigns', () => {
         cy.log(`format = ${c}`);
         if (c === 'richtext') {
           cy.window().then((win) => {
-            win.tinymce.editors[0].setContent(htmlBody);
-            win.tinymce.editors[0].save();
+            win.tinymce.get()[0].setContent(htmlBody);
+            win.tinymce.get()[0].save();
           });
           cy.wait(500);
         } else if (c === 'html') {
@@ -437,7 +437,7 @@ describe('Campaign image embed', () => {
 
   // Open the image dialog's media picker and upload/select image.
   const pickLogo = (upload) => {
-    cy.window().then((win) => win.tinymce.editors[0].execCommand('mceImage'));
+    cy.window().then((win) => win.tinymce.get()[0].execCommand('mceImage'));
     cy.get('.tox-dialog .tox-browse-url').click();
     if (upload) {
       cy.get('[data-cy=btn-toggle-upload]').click();
@@ -451,7 +451,7 @@ describe('Campaign image embed', () => {
   const richtext = (name, embed, upload) => {
     let id;
     newCampaign(name, 'richtext').then((cid) => { id = cid; });
-    cy.window().its('tinymce.editors.0').should('exist');
+    cy.window().should((win) => expect(win.tinymce.get()[0], 'editor').to.exist);
     pickLogo(upload);
     if (embed) {
       cy.get('.tox-dialog input[type=checkbox]').check({ force: true });
@@ -462,9 +462,9 @@ describe('Campaign image embed', () => {
 
     // The 'embed?' selection is stored on the <img data-embed> and must persist across reloads.
     cy.then(() => cy.visit(`/admin/campaigns/${id}#content`));
-    cy.window().its('tinymce.editors.0').should('exist');
+    cy.window().should((win) => expect(win.tinymce.get()[0], 'editor').to.exist);
     cy.window().then((win) => {
-      const ed = win.tinymce.editors[0];
+      const ed = win.tinymce.get()[0];
       ed.selection.select(ed.getBody().querySelector('img'));
       ed.execCommand('mceImage');
     });

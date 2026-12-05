@@ -749,6 +749,8 @@ def _build_test_image(ctx, steps, files, hashes, unit_only, key, tag, ebk, fek, 
     shutil.copy(out / 'listmonk', rt / 'listmonk')
     for f in ('config.toml.sample', 'LICENSE', 'README.md', 'FORK.md', 'docker-entrypoint.sh'):
         shutil.copy(ROOT / f, rt / f)
+    # TinyMCE 7 는 GPL 이라 고지 파일을 이미지에도 싣는다(Dockerfile.axm 최종 단계와 같은 COPY).
+    shutil.copytree(ROOT / 'frontend/public/static/tinymce/licenses', rt / 'licenses/tinymce')
     shutil.copy(HERE / 'runtime.Dockerfile', rt / 'Dockerfile')
     t0 = time.time()
     with Slot():
