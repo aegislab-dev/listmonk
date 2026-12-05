@@ -300,8 +300,7 @@
     "internal/core/users.go"
    ],
    "specs": [
-    "list-teams.cy.js",
-    "ses-tenant.cy.js"
+    "list-teams.cy.js"
    ]
   },
   {
@@ -523,9 +522,7 @@
     "internal/messenger/email/axm_ses_tenant*.go",
     "internal/testutil/fakesmtp/**",
     "queries/axm_ses_tenant.sql",
-    "frontend/src/components/SesTenantSettings.vue",
     "frontend/cypress/e2e/ses-tenant.cy.js",
-    "frontend/src/views/settings/smtp.vue",
     "internal/manager/manager.go",
     "internal/manager/pipe.go",
     "internal/messenger/email/email.go"
@@ -620,8 +617,7 @@
     "campaign-tracking-check.cy.js",
     "schedule-time.cy.js",
     "campaign-recent-exclude.cy.js",
-    "campaign-scheduled-edit.cy.js",
-    "ses-tenant.cy.js"
+    "campaign-scheduled-edit.cy.js"
    ]
   },
   {

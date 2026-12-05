@@ -51,11 +51,6 @@
         </div>
       </b-table-column>
 
-      <b-table-column v-slot="props" field="sesTenant" :label="$t('teams.sesTenant')" data-cy="col-ses-tenant">
-        <code v-if="props.row.sesTenant" data-cy="team-ses-tenant-cell">{{ props.row.sesTenant }}</code>
-        <span v-else class="has-text-grey" data-cy="team-ses-tenant-cell">{{ $t('teams.sesTenantNone') }}</span>
-      </b-table-column>
-
       <b-table-column v-slot="props" cell-class="actions" align="right">
         <div v-if="$can('roles:manage')">
           <a v-if="$can('users:get')" href="#" data-cy="btn-members" :aria-label="$t('teams.manageMembers')"

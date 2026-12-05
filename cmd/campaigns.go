@@ -509,9 +509,6 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 		UpdatedAt string `json:"updated_at"`
 		// SendAtPassed: the confirmation said that the send time has passed (LST-48).
 		SendAtPassed bool `json:"send_at_passed"`
-		// SESTenant (AXM, LST-108) is the tenant the confirmation showed ("" = none). Absent (nil)
-		// when the caller did not see one: the API, and the start that skips the check.
-		SESTenant *string `json:"ses_tenant"`
 	}{}
 	if err := c.Bind(&req); err != nil {
 		return err
@@ -566,7 +563,7 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 		}
 	}
 	// Update the campaign status in the DB.
-	out, err := a.core.UpdateCampaignStatusBy(id, req.Status, from, req.UpdatedAt, req.SendAtPassed, auth.GetUser(c).ID, req.SESTenant)
+	out, err := a.core.UpdateCampaignStatusBy(id, req.Status, from, req.UpdatedAt, req.SendAtPassed, auth.GetUser(c).ID)
 	if err != nil {
 		return err
 	}

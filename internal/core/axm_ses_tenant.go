@@ -181,10 +181,11 @@ func (c *Core) sesTenantForTx(tx *sqlx.Tx, campID, userID int) (SESTenantInfo, e
 
 // confirmSESTenant runs inside the status change of campaign campID from one status to another by
 // user userID. When the change starts or schedules the campaign (a draft or a paused campaign becoming
-// running or scheduled) it settles the tenant, compares it with what the confirmation showed (seen,
-// nil = the caller did not see one), and records the team and the tenant. A change that does not start
-// anything, and a call with no user (the server itself), records nothing.
-func (c *Core) confirmSESTenant(tx *sqlx.Tx, campID int, fromStatus, toStatus string, userID int, seen *string) error {
+// running or scheduled) it settles the tenant by the one rule and records the team and the tenant.
+// Nothing shows the tenant to the user, so there is nothing to compare it with: what is recorded is
+// what the sender uses. A change that does not start anything, and a call with no user (the server
+// itself), records nothing.
+func (c *Core) confirmSESTenant(tx *sqlx.Tx, campID int, fromStatus, toStatus string, userID int) error {
 	starts := (fromStatus == models.CampaignStatusDraft || fromStatus == models.CampaignStatusPaused) &&
 		(toStatus == models.CampaignStatusRunning || toStatus == models.CampaignStatusScheduled)
 	if !starts || userID <= 0 {
@@ -193,9 +194,6 @@ func (c *Core) confirmSESTenant(tx *sqlx.Tx, campID int, fromStatus, toStatus st
 	info, err := c.sesTenantForTx(tx, campID, userID)
 	if err != nil {
 		return err
-	}
-	if seen != nil && *seen != info.Name {
-		return echo.NewHTTPError(http.StatusConflict, c.i18n.T("campaigns.sesTenantChanged"))
 	}
 
 	// A paused campaign that has a record keeps its team: the rule above read it from the record.

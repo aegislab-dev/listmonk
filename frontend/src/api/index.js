@@ -588,19 +588,6 @@ export const updateSettings = async (data) => http.put(
   { loading: models.settings },
 );
 
-// The SES tenant switch and default tenant (LST-108) have an API of their own: the general
-// settings form never writes them.
-export const getSesTenantSettings = async () => http.get(
-  '/api/settings-ses-tenant',
-  { disableToast: true, camelCase: false },
-);
-
-export const updateSesTenantSettings = async (data) => http.put(
-  '/api/settings-ses-tenant',
-  data,
-  { camelCase: false },
-);
-
 export const updateSettingsByKey = async (key, data) => http.put(
   `/api/settings/${key}`,
   data,

@@ -1,6 +1,6 @@
-// The SES tenant of a team's campaign mail (LST-108): the team's tenant name, the switch and the
-// default on their own form, the tenant row of the pre-send window, and the header on the mail
-// that arrives in the test inbox. Synthetic data only.
+// The SES tenant of a team's campaign mail (LST-108): the team's tenant name (team API), the switch and
+// the default (their own API), and the header on the mail that arrives in the test inbox. There is no
+// screen for any of it. Synthetic data only.
 const stamp = Date.now();
 const teamA = `테넌트A${stamp}`;
 const teamB = `테넌트B${stamp}`;
@@ -8,7 +8,6 @@ const tenantA = `tenant-a-${stamp}`;
 const tenantB = `tenant-b-${stamp}`;
 const dflt = `default-${stamp}`;
 const pass = 'member-pass-1234';
-const win = '[data-cy=send-confirm]';
 const inbox = Cypress.expose('mailpitUrl');
 
 let roleId;
@@ -64,11 +63,9 @@ const finished = (id, tries = 40) => cy.request(`/api/campaigns/${id}`).then(({ 
   return body.data;
 });
 
-const startFromList = (key) => {
-  cy.visit('/admin/campaigns');
-  cy.contains('tbody tr', `Tenant ${key} ${stamp}`).find('[data-cy=btn-start]').click();
-  cy.get(`${win}[data-state=ready]`);
-};
+// Start a campaign through the status API as the user who is logged in (no screen is involved:
+// the tenant is not shown anywhere, it follows the team of whoever starts the campaign).
+const start = (key) => cy.request('PUT', `/api/campaigns/${camp[key]}/status`, { status: 'running' });
 
 const tenantSettings = (body, failOnStatusCode = true) => cy.request({
   method: 'PUT', url: '/api/settings-ses-tenant', body, failOnStatusCode,
@@ -101,43 +98,32 @@ describe('SES tenant of a team', () => {
     cy.request('DELETE', `/api/roles/${roleId}`);
   });
 
-  it('keeps the tenant name on the team form and shows it in the table', () => {
+  it('keeps the tenant name on the team through the team API', () => {
     cy.loginAndVisit('/admin/users/teams');
-    cy.get('[data-cy=btn-new]').click();
-    cy.get('[data-cy=team-name-input]').type(teamA);
-    cy.get('[data-cy=team-user-role]').select(`테넌트 팀원 ${stamp}`);
-    // A name that cannot be an SES tenant is refused on the form.
-    cy.get('[data-cy=team-ses-tenant]').type('not a tenant');
-    cy.get('[data-cy=team-form] [data-cy=btn-save]').click();
-    cy.get('[data-cy=team-form] .help.is-danger').should('contain', 'SES tenant name');
-    cy.get('[data-cy=team-ses-tenant]').clear().type(tenantA);
-    cy.get('[data-cy=team-form] [data-cy=btn-save]').click();
-    cy.contains('tr', teamA).find('[data-cy=team-ses-tenant-cell]').should('contain', tenantA);
-
+    cy.request('POST', '/api/teams', { name: teamA, user_role_id: roleId, ses_tenant: tenantA })
+      .then(({ body }) => { teamAId = body.data.id; });
     cy.request('POST', '/api/teams', { name: teamB, user_role_id: roleId, ses_tenant: tenantB })
       .then(({ body }) => { teamBId = body.data.id; });
-    cy.request('/api/teams').then(({ body }) => {
-      const a = body.data.find((t) => t.name === teamA);
-      teamAId = a.id;
-      expect(a.ses_tenant).to.equal(tenantA);
+    cy.then(() => cy.request('/api/teams')).then(({ body }) => {
+      expect(body.data.find((t) => t.name === teamA).ses_tenant).to.equal(tenantA);
+      expect(body.data.find((t) => t.name === teamB).ses_tenant).to.equal(tenantB);
     });
-    // A rename or a save without the field keeps it; an over-long name is refused by the server.
+    // A rename or a save without the field keeps it; a name that cannot be an SES tenant is refused.
     cy.then(() => cy.request('PUT', `/api/teams/${teamAId}`, { name: teamA, user_role_id: roleId }))
       .its('body.data.ses_tenant').should('eq', tenantA);
-    cy.then(() => cy.request({
-      method: 'PUT', url: `/api/teams/${teamAId}`, body: { name: teamA, user_role_id: roleId, ses_tenant: 'x'.repeat(65) }, failOnStatusCode: false,
-    })).its('status').should('eq', 400);
+    ['x'.repeat(65), 'not a tenant', 'ten ant'].forEach((bad) => {
+      cy.then(() => cy.request({
+        method: 'PUT', url: `/api/teams/${teamAId}`, body: { name: teamA, user_role_id: roleId, ses_tenant: bad }, failOnStatusCode: false,
+      })).its('status').should('eq', 400);
+    });
+    cy.then(() => cy.request(`/api/teams`)).its('body.data').should((d) => {
+      expect(d.find((t) => t.name === teamA).ses_tenant).to.equal(tenantA);
+    });
   });
 
-  it('saves the switch and the default tenant on their own block, outside the settings form', () => {
+  it('saves the switch and the default tenant through their own API, outside the settings form', () => {
     cy.loginAndVisit('/admin/settings');
-    cy.get('.b-tabs nav a').eq(5).click();
-    cy.get('[data-cy=ses-tenant-settings]').should('be.visible');
-    cy.get('[data-cy=ses-tenant-save]').should('be.disabled');
-    cy.get('[data-cy=ses-tenant-enabled]').click({ force: true });
-    cy.get('[data-cy=ses-tenant-default]').type(dflt);
-    cy.get('[data-cy=ses-tenant-save]').click();
-    cy.get('[data-cy=ses-tenant-off]').should('be.visible');
+    cy.request('/api/settings-ses-tenant').then(({ body }) => tenantSettings({ enabled: true, default: dflt, revision: body.data.revision }));
     cy.request('/api/settings-ses-tenant').its('body.data').should((d) => {
       expect(d.enabled).to.equal(true);
       expect(d.default).to.equal(dflt);
@@ -148,7 +134,7 @@ describe('SES tenant of a team', () => {
     });
     cy.request({ method: 'PUT', url: '/api/settings/axm.ses_tenant_enabled', body: false, failOnStatusCode: false })
       .its('status').should('eq', 400);
-    // An old revision cannot turn it on or change the default, and the off needs none.
+    // An old revision cannot turn it on or change the default.
     tenantSettings({ enabled: true, default: 'other', revision: '2000-01-01T00:00:00.000000Z' }, false).its('status').should('eq', 409);
     // A server header cannot set the tenant.
     cy.request('/api/settings').then(({ body }) => {
@@ -194,51 +180,41 @@ describe('SES tenant of a team', () => {
     makeUser('ua', teamAId);
     makeUser('ub', teamBId);
 
-    // Team 나's member starts the first one: the window and the mail say tenant B.
+    // Team B's member starts the first one: the mail says tenant B.
     cy.then(() => loginAs(`ub${stamp}`, '/admin/campaigns'));
-    startFromList('b');
-    cy.get('[data-cy=send-tenant]').should('contain', tenantB).and('have.attr', 'data-source', 'team');
-    cy.get('[data-cy=send-tenant-why]').should('contain', teamB);
-    cy.intercept('PUT', '/api/campaigns/*/status').as('status');
-    cy.get('[data-cy=send-ok]').click();
-    cy.wait('@status').its('request.body.ses_tenant').should('eq', tenantB);
+    cy.then(() => start('b'));
     cy.then(() => finished(camp.b));
     cy.then(() => mailHeaders(`Tenant b subject ${stamp}`)).then((h) => {
       expect(h['x-ses-tenant']).to.deep.equal([tenantB]);
     });
 
-    // Team 가's member starts the second one on the same two lists: tenant A.
+    // Team A's member starts the second one on the same two lists: tenant A.
     cy.then(() => loginAs(`ua${stamp}`, '/admin/campaigns'));
-    startFromList('a');
-    cy.get('[data-cy=send-tenant]').should('contain', tenantA);
-    cy.get('[data-cy=send-ok]').click();
+    cy.then(() => start('a'));
     cy.then(() => finished(camp.a));
     cy.then(() => mailHeaders(`Tenant a subject ${stamp}`)).then((h) => {
       expect(h['x-ses-tenant']).to.deep.equal([tenantA]);
     });
   });
 
-  it('shows what changed when the default tenant changes under the open window', () => {
-    // The admin is in no team: the default tenant.
+  it('uses the default tenant for somebody who is in no team, and keeps what was recorded', () => {
     cy.loginAndVisit('/admin/campaigns');
-    startFromList('stale');
-    cy.get('[data-cy=send-tenant]').should('contain', dflt).and('have.attr', 'data-source', 'default_no_team');
+    start('stale');
+    cy.then(() => finished(camp.stale));
+    cy.then(() => mailHeaders(`Tenant stale subject ${stamp}`)).then((h) => {
+      expect(h['x-ses-tenant']).to.deep.equal([dflt]);
+    });
+    // Changing the default afterwards does not touch a campaign that was already started.
     cy.request('/api/settings-ses-tenant').then(({ body }) => tenantSettings({
       enabled: true, default: `${dflt}-2`, revision: body.data.revision,
     }));
-    cy.get('[data-cy=send-ok]').click();
-    // Not started: the window reads again and shows the new tenant.
-    cy.get('[data-cy=send-tenant]').should('contain', `${dflt}-2`);
-    cy.request(`/api/campaigns/${camp.stale}`).its('body.data.status').should('eq', 'draft');
-    cy.get('[data-cy=send-cancel]').click();
+    cy.request('/api/settings-ses-tenant').its('body.data.default').should('eq', `${dflt}-2`);
   });
 
   it('sends without a tenant when the switch is off', () => {
     cy.loginAndVisit('/admin/campaigns');
     cy.request('/api/settings-ses-tenant').then(({ body }) => tenantSettings({ enabled: false, revision: body.data.revision }));
-    startFromList('off');
-    cy.get('[data-cy=send-tenant]').should('not.exist');
-    cy.get('[data-cy=send-ok]').click();
+    start('off');
     cy.then(() => finished(camp.off));
     cy.then(() => mailHeaders(`Tenant off subject ${stamp}`)).then((h) => {
       expect(h).to.not.have.property('x-ses-tenant');

@@ -180,7 +180,6 @@ export const sendConfirmModel = (pf, { tz, lang = 'ko', now = new Date() } = {})
     let why = 'zero';
     if (checks.some((c) => c.name === 'lists.none')) why = 'noList';
     else if (checks.some((c) => c.name === 'from.refused')) why = 'fromRefused';
-    else if (checks.some((c) => c.name === 'header.refused')) why = 'headerRefused';
     title = { key: `${K}.title.${why}`, params: {} };
   } else if (resume && when && until) {
     title = {

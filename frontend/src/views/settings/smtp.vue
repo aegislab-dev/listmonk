@@ -229,9 +229,6 @@
     <b-button @click="addSMTP" icon-left="plus" type="is-primary">
       {{ $t('globals.buttons.addNew') }}
     </b-button>
-
-    <!-- AXM (LST-108): saved on its own, not with the settings form. -->
-    <ses-tenant-settings v-if="$can('settings:get')" />
   </div>
 </template>
 
@@ -239,7 +236,6 @@
 import Vue from 'vue';
 import { mapState } from 'vuex';
 import { regDuration } from '../../constants';
-import SesTenantSettings from '../../components/SesTenantSettings.vue';
 
 const smtpTemplates = {
   gmail: {
@@ -272,8 +268,6 @@ const smtpTemplates = {
 };
 
 export default Vue.extend({
-  components: { SesTenantSettings },
-
   props: {
     form: {
       type: Object, default: () => { },

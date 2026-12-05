@@ -72,13 +72,13 @@ func (e *sesEnv) draft(lists ...int) int {
 	return e.pfCampaign("regular", "draft", lists...)
 }
 
-// start starts (or schedules) campaign id as a user, with the tenant the user saw (nil = none seen).
-func (e *sesEnv) start(id int, status string, user int, seen *string) error {
+// start starts (or schedules) campaign id as a user.
+func (e *sesEnv) start(id int, status string, user int) error {
 	e.t.Helper()
 	if status == models.CampaignStatusScheduled {
 		e.db.MustExec(`UPDATE campaigns SET send_at = NOW() + INTERVAL '1 day' WHERE id = $1`, id)
 	}
-	_, err := e.core.UpdateCampaignStatusBy(id, status, "", "", false, user, seen)
+	_, err := e.core.UpdateCampaignStatusBy(id, status, "", "", false, user)
 	return err
 }
 
@@ -116,10 +116,10 @@ func (e *sesEnv) tenantFor(id, user int) core.SESTenantInfo {
 func TestSESTenantIsTheStartersTeam(t *testing.T) {
 	e := newSESEnv(t)
 	c1, c2 := e.draft(e.bothList, e.shared2), e.draft(e.bothList, e.shared2)
-	if err := e.start(c1, models.CampaignStatusRunning, e.ub, nil); err != nil {
+	if err := e.start(c1, models.CampaignStatusRunning, e.ub); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.start(c2, models.CampaignStatusRunning, e.ua, nil); err != nil {
+	if err := e.start(c2, models.CampaignStatusRunning, e.ua); err != nil {
 		t.Fatal(err)
 	}
 	r1, _ := e.record(c1)
@@ -162,7 +162,7 @@ func TestSESTenantNoTeamAndEmptyTeam(t *testing.T) {
 	if info := e.tenantFor(onlyA, e.ub); info.Name != "default-t" || info.Source != core.SESTenantDefaultEmptyTeam || info.TeamName != "나" {
 		t.Fatalf("team without tenant: %+v", info)
 	}
-	if err := e.start(mixed, models.CampaignStatusRunning, e.admin, str("default-t")); err != nil {
+	if err := e.start(mixed, models.CampaignStatusRunning, e.admin); err != nil {
 		t.Fatal(err)
 	}
 	if r, ok := e.record(mixed); !ok || r.Team != nil || r.Tenant == nil || *r.Tenant != "default-t" {
@@ -175,42 +175,32 @@ func TestSESTenantNoTeamAndEmptyTeam(t *testing.T) {
 	}
 }
 
-// A start the confirmation did not see is refused when the tenant changed (409); a refused start
-// leaves nothing recorded and the campaign as it was (R3, R6).
+// The tenant is recorded when the campaign is started, and what is recorded is what the sender
+// uses: a change of the team's tenant afterwards does not move a running or scheduled campaign, a
+// restart (resume) settles it again, and a status change that starts nothing records nothing (R3, R6).
 func TestSESTenantConfirmedIsWhatIsSent(t *testing.T) {
 	e := newSESEnv(t)
 	id := e.draft(e.aList)
-	seen := e.tenantFor(id, e.ua).Name
-	if seen != "tenant-a" {
-		t.Fatal(seen)
+	if got := e.tenantFor(id, e.ua).Name; got != "tenant-a" {
+		t.Fatal(got)
 	}
 	e.db.MustExec(`UPDATE roles SET axm_ses_tenant = 'tenant-z' WHERE id = $1`, e.team1)
-	err := e.start(id, models.CampaignStatusRunning, e.ua, &seen)
-	if sesStatus(err) != http.StatusConflict {
-		t.Fatalf("a changed tenant: %v", err)
-	}
-	if _, ok := e.record(id); ok {
-		t.Fatal("a refused start recorded something")
-	}
-	var status string
-	e.get(&status, `SELECT status::TEXT FROM campaigns WHERE id = $1`, id)
-	if status != "draft" {
-		t.Fatal(status)
-	}
-	// Seen again: the new name goes.
-	seen = e.tenantFor(id, e.ua).Name
-	if err := e.start(id, models.CampaignStatusScheduled, e.ua, &seen); err != nil {
+	if err := e.start(id, models.CampaignStatusScheduled, e.ua); err != nil {
 		t.Fatal(err)
 	}
-	// The team's tenant changes after the confirmation: the scheduled campaign keeps its own.
+	// The team's tenant changes after the start: the scheduled campaign keeps its own.
 	e.db.MustExec(`UPDATE roles SET axm_ses_tenant = 'tenant-y' WHERE id = $1`, e.team1)
 	got, _ := e.core.NextSESTenants([]int{id})
 	if got[id] != "tenant-z" {
 		t.Fatalf("snapshot %v", got)
 	}
+	// The campaign is read by the rule too: a scheduled one answers with its snapshot.
+	if info := e.tenantFor(id, e.ua); info.Name != "tenant-z" {
+		t.Fatalf("rule for a scheduled campaign: %+v", info)
+	}
 	// A status check that is not a start records nothing.
 	other := e.draft(e.aList)
-	if _, err := e.core.UpdateCampaignStatusBy(other, models.CampaignStatusDraft, "", "", false, e.ua, nil); err == nil {
+	if _, err := e.core.UpdateCampaignStatusBy(other, models.CampaignStatusDraft, "", "", false, e.ua); err == nil {
 		t.Fatal("draft to draft")
 	}
 	if _, ok := e.record(other); ok {
@@ -228,7 +218,7 @@ func TestSESTenantPausedAndDraftAgain(t *testing.T) {
 	if info.Name != "tenant-a" || info.Source != core.SESTenantTeam {
 		t.Fatalf("paused without a record: %+v", info)
 	}
-	if err := e.start(old, models.CampaignStatusRunning, e.ua, &info.Name); err != nil {
+	if err := e.start(old, models.CampaignStatusRunning, e.ua); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := e.record(old); r.Team == nil || *r.Team != e.team1 {
@@ -239,7 +229,7 @@ func TestSESTenantPausedAndDraftAgain(t *testing.T) {
 	if got := e.tenantFor(old, e.ub); got.Name != "tenant-a" {
 		t.Fatalf("a record keeps its team: %+v", got)
 	}
-	if err := e.start(old, models.CampaignStatusRunning, e.ub, str("tenant-a")); err != nil {
+	if err := e.start(old, models.CampaignStatusRunning, e.ub); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := e.record(old); r.Team == nil || *r.Team != e.team1 {
@@ -248,16 +238,16 @@ func TestSESTenantPausedAndDraftAgain(t *testing.T) {
 
 	// Scheduled by 가, taken back to draft: a draft reads no record, 나 starts it with its own.
 	id := e.draft(e.aList)
-	if err := e.start(id, models.CampaignStatusScheduled, e.ua, nil); err != nil {
+	if err := e.start(id, models.CampaignStatusScheduled, e.ua); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.core.UpdateCampaignStatusBy(id, models.CampaignStatusDraft, "", "", false, e.ua, nil); err != nil {
+	if _, err := e.core.UpdateCampaignStatusBy(id, models.CampaignStatusDraft, "", "", false, e.ua); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.tenantFor(id, e.ub); got.Name != "tenant-b" {
 		t.Fatalf("a draft: %+v", got)
 	}
-	if err := e.start(id, models.CampaignStatusRunning, e.ub, nil); err != nil {
+	if err := e.start(id, models.CampaignStatusRunning, e.ub); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := e.record(id); r.Team == nil || *r.Team != e.team2 || *r.Tenant != "tenant-b" {
@@ -265,93 +255,73 @@ func TestSESTenantPausedAndDraftAgain(t *testing.T) {
 	}
 }
 
-// The confirmation and the status change through the HTTP handlers, for the SMTP messenger and a
-// named one, a draft and a paused campaign with and without a record (R7): what the window shows is
-// accepted by the status change. A campaign that does not go by SMTP has no tenant.
-func TestSESTenantConfirmThenStartHandlers(t *testing.T) {
+// The status change through the HTTP handler, for the SMTP messenger and a named one, a draft and a
+// paused campaign with and without a record (R7). A campaign that does not go by SMTP has no tenant.
+// The test send uses the same rule (R8).
+func TestSESTenantStatusHandlers(t *testing.T) {
 	e := newSESEnv(t)
 	ua := e.as(e.ua)
 	for _, tc := range []struct {
 		name, messenger, status string
 		record                  bool
-		want, source            string
+		want                    string
 	}{
-		{"draft", "email", "draft", false, "tenant-a", "team"},
-		{"named", "email-main", "draft", false, "tenant-a", "team"},
-		{"paused no record", "email", "paused", false, "tenant-a", "team"},
-		{"paused with record", "email-main", "paused", true, "tenant-b", "team"},
-		{"postback", "webhook", "draft", false, "", "not_email"},
+		{"draft", "email", "draft", false, "tenant-a"},
+		{"named", "email-main", "draft", false, "tenant-a"},
+		{"paused no record", "email", "paused", false, "tenant-a"},
+		{"paused with record", "email-main", "paused", true, "tenant-b"},
+		{"postback", "webhook", "draft", false, ""},
 	} {
 		id := e.draft(e.aList)
 		e.db.MustExec(`UPDATE campaigns SET messenger = $2, status = $3::campaign_status WHERE id = $1`, id, tc.messenger, tc.status)
 		if tc.record {
 			e.db.MustExec(`INSERT INTO axm_campaign_ses_tenants (campaign_id, team_role_id, tenant, tenant_source) VALUES ($1, $2, 'tenant-b', 'team')`, id, e.team2)
 		}
-		var pf struct {
-			SESTenant struct {
-				Name   string `json:"name"`
-				Source string `json:"source"`
-			} `json:"ses_tenant"`
-			UpdatedAt string `json:"updated_at"`
+		// What the sender would settle, read before the start by the rule everyone uses.
+		if got := e.tenantFor(id, e.ua); got.Name != tc.want {
+			t.Fatalf("%s: the rule says %+v", tc.name, got)
 		}
-		if err := json.Unmarshal(pfRead(t, e.teamsEnv, ua, fmt.Sprintf("/api/campaigns/%d/preflight", id), fmt.Sprint(id)), &pf); err != nil {
-			t.Fatal(err)
-		}
-		if pf.SESTenant.Name != tc.want || pf.SESTenant.Source != tc.source {
-			t.Fatalf("%s: the window says %+v", tc.name, pf.SESTenant)
-		}
-		body := fmt.Sprintf(`{"status":"running","ses_tenant":%q}`, pf.SESTenant.Name)
-		code, _ := e.call(e.a.UpdateCampaignStatus, ua, http.MethodPut, fmt.Sprintf("/api/campaigns/%d/status", id), fmt.Sprint(id), body)
+		code, _ := e.call(e.a.UpdateCampaignStatus, ua, http.MethodPut, fmt.Sprintf("/api/campaigns/%d/status", id), fmt.Sprint(id), `{"status":"running"}`)
 		if code != http.StatusOK {
 			t.Fatalf("%s: the start answered %d", tc.name, code)
+		}
+		if tc.want == "" {
+			if r, ok := e.record(id); ok && r.Tenant != nil {
+				t.Fatalf("%s: a tenant was recorded: %+v", tc.name, r)
+			}
+			continue
 		}
 		if r, ok := e.record(id); !ok || strDeref(r.Tenant) != tc.want {
 			t.Fatalf("%s: the record is %+v %v", tc.name, r, ok)
 		}
-		// The test-send rule is the same one.
-		if got := e.tenantFor(id, e.ua); got.Name != tc.want {
-			t.Fatalf("%s: %+v", tc.name, got)
-		}
 	}
 }
 
-// One rule: the window, the status change and the test send give the same name for every state
-// (R8, P1). The first is read through the handler, the others through the core.
+// One rule: what the status change records is what the rule says before it, for every state
+// (R8, P1), and the audit row of the start carries the same name and source.
 func TestSESTenantOneRuleEverywhere(t *testing.T) {
 	e := newSESEnv(t)
-	ub := e.as(e.ub)
 	for _, st := range []string{"draft", "paused"} {
 		id := e.draft(e.bList)
 		e.db.MustExec(`UPDATE campaigns SET status = $2::campaign_status WHERE id = $1`, id, st)
-		var pf struct {
-			SESTenant struct{ Name, Source string } `json:"ses_tenant"`
-		}
-		json.Unmarshal(pfRead(t, e.teamsEnv, ub, fmt.Sprintf("/api/campaigns/%d/preflight", id), fmt.Sprint(id)), &pf)
 		info := e.tenantFor(id, e.ub)
-		if pf.SESTenant.Name != info.Name || pf.SESTenant.Source != info.Source {
-			t.Fatalf("%s: window %+v, rule %+v", st, pf.SESTenant, info)
-		}
-		seen := info.Name
-		if err := e.start(id, models.CampaignStatusRunning, e.ub, &seen); err != nil {
+		if err := e.start(id, models.CampaignStatusRunning, e.ub); err != nil {
 			t.Fatalf("%s: %v", st, err)
 		}
-		if r, _ := e.record(id); strDeref(r.Tenant) != info.Name {
-			t.Fatalf("%s: recorded %+v", st, r)
+		if r, _ := e.record(id); strDeref(r.Tenant) != info.Name || r.Source != info.Source {
+			t.Fatalf("%s: recorded %+v, rule %+v", st, r, info)
 		}
 	}
-	// The window warns only when the switch is on and no tenant applies.
+	// With the switch on and no tenant that applies, the mail goes out for the account and the
+	// record says why (the only place a person can see it).
 	e.setSwitch(true, "")
+	e.db.MustExec(`UPDATE roles SET axm_ses_tenant = NULL WHERE id = $1`, e.team1)
 	none := e.draft(e.aList)
-	var pf struct {
-		Checks []models.PreflightCheck `json:"checks"`
+	if err := e.start(none, models.CampaignStatusRunning, e.ua); err != nil {
+		t.Fatal(err)
 	}
-	json.Unmarshal(pfRead(t, e.teamsEnv, e.as(e.superAdmin), fmt.Sprintf("/api/campaigns/%d/preflight", none), fmt.Sprint(none)), &pf)
-	warned := false
-	for _, c := range pf.Checks {
-		warned = warned || c.Key == "ses.tenant" && c.Level == models.PreflightWarn
-	}
-	if !warned {
-		t.Fatalf("no warning with no tenant: %+v", pf.Checks)
+	if r, _ := e.record(none); r.Tenant != nil || r.Source != core.SESTenantNone {
+		t.Fatalf("no tenant: %+v", r)
 	}
 }
 
@@ -528,7 +498,7 @@ func TestSESTenantSwitchOffReachesQueuedMessages(t *testing.T) {
 		e.pfSub("enabled", "", map[int]string{e.aList: "confirmed"})
 	}
 	id := e.draft(e.aList)
-	if err := e.start(id, models.CampaignStatusRunning, e.ua, str("tenant-a")); err != nil {
+	if err := e.start(id, models.CampaignStatusRunning, e.ua); err != nil {
 		t.Fatal(err)
 	}
 	msgr := &tenantMessenger{allow: make(chan struct{}), seen: make(chan struct{})}
@@ -562,7 +532,7 @@ func TestSESTenantSwitchStaleIsOff(t *testing.T) {
 	_ = sub
 	flaky := &flakyStore{store: e.store}
 	id := e.draft(e.aList)
-	if err := e.start(id, models.CampaignStatusRunning, e.ua, str("tenant-a")); err != nil {
+	if err := e.start(id, models.CampaignStatusRunning, e.ua); err != nil {
 		t.Fatal(err)
 	}
 	// Three campaigns' worth of messages would need a second send; one message at a time.
@@ -627,7 +597,7 @@ func TestSESTenantEndToEndSMTP(t *testing.T) {
 	// Headers that the API refuses, put in by SQL.
 	e.db.MustExec(`UPDATE campaigns SET headers = '[{"X-SES-TENANT":"tenant-b"},{"x-ses-configuration-set":"evil"}]'::JSONB WHERE id = $1`, id)
 	// The API would refuse this start; the core does not look at headers, so go through it.
-	if err := e.start(id, models.CampaignStatusRunning, e.ua, str("tenant-a")); err != nil {
+	if err := e.start(id, models.CampaignStatusRunning, e.ua); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "3 mails", func() bool { return len(fake.Mails()) >= 3 })
@@ -660,7 +630,7 @@ func TestSESTenantEndToEndSMTP(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	fake.Reset()
 	id2 := e.draft(e.aList)
-	if err := e.start(id2, models.CampaignStatusRunning, e.ua, nil); err != nil {
+	if err := e.start(id2, models.CampaignStatusRunning, e.ua); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "3 more mails", func() bool { return len(fake.Mails()) >= 3 })
