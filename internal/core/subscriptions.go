@@ -45,7 +45,7 @@ func (c *Core) AddSubscriptionsByQuery(searchStr, queryExp string, sourceListIDs
 		sourceListIDs = []int{}
 	}
 
-	// AXM (LST-109): see axm_bulk_add.go.
+	// AXM (LST-109): see axm_draws_bulk_add.go.
 	err := c.execBulkAdd(searchStr, queryExp, sourceListIDs, subStatus, targetListIDs, status)
 	if err != nil {
 		c.log.Printf("error adding subscriptions by query: %v", err)
