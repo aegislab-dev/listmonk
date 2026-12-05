@@ -2,6 +2,7 @@ package core
 
 import (
 	"net/http"
+	urlpkg "net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -152,5 +153,87 @@ func TestCountCheckFailureStopsTheCount(t *testing.T) {
 		if *calls != 1 {
 			t.Errorf("%s: %d plan reads, want 1", name, *calls)
 		}
+	}
+}
+
+// lockTimeoutDB opens another connection pool to the test schema where a statement waits at most
+// 100 ms for a lock.
+func lockTimeoutDB(t *testing.T, db *sqlx.DB) *sqlx.DB {
+	t.Helper()
+	var schema string
+	if err := db.Get(&schema, `SELECT current_schema()`); err != nil {
+		t.Fatal(err)
+	}
+	dsn := os.Getenv("AXM_TEST_DB_URL")
+	if strings.HasPrefix(dsn, "postgres") {
+		u, err := urlpkg.Parse(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := u.Query()
+		v.Set("search_path", schema+",public")
+		v.Set("lock_timeout", "100ms")
+		u.RawQuery = v.Encode()
+		dsn = u.String()
+	} else {
+		dsn += " search_path=" + schema + ",public lock_timeout=100ms"
+	}
+	d, err := sqlx.Connect("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetMaxOpenConns(2)
+	t.Cleanup(func() { d.Close() })
+	return d
+}
+
+// A bulk action with no condition counts from the cached totals, which are refreshed first. When
+// the refresh fails the count does not go on with the old numbers: it fails, so the action is
+// refused (LST-106). The screen's count is not touched by this, and neither is a site that keeps
+// its cache on purpose (CacheSlowQueries).
+func TestCountStaleCacheRefusesBulkCount(t *testing.T) {
+	e := newBulkEnv(t)
+	e.c.i18n = realI18n(t)
+	c := testCore(t, lockTimeoutDB(t, e.db), e.q)
+	c.i18n = e.c.i18n
+
+	e.db.MustExec(`REFRESH MATERIALIZED VIEW mat_list_subscriber_stats`)
+	testSub(e.db, `{}`, "enabled") // the cache is one person behind
+	var cached int
+	if err := e.db.Get(&cached, `SELECT COALESCE(SUM(subscriber_count), 0) FROM mat_list_subscriber_stats WHERE list_id = 0`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Somebody reads the cache and holds the read: the refresh cannot get its lock.
+	tx, err := e.db.Beginx()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }() // a failed check must not leave the lock to block the schema's drop
+	if _, err := tx.Exec(`SELECT 1 FROM mat_list_subscriber_stats LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
+	n, err := c.CountSubscribersMatching("", "", nil, "")
+	wantHTTP(t, err, http.StatusInternalServerError, "lock timeout")
+	if n != 0 {
+		t.Errorf("counted %d with a cache that could not be refreshed", n)
+	}
+	// What the screen asks (a count with the cache) is not made to fail by it: it uses what is there.
+	if got, err := c.getSubscriberCount("", "", "", nil); err != nil || got != cached {
+		t.Errorf("screen count: %d %v, want the cached %d", got, err, cached)
+	}
+	// A site that keeps its cache on purpose is not refreshed and so never refused.
+	c.consts.CacheSlowQueries = true
+	if got, err := c.CountSubscribersMatching("", "", nil, ""); err != nil || got != cached {
+		t.Errorf("kept cache: %d %v, want %d", got, err, cached)
+	}
+	c.consts.CacheSlowQueries = false
+
+	// Without the other reader the refresh works and the count is current.
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.CountSubscribersMatching("", "", nil, ""); err != nil || got != cached+1 {
+		t.Errorf("after the refresh: %d %v, want %d", got, err, cached+1)
 	}
 }

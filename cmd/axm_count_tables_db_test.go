@@ -288,3 +288,61 @@ func TestQueryAndExportKeepErrors(t *testing.T) {
 		t.Errorf("screen with a failed plan read: %d %q (%d reads)", code, msg, *calls)
 	}
 }
+
+// The same for "all, with no condition": the audit count and the people reached come from the cached
+// totals, which are refreshed first. A refresh that fails refuses the action: before this a
+// delete went on with a number that was one person behind (LST-106).
+func TestBulkQueryAllRefusedWhenCacheCannotBeRefreshed(t *testing.T) {
+	for _, act := range bulkActions()[:2] {
+		t.Run(act.name, func(t *testing.T) {
+			e := newCountEnv(t)
+			db := withSearchPath(t, e.dsn, e.schema+",public")
+			if strings.HasPrefix(db, "postgres") {
+				db += "&lock_timeout=100ms"
+			} else {
+				db += " lock_timeout=100ms"
+			}
+			d, err := sqlx.Connect("postgres", db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			e.a.core = core.New(&core.Opt{DB: d.Unsafe(), Queries: e.q, Log: log.New(io.Discard, "", 0), I18n: e.a.i18n}, nil)
+
+			e.db.MustExec(`REFRESH MATERIALIZED VIEW mat_list_subscriber_stats`)
+			e.person("late", e.aList, "confirmed") // the cache is one person behind
+			before := e.state()
+
+			tx, err := e.db.Beginx()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			if _, err := tx.Exec(`SELECT 1 FROM mat_list_subscriber_stats LIMIT 1`); err != nil {
+				t.Fatal(err)
+			}
+			code, msg := e.reply(act.h(e.a), e.adminU, act.method, act.target, `{"all":true}`)
+			if code != http.StatusInternalServerError || !strings.Contains(msg, "lock timeout") {
+				t.Errorf("%d %q", code, msg)
+			}
+			if e.state() != before || e.subAudits() != 0 {
+				t.Fatalf("something changed (audit rows %d)", e.subAudits())
+			}
+
+			// The reader is gone: the cache is refreshed, the action runs, and its count is the real one.
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			var total int
+			e.get(&total, `SELECT COUNT(*) FROM subscribers`)
+			if code, msg := e.reply(act.h(e.a), e.adminU, act.method, act.target, `{"all":true}`); code != 200 {
+				t.Fatalf("%d %s", code, msg)
+			}
+			var count int
+			e.get(&count, `SELECT count FROM axm_audit_log WHERE action LIKE 'subscriber.%'`)
+			if count != total {
+				t.Errorf("audit count %d, the action reached %d", count, total)
+			}
+		})
+	}
+}

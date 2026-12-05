@@ -110,7 +110,8 @@ func (c *Core) CountSubscribersMatching(searchStr, queryExp string, listIDs []in
 	if queryExp == "" && (searchStr != "" || subStatus != "" || len(listIDs) > 0) {
 		queryExp = "TRUE"
 	}
-	return c.getSubscriberCount(searchStr, queryExp, subStatus, listIDs)
+	// The numbers are for a bulk action: a cache that cannot be refreshed refuses the action (LST-106).
+	return c.getSubscriberCountOpt(searchStr, queryExp, subStatus, listIDs, true)
 }
 
 // DeletedCampaign is a campaign a delete reached, with the values it had when it was deleted

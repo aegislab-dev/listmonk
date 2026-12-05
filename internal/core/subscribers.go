@@ -622,6 +622,13 @@ func (c *Core) DeleteBlocklistedSubscribers() (int, error) {
 }
 
 func (c *Core) getSubscriberCount(searchStr, queryExp, subStatus string, listIDs []int) (int, error) {
+	return c.getSubscriberCountOpt(searchStr, queryExp, subStatus, listIDs, false)
+}
+
+// getSubscriberCountOpt counts the subscribers. With strictCache, a count taken from the cached
+// totals fails when the cache cannot be refreshed (LST-106): a bulk action must not count with
+// numbers it knows are old. The screen and the export keep going with the old totals, as upstream.
+func (c *Core) getSubscriberCountOpt(searchStr, queryExp, subStatus string, listIDs []int, strictCache bool) (int, error) {
 	var resolveErr error
 	listIDs, queryExp, resolveErr = c.resolveDynamicListQuery(listIDs, subStatus, queryExp)
 	if resolveErr != nil {
@@ -629,7 +636,10 @@ func (c *Core) getSubscriberCount(searchStr, queryExp, subStatus string, listIDs
 	}
 	// If there's no condition, it's a "get all" call which can probably be optionally pulled from cache.
 	if queryExp == "" {
-		_ = c.refreshCache(matListSubStats, false)
+		if err := c.refreshCache(matListSubStats, false); err != nil && strictCache {
+			return 0, echo.NewHTTPError(http.StatusInternalServerError,
+				c.i18n.Ts("globals.messages.errorFetching", "name", "{globals.terms.subscribers}", "error", pqErrMsg(err)))
+		}
 
 		total := 0
 		if err := c.q.QuerySubscribersCountAll.Get(&total, pq.Array(listIDs), subStatus); err != nil {
