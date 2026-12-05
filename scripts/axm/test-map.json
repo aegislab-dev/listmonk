@@ -362,7 +362,8 @@
   {
    "paths": [
     "cmd/subscribers.go",
-    "internal/core/subscribers.go"
+    "internal/core/subscribers.go",
+    "internal/core/axm_count_tables.go"
    ],
    "specs": [
     "subscriber-columns.cy.js",

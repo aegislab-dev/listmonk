@@ -222,11 +222,16 @@ func ownListsOnly(allPerm bool, permitted []int) []int {
 // condition leaves out the locked subscribers, the count is the number the action reaches
 // without them, and detail.skipped_shared is how many were left out. cond is the user's own
 // condition (already checked for subscribers:sql_query); the added part is not theirs.
-func (a *App) guardBulkQuery(u auth.User, req subQueryReq, cond string, listIDs []int) (string, bulkQuery) {
-	bq := a.countBulkQuery(req, cond, listIDs)
+// A count that fails refuses the whole action (LST-106): the error is returned, and the caller
+// must not run the action.
+func (a *App) guardBulkQuery(u auth.User, req subQueryReq, cond string, listIDs []int) (string, bulkQuery, error) {
+	bq, err := a.countBulkQuery(req, cond, listIDs)
+	if err != nil {
+		return cond, bq, err
+	}
 	all, manage := u.GetPermittedLists(auth.PermTypeManage)
 	if all {
-		return cond, bq
+		return cond, bq, nil
 	}
 	guarded := core.AndSQLExp(cond, core.SharedSubscriberExclusion(manage))
 	// Both numbers are counted now and exactly. With no condition at all the first count
@@ -236,11 +241,14 @@ func (a *App) guardBulkQuery(u auth.User, req subQueryReq, cond string, listIDs 
 		exact = "TRUE"
 	}
 	total, err := a.core.CountSubscribersMatching(req.Search, exact, listIDs, req.SubscriptionStatus)
-	n, err2 := a.core.CountSubscribersMatching(req.Search, guarded, listIDs, req.SubscriptionStatus)
-	if err != nil || err2 != nil {
-		a.log.Printf("error counting subscribers for the audit log: %v %v", err, err2)
-		bq.counted = false
-		return guarded, bq
+	if err != nil {
+		a.log.Printf("error counting subscribers for the audit log: %v", err)
+		return guarded, bq, err
+	}
+	n, err := a.core.CountSubscribersMatching(req.Search, guarded, listIDs, req.SubscriptionStatus)
+	if err != nil {
+		a.log.Printf("error counting subscribers for the audit log: %v", err)
+		return guarded, bq, err
 	}
 	skipped := total - n
 	if skipped < 0 {
@@ -249,7 +257,7 @@ func (a *App) guardBulkQuery(u auth.User, req subQueryReq, cond string, listIDs 
 	}
 	bq.detail["skipped_shared"] = skipped
 	bq.count, bq.counted = n, true
-	return guarded, bq
+	return guarded, bq, nil
 }
 
 // restrictImportOverwrite switches off "overwrite name and attributes" in an import by a user

@@ -320,9 +320,10 @@ type bulkQuery struct {
 }
 
 // countBulkQuery counts the subscribers a bulk action by query is about to reach and keeps
-// the conditions for its audit row. A count that fails is left out (the action reports its
-// own error). The e-mail addresses in a condition are hidden when the row is written.
-func (a *App) countBulkQuery(req subQueryReq, query string, sourceListIDs []int) bulkQuery {
+// the conditions for its audit row. A count that fails refuses the whole action (LST-106): the
+// error is returned and nothing is changed. The e-mail addresses in a condition are hidden when
+// the row is written.
+func (a *App) countBulkQuery(req subQueryReq, query string, sourceListIDs []int) (bulkQuery, error) {
 	b := bulkQuery{detail: map[string]any{"by": "query", "counted": "before"}}
 	if req.All {
 		b.detail["all"] = true
@@ -342,10 +343,10 @@ func (a *App) countBulkQuery(req subQueryReq, query string, sourceListIDs []int)
 	n, err := a.core.CountSubscribersMatching(req.Search, query, sourceListIDs, req.SubscriptionStatus)
 	if err != nil {
 		a.log.Printf("error counting subscribers for the audit log: %v", err)
-		return b
+		return b, err
 	}
 	b.count, b.counted = n, true
-	return b
+	return b, nil
 }
 
 // auditBulkQuery writes the row of a bulk action by query.
