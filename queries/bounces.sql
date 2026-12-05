@@ -69,8 +69,12 @@ WITH sub AS (
 DELETE FROM bounces WHERE subscriber_id = (SELECT id FROM sub);
 
 -- name: blocklist-bounced-subscribers
+-- Blocklists everybody who has a bounce inside the filter: $1 campaign id (0 = any), $2 source
+-- ('' = any), the same filter query-bounces and delete-bounces take, so "select all" on a
+-- filtered screen stays inside it.
 WITH subs AS (
     SELECT subscriber_id FROM bounces
+    WHERE ($1::INT = 0 OR campaign_id = $1::INT) AND ($2::TEXT = '' OR source = $2::TEXT)
 ),
 b AS (
     UPDATE subscribers SET status='blocklisted', updated_at=NOW()

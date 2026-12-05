@@ -20,7 +20,7 @@
             <a class="a" href="#" @click.prevent="confirmDelete" data-cy="btn-delete">
               <b-icon icon="trash-can-outline" size="is-small" /> {{ $t('globals.buttons.delete') }}
             </a>
-            <a class="a" href="#" @click.prevent="$utils.confirm(null, () => blocklistSubscribers())"
+            <a class="a" href="#" @click.prevent="confirmBlocklist"
               data-cy="btn-manage-blocklist">
               <b-icon icon="account-off-outline" size="is-small" /> {{ $t('import.blocklist') }}
             </a>
@@ -109,7 +109,8 @@ export default Vue.extend({
     return {
       bounces: {},
 
-      // campaign_id / source of the address as written, sent along with "delete all".
+      // campaign_id / source of the address as written, sent along with "delete all" and
+      // "block all".
       routeFilter: {},
 
       // Table bulk row selection states.
@@ -218,7 +219,21 @@ export default Vue.extend({
       });
     },
 
-    blocklistSubscribers() {
+    // Like confirmDelete: what is blocked is fixed at the moment of the click. Chosen rows go by
+    // subscriber; "select all" goes by the campaign / source filter of the address as written, so
+    // it blocks the people the screen shows and not everybody who ever bounced. A value that
+    // cannot be read (campaign_id=abc, or empty) is refused by the server instead of being dropped.
+    confirmBlocklist() {
+      let target;
+      if (!this.bulk.all && this.bulk.checked.length > 0) {
+        target = { ids: this.bulk.checked.map((s) => s.subscriberId) };
+      } else {
+        target = { filter: { ...this.routeFilter } };
+      }
+      this.$utils.confirm(null, () => this.blocklistSubscribers(target));
+    },
+
+    blocklistSubscribers(target) {
       const cb = (resp) => {
         this.getBounces();
         if (this.skippedNotice(resp, true)) {
@@ -227,13 +242,12 @@ export default Vue.extend({
         this.$utils.toast(this.$t('globals.messages.done'));
       };
 
-      if (!this.bulk.all && this.bulk.checked.length > 0) {
-        const subIds = this.bulk.checked.map((s) => s.subscriberId);
-        this.$api.blocklistSubscribers({ ids: subIds }).then(cb);
+      if (target.ids) {
+        this.$api.blocklistSubscribers({ ids: target.ids }).then(cb);
         return;
       }
 
-      this.$api.blocklistBouncedSubscribers({ all: true }).then(cb);
+      this.$api.blocklistBouncedSubscribers(target.filter).then(cb);
     },
   },
 

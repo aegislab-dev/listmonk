@@ -289,9 +289,10 @@ export const deleteBounces = async (params) => http.delete(
   { params, loading: models.bounces },
 );
 
-export const blocklistBouncedSubscribers = async () => http.put(
+export const blocklistBouncedSubscribers = async (params) => http.put(
   '/api/bounces/blocklist',
-  { loading: models.bounces },
+  null,
+  { params, loading: models.bounces },
 );
 
 // onHeaders gets the response headers: X-Axm-Address-Warn says the address came in with a warning.

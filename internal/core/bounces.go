@@ -134,7 +134,14 @@ func (c *Core) RecordBounce(b models.Bounce) error {
 
 // BlocklistBouncedSubscribers blocklists all bounced subscribers.
 func (c *Core) BlocklistBouncedSubscribers() error {
-	if _, err := c.q.BlocklistBouncedSubscribers.Exec(); err != nil {
+	return c.BlocklistBouncedSubscribersFiltered(0, "")
+}
+
+// BlocklistBouncedSubscribersFiltered blocklists everybody who has a bounce that matches campID
+// (0 = any campaign) and source ("" = any source), which is what the bounces screen shows when
+// it is filtered.
+func (c *Core) BlocklistBouncedSubscribersFiltered(campID int, source string) error {
+	if _, err := c.q.BlocklistBouncedSubscribers.Exec(campID, source); err != nil {
 		c.log.Printf("error blocklisting bounced subscribers: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError, c.i18n.Ts("subscribers.errorBlocklisting", "error", err.Error()))
 	}
