@@ -469,7 +469,7 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 		// AXM (LST-67): a scheduled campaign goes out at its time with nothing between, so what
 		// it would reach is judged again when it is saved, and a save that leaves nobody to send
 		// to is refused (the schedule stays as it was).
-		out, err = a.core.UpdateScheduledCampaign(c.Request().Context(), id, o.Campaign, o.ListIDs, o.MediaIDs, a.scheduledSaveCheck)
+		out, err = a.core.UpdateScheduledCampaignBy(c.Request().Context(), id, o.Campaign, o.ListIDs, o.MediaIDs, user.ID, a.scheduledSaveCheck)
 	} else {
 		// AXM (LST-71): a draft or paused campaign is saved under the campaign row lock, for the
 		// status it was read with. Another request may have scheduled it, or the sender started it,

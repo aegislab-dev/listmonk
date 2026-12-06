@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -782,5 +783,44 @@ func TestSESTenantEndToEndSMTP(t *testing.T) {
 		if strings.Contains(strings.ToLower(raw), "x-ses-tenant:") {
 			t.Fatalf("a tenant header with the switch off:\n%s", raw)
 		}
+	}
+}
+
+// A campaign scheduled for a postback messenger and then saved for SMTP gets its tenant: the snapshot is
+// settled again by the save, with the team of whoever scheduled it (LST-108 review 3).
+func TestSESTenantScheduledMessengerChange(t *testing.T) {
+	e := newSESEnv(t)
+	id := e.draft(e.aList)
+	e.db.MustExec(`UPDATE campaigns SET messenger = 'webhook' WHERE id = $1`, id)
+	if err := e.start(id, models.CampaignStatusScheduled, e.ua); err != nil {
+		t.Fatal(err)
+	}
+	r, ok := e.record(id)
+	if !ok || r.Source != core.SESTenantNotEmail || r.Team == nil || *r.Team != e.team1 {
+		t.Fatalf("scheduled for a webhook keeps the team: %+v %v", r, ok)
+	}
+	// Saved for SMTP (the save is by another member of the same team's admin: the team stays).
+	var o models.Campaign
+	o.Name, o.Subject, o.FromEmail, o.Body, o.ContentType, o.Messenger = "N", "S", "Team <team@crevasse.ai>", "<p>x</p>", "richtext", "email"
+	o.SendAt.Valid, o.SendAt.Time = true, time.Now().Add(time.Hour)
+	o.ArchiveMeta = json.RawMessage("{}")
+	o.Headers, o.Attribs = models.Headers{}, models.JSON{}
+	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.admin, nil); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = e.record(id)
+	if r.Tenant == nil || *r.Tenant != "tenant-a" || r.Source != core.SESTenantTeam || r.Team == nil || *r.Team != e.team1 {
+		t.Fatalf("after the save for SMTP: %+v", r)
+	}
+	if got, _ := e.core.NextSESTenants([]int{id}); got[id] != "tenant-a" {
+		t.Fatalf("the sender's snapshot: %v", got)
+	}
+	// And back to a postback messenger: no tenant goes out.
+	o.Messenger = "webhook"
+	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.ua, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := e.core.NextSESTenants([]int{id}); got[id] != "" {
+		t.Fatalf("webhook: %v", got)
 	}
 }

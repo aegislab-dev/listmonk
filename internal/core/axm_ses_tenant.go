@@ -67,6 +67,9 @@ type sesInputs struct {
 	UserTeamTenant *string `db:"user_team_tenant"`
 	Enabled        bool    `db:"enabled"`
 	DefaultTenant  string  `db:"default_tenant"`
+
+	// Reconfirm: the save of a scheduled campaign settles its tenant again (not read from the row).
+	Reconfirm bool `db:"-"`
 }
 
 func strOf(s *string) string {
@@ -93,11 +96,12 @@ func IsEmailMessenger(m string) bool {
 //     no default, none.
 func resolveSESTenant(in sesInputs) SESTenantInfo {
 	info := SESTenantInfo{Source: SESTenantNone, Enabled: in.Enabled, status: in.Status, hasRecord: in.HasRecord, recTeamID: in.RecTeamID}
-	if !IsEmailMessenger(in.Messenger) {
-		info.Source = SESTenantNotEmail
-		return info
-	}
-	if in.Status == models.CampaignStatusRunning || in.Status == models.CampaignStatusScheduled {
+	live := in.Status == models.CampaignStatusRunning || in.Status == models.CampaignStatusScheduled
+	if live && !in.Reconfirm {
+		if !IsEmailMessenger(in.Messenger) {
+			info.Source = SESTenantNotEmail
+			return info
+		}
 		if !in.Enabled {
 			info.Source = SESTenantOff
 			return info
@@ -115,13 +119,18 @@ func resolveSESTenant(in sesInputs) SESTenantInfo {
 		return info
 	}
 
-	// The team: the recorded one for a paused campaign that has a record, otherwise the sender's.
+	// The team: the recorded one for a paused (or, when the save of a scheduled campaign settles it
+	// again, a scheduled) campaign that has a record, otherwise the sender's. The team is settled
+	// whatever the messenger and the switch are, so that a campaign scheduled for a webhook and changed
+	// to SMTP later, or started while the switch is off, still has its sender's team.
 	var (
 		teamID     *int
 		teamName   string
 		teamTenant string
 	)
-	if in.Status == models.CampaignStatusPaused && in.HasRecord {
+	if (in.Status == models.CampaignStatusPaused || in.Reconfirm) && in.HasRecord && in.RecTeamID != nil {
+		teamID, teamName, teamTenant = in.RecTeamID, strOf(in.RecTeamName), strOf(in.RecTeamTenant)
+	} else if in.Status == models.CampaignStatusPaused && in.HasRecord {
 		teamID, teamName, teamTenant = in.RecTeamID, strOf(in.RecTeamName), strOf(in.RecTeamTenant)
 	} else {
 		info.newTeam = true
@@ -130,6 +139,10 @@ func resolveSESTenant(in sesInputs) SESTenantInfo {
 	info.teamID = teamID
 	if teamID != nil {
 		info.TeamID, info.TeamName = *teamID, teamName
+	}
+	if !IsEmailMessenger(in.Messenger) {
+		info.Source = SESTenantNotEmail
+		return info
 	}
 	// With the switch off there is no tenant, but the team is still settled (and recorded when the
 	// campaign is started) so that a campaign started while it is off keeps its sender's team and
@@ -204,9 +217,31 @@ func (c *Core) confirmSESTenant(tx *sqlx.Tx, campID int, fromStatus, toStatus st
 	if !starts || userID <= 0 {
 		return nil
 	}
-	info, err := c.sesTenantForTx(tx, campID, userID)
-	if err != nil {
-		return err
+	return c.recordSESTenant(tx, campID, userID, false)
+}
+
+// reconfirmSESTenant settles the tenant of a scheduled campaign again after its save changed it (for
+// example the messenger of a campaign scheduled for a webhook was changed to SMTP): the snapshot the
+// sender uses was taken for the old messenger. The team stays the recorded one; a record without a
+// team takes the team of the user who saves (userID 0: none).
+func (c *Core) reconfirmSESTenant(tx *sqlx.Tx, campID, userID int) error {
+	return c.recordSESTenant(tx, campID, userID, true)
+}
+
+func (c *Core) recordSESTenant(tx *sqlx.Tx, campID, userID int, reconfirm bool) error {
+	var in sesInputs
+	if err := tx.Stmtx(c.q.AxmSESTenantInputs).Get(&in, campID, userID, ""); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return echo.NewHTTPError(http.StatusBadRequest,
+				c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.campaign}"))
+		}
+		return c.sesTenantFail(err)
+	}
+	in.Reconfirm = reconfirm
+	info := resolveSESTenant(in)
+	var by any
+	if userID > 0 {
+		by = userID
 	}
 
 	// A paused campaign that has a record keeps its team: the rule above read it from the record.
@@ -226,7 +261,7 @@ func (c *Core) confirmSESTenant(tx *sqlx.Tx, campID int, fromStatus, toStatus st
 			team_set_at  = CASE WHEN $6::BOOLEAN THEN NOW()                 ELSE axm_campaign_ses_tenants.team_set_at  END,
 			tenant = EXCLUDED.tenant, tenant_source = EXCLUDED.tenant_source,
 			tenant_set_by = EXCLUDED.tenant_set_by, tenant_set_at = NOW()`,
-		campID, team, userID, tenant, info.Source, info.newTeam); err != nil {
+		campID, team, by, tenant, info.Source, info.newTeam); err != nil {
 		return c.sesTenantFail(err)
 	}
 	return nil

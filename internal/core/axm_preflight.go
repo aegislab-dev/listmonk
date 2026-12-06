@@ -311,6 +311,12 @@ func (c *Core) UpdateScheduledCampaign(ctx context.Context, id int, o models.Cam
 	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, nil, 0, check, true, "")
 }
 
+// UpdateScheduledCampaignBy is UpdateScheduledCampaign for a save by user userID (LST-108: a scheduled
+// campaign whose snapshot has no team takes the team of the user who saves it).
+func (c *Core) UpdateScheduledCampaignBy(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, userID int, check ScheduledCheck) (models.Campaign, error) {
+	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, nil, userID, check, true, "")
+}
+
 // UpdateScheduledCampaignWithRecentRule atomically saves a scheduled campaign, its replacement
 // recent-send rule, and the recipient check that decides whether the new schedule is viable.
 func (c *Core) UpdateScheduledCampaignWithRecentRule(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, rule models.RecentRule, userID int, check ScheduledCheck) (models.Campaign, error) {
@@ -375,6 +381,12 @@ func (c *Core) updateCampaignSave(ctx context.Context, id int, o models.Campaign
 
 	if _, err := run(c.q.UpdateCampaign).ExecContext(ctx, updateCampaignArgs(id, o, listIDs, mediaIDs)...); err != nil {
 		return models.Campaign{}, c.updateCampaignErr(err)
+	}
+	// AXM (LST-108): the snapshot of a scheduled campaign was taken for the messenger it had then.
+	if before.Status == models.CampaignStatusScheduled {
+		if err := c.reconfirmSESTenant(tx, id, userID); err != nil {
+			return models.Campaign{}, err
+		}
 	}
 	if rule != nil {
 		if before.Type != models.CampaignTypeRegular {
