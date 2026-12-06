@@ -72,10 +72,18 @@ func newAddrEnv(t *testing.T) *addrEnv {
 func (e *addrEnv) sub(email, status string, list int, subscription string) int {
 	e.t.Helper()
 	var id int
+	// A blocklisted person is blocked after the row is written: a blocklisted one gets no new rows (LST-112).
+	ins := status
+	if status == "blocklisted" {
+		ins = "enabled"
+	}
 	e.get(&id, `INSERT INTO subscribers (uuid, email, name, status)
-		VALUES (gen_random_uuid(), $1, 'Synthetic', $2::subscriber_status) RETURNING id`, email, status)
+		VALUES (gen_random_uuid(), $1, 'Synthetic', $2::subscriber_status) RETURNING id`, email, ins)
 	e.db.MustExec(`INSERT INTO subscriber_lists (subscriber_id, list_id, status) VALUES ($1, $2, $3::subscription_status)`,
 		id, list, subscription)
+	if status == "blocklisted" {
+		e.db.MustExec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, id)
+	}
 	return id
 }
 

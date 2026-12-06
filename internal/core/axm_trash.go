@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jmoiron/sqlx/types"
@@ -217,11 +218,19 @@ func (c *Core) RestoreList(id int) (models.RestoredList, error) {
 
 	// The subscriptions go in before the draw records come back, so that an unsubscribed row
 	// is not passed on to the source list again (it was when it first happened).
+	// LST-112: the list is marked for the transaction, so that the rows of a blocklisted person come
+	// back unsubscribed without that being passed on, and nothing else in a restored list is.
+	if _, err := tx.Stmtx(c.q.AxmTrashRestoreMark).Exec(strconv.Itoa(id)); err != nil {
+		return models.RestoredList{}, c.restoreErr(err)
+	}
 	res, err := tx.Stmtx(c.q.AxmTrashRestoreSubs).Exec(id)
 	if err != nil {
 		return models.RestoredList{}, c.restoreErr(err)
 	}
 	subs, _ := res.RowsAffected()
+	if _, err := tx.Stmtx(c.q.AxmTrashRestoreMark).Exec(""); err != nil {
+		return models.RestoredList{}, c.restoreErr(err)
+	}
 	if _, err := tx.Stmtx(c.q.AxmTrashRestorePicks).Exec(id); err != nil {
 		return models.RestoredList{}, c.restoreErr(err)
 	}

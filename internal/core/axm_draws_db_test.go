@@ -134,8 +134,9 @@ func TestDynamicV2Members(t *testing.T) {
 	e.join(vip, pro[0], "confirmed")
 	e.join(vip, pro[1], "unsubscribed") // any status on an exclude list counts
 	e.join(vip2, free[0], "unconfirmed")
-	blocked := testSub(db, `{"plan":"pro"}`, "blocklisted")
+	blocked := testSub(db, `{"plan":"pro"}`, "enabled")
 	e.join(base, blocked, "confirmed")
+	db.MustExec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, blocked) // after its row (LST-112)
 
 	members := func(filter string) []int {
 		return dbIDs(t, db, `SELECT * FROM axm_filter_members($1::jsonb, NULL)`, filter)

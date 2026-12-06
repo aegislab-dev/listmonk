@@ -46,10 +46,18 @@ func (e *sendsEnv) pfList(optin, filter string) int {
 func (e *sendsEnv) pfSub(status, plan string, memberships map[int]string) int {
 	e.t.Helper()
 	var id int
+	// A blocklisted person is blocked after the rows are written: a blocklisted one gets no new rows (LST-112).
+	ins := status
+	if status == "blocklisted" {
+		ins = "enabled"
+	}
 	e.get(&id, `INSERT INTO subscribers(uuid,email,name,status,attribs) VALUES(gen_random_uuid(),gen_random_uuid()::TEXT||'@example.invalid','S',$1::subscriber_status,$2::jsonb) RETURNING id`,
-		status, fmt.Sprintf(`{"plan":%q}`, plan))
+		ins, fmt.Sprintf(`{"plan":%q}`, plan))
 	for l, st := range memberships {
 		e.db.MustExec(`INSERT INTO subscriber_lists(subscriber_id,list_id,status) VALUES($1,$2,$3::subscription_status)`, id, l, st)
+	}
+	if status == "blocklisted" {
+		e.db.MustExec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, id)
 	}
 	return id
 }

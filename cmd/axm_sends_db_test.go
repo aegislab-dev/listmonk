@@ -568,9 +568,17 @@ func (e *sendsEnv) ids(query string, args ...any) []int {
 func (e *sendsEnv) addSub(status, subscription string) int {
 	e.t.Helper()
 	var id int
+	// A blocklisted person is blocked after the row is written: a blocklisted one gets no new rows (LST-112).
+	ins := status
+	if status == "blocklisted" {
+		ins = "enabled"
+	}
 	e.get(&id, `INSERT INTO subscribers (uuid, email, name, status)
-		VALUES (gen_random_uuid(), gen_random_uuid()::TEXT || '@example.invalid', 'Synthetic', $1::subscriber_status) RETURNING id`, status)
+		VALUES (gen_random_uuid(), gen_random_uuid()::TEXT || '@example.invalid', 'Synthetic', $1::subscriber_status) RETURNING id`, ins)
 	e.db.MustExec(`INSERT INTO subscriber_lists (subscriber_id, list_id, status) VALUES ($1, $2, $3::subscription_status)`, id, e.listID, subscription)
+	if status == "blocklisted" {
+		e.db.MustExec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, id)
+	}
 	return id
 }
 
@@ -2013,7 +2021,7 @@ func TestSendRecordMigration(t *testing.T) {
 // Migrations are registered through the latest version and stay in semver order.
 func TestSendRecordMigrationRegistered(t *testing.T) {
 	last := migList[len(migList)-1]
-	if last.version != "v6.2.1-axm.27" {
+	if last.version != "v6.2.1-axm.28" {
 		t.Fatalf("last migration is %s", last.version)
 	}
 	for i := 1; i < len(migList); i++ {
