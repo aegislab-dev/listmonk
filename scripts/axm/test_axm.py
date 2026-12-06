@@ -146,6 +146,51 @@ class SelectGoTest(unittest.TestCase):
             self.assertNotIn(without[0], r['go'])
 
 
+
+class GoTestRunOptionTest(unittest.TestCase):
+    """axm go-test -run <이름>: 이름이 맞는 시험이 있는 패키지만 고르고 패턴을 그대로 건다."""
+
+    def test_run_picks_only_packages_with_a_matching_test(self):
+        found = axm.packages_with_tests_matching(FILES, '^TestStripInvisible$')
+        self.assertEqual(set(found), {'internal/utils'})
+
+    def test_subtest_part_after_slash_is_ignored_for_picking(self):
+        found = axm.packages_with_tests_matching(FILES, '^TestStripInvisible$/some_case')
+        self.assertEqual(set(found), {'internal/utils'})
+
+    def test_no_match_picks_nothing(self):
+        self.assertEqual(axm.packages_with_tests_matching(FILES, '^TestNoSuchThingAnywhere$'), {})
+
+    def test_pattern_with_quote_is_shell_safe_in_script(self):
+        import shlex
+        self.assertEqual(shlex.split('-run ' + shlex.quote("a'b|c")), ['-run', "a'b|c"])
+
+    def test_bad_regex_is_refused(self):
+        with self.assertRaises(SystemExit):
+            axm.run_pattern_ok('(unclosed')
+
+    def test_go_timeout_default_is_double_and_env_overrides(self):
+        import os
+        old = os.environ.pop('AXM_GO_TIMEOUT', None)
+        try:
+            self.assertEqual(axm.go_timeout(900), 1800)
+            self.assertEqual(axm.go_timeout(600), 1200)
+            os.environ['AXM_GO_TIMEOUT'] = '3000'
+            self.assertEqual(axm.go_timeout(900), 3000)
+            for bad in ('abc', '0', '-5'):
+                os.environ['AXM_GO_TIMEOUT'] = bad
+                with self.assertRaises(SystemExit):
+                    axm.go_timeout(900)
+        finally:
+            os.environ.pop('AXM_GO_TIMEOUT', None)
+            if old is not None:
+                os.environ['AXM_GO_TIMEOUT'] = old
+
+    def test_option_is_accepted_in_single_dash_form(self):
+        r = subprocess.run([str(HERE / 'axm'), 'go-test', '--help'], capture_output=True, text=True)
+        self.assertIn('-run', r.stdout)
+
+
 class MapIntegrityTest(unittest.TestCase):
     def test_ci_specs_match_workflow(self):
         # 워크플로의 `cypress run` 명령 전부(두 번째 명령 포함)를 읽는다.

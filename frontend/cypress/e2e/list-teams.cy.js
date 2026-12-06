@@ -27,6 +27,13 @@ const loginAs = (user, pass, next) => {
   cy.request('/api/profile').its('body.data.username').should('eq', user);
 };
 
+// The lists screen shows a page of lists by id, and the lists other specs left in the same database
+// come first: a list just made by someone who sees every team can be on a later page. Choosing its
+// team keeps the page to that team's lists, whatever else is in the database.
+const onlyTeam = (tag) => {
+  cy.get('[data-cy=team-filter]').should('be.visible').select(tag);
+};
+
 describe('teams', () => {
   before(() => {
     cy.loginAndVisit('/admin/users/teams');
@@ -92,6 +99,7 @@ describe('teams', () => {
     cy.get('input[name=name]').type(`A 리스트 ${stamp}`);
     cy.get('[data-cy=list-team]').select(teamA);
     cy.get('[data-cy=btn-save]').click();
+    onlyTeam(tagA);
     cy.contains('tr', `A 리스트 ${stamp}`).find('[data-cy=team-badge]').should('contain', teamA);
     cy.request('/api/lists?per_page=all&tag=' + encodeURIComponent(tagA)).then(({ body }) => {
       listAId = body.data.results[0].id;
@@ -113,6 +121,8 @@ describe('teams', () => {
     cy.contains('tr', `A 리스트 ${stamp}`).should('not.exist');
     cy.get('[data-cy=team-filter]').select('');
     cy.get('[data-cy=teamless-link]').click();
+    // The lists of other specs may be teamless too and fill the first page: look only for this run's.
+    cy.get('[data-cy=query]').clear().type(`${stamp}{enter}`);
     cy.contains('tr', `팀 없음 ${stamp}`).should('exist');
     cy.contains('tr', `A 리스트 ${stamp}`).should('not.exist');
   });
@@ -298,6 +308,7 @@ describe('teams', () => {
     cy.get('input[name=name]').type(`운영 리스트 ${stamp}`);
     cy.get('[data-cy=list-team]').select(teamA);
     cy.get('[data-cy=btn-save]').click();
+    onlyTeam(tagA);
     cy.contains('tr', `운영 리스트 ${stamp}`).find('[data-cy=team-badge]').should('contain', teamA);
   });
 
@@ -311,7 +322,8 @@ describe('teams', () => {
     }).then(({ body }) => { wideId = body.data.id; });
     cy.reload();
     cy.get('[data-cy=btn-new]').click();
-    cy.get('[data-cy=team-user-role] option').then(($o) => {
+    // The roles arrive after the form opens, so the options are checked until they are in.
+    cy.get('[data-cy=team-user-role] option').should(($o) => {
       const names = [...$o].map((o) => o.textContent.trim());
       expect(names).to.include(`팀원 시험 ${stamp}`);
       expect(names.some((n) => n.includes(wideName))).to.eq(false);

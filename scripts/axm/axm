@@ -1250,6 +1250,21 @@ def go_failures(pkgs, text, rc):
     return failed or dict(pkgs)  # 어느 패키지인지 못 가리면 전부
 
 
+def go_timeout(base):
+    """go test -timeout 초. AXM_GO_TIMEOUT 이 있으면 그 값, 없으면 base 의 2배(부하가 높은 PC 의 가짜 시간 초과를 피한다).
+    CI 는 이 도구를 쓰지 않고 자기 값으로 돈다."""
+    raw = os.environ.get('AXM_GO_TIMEOUT', '').strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            raise SystemExit(f'AXM_GO_TIMEOUT 은 초 단위 정수여야 한다: {raw!r}')
+        if value < 1:
+            raise SystemExit(f'AXM_GO_TIMEOUT 은 1 이상이어야 한다: {raw!r}')
+        return value
+    return base * 2
+
+
 def go_test(ctx, steps, pkgs, pg, tag=''):
     """pkgs: {패키지 디렉터리: -run 패턴 또는 None}. 같은 -run 이 아니면 패키지별로 나눠 한 번의 컨테이너에서 순서대로 돈다.
     실패한 패키지를 {디렉터리: -run} 으로 돌려준다(통과면 빈 dict)."""
@@ -1263,11 +1278,12 @@ def go_test(ctx, steps, pkgs, pg, tag=''):
     lines = ['set -uo pipefail', 'fail=0', MARK_FN]
     whole = sorted(d for d, r in pkgs.items() if r is None)
     if whole:
-        # Match axm-image for whole packages: cmd's DB fixtures take 190-280s (LST-74), more under the local CPU limit.
-        lines.append(f'mark whole:start; go test -count=1 -timeout 900s -p {n} {" ".join("./" + d if d != "." else "." for d in whole)} || fail=1; mark whole:end')
+        # CI (axm-image) 와 같은 기준은 900s 이지만, 로컬은 PC 부하(다른 태스크의 시험·빌드)로 cmd 시험이 그 두 배까지 느려져
+        # 가짜 시간 초과가 났다(LST-108·114). 그래서 기본을 넉넉히 잡고 AXM_GO_TIMEOUT(초)으로 바꿀 수 있게 했다.
+        lines.append(f'mark whole:start; go test -count=1 -timeout {go_timeout(900)}s -p {n} {" ".join("./" + d if d != "." else "." for d in whole)} || fail=1; mark whole:end')
     for d, r in sorted(pkgs.items()):
         if r is not None:
-            lines.append(f"mark {d.replace('/', '_')}:start; go test -count=1 -timeout 600s -p {n} -run '{r}' ./{d} || fail=1; mark {d.replace('/', '_')}:end")
+            lines.append(f"mark {d.replace('/', '_')}:start; go test -count=1 -timeout {go_timeout(600)}s -p {n} -run {shlex.quote(r)} ./{d} || fail=1; mark {d.replace('/', '_')}:end")
     lines.append('exit $fail')
     (ctx.run / 'ctx').mkdir(parents=True, exist_ok=True)
     (ctx.run / 'ctx' / 'gotest.sh').write_text('\n'.join(lines) + '\n')
@@ -1676,17 +1692,51 @@ def cmd_affected(a):
     return 0
 
 
+TEST_FUNC = re.compile(r'^func\s+((?:Test|Example|Fuzz|Benchmark)\w*)\s*\(', re.M)
+
+
+def run_pattern_ok(pattern):
+    """`go test -run` 패턴이 정규식으로 읽히는지(Go 는 RE2 이고 여기서는 re 로 근사한다)."""
+    try:
+        re.compile(pattern)
+    except re.error as e:
+        raise SystemExit(f'-run 패턴이 정규식이 아니다: {e}')
+
+
+def packages_with_tests_matching(files, pattern):
+    """-run 패턴(최상위 시험 이름은 `/` 앞 조각)에 이름이 맞는 시험 함수를 가진 패키지 디렉터리. 패키지를 안 줬을 때 좁히는 데 쓴다."""
+    top = re.compile(pattern.split('/')[0])
+    found = {}
+    for f in files:
+        if f.endswith('_test.go'):
+            text = (ROOT / f).read_text(errors='replace')
+            if any(top.search(m) for m in TEST_FUNC.findall(text)):
+                found[os.path.dirname(f) or '.'] = None
+    return found
+
+
 def cmd_go_test(a):
     ctx = Ctx(a.role)
     steps = Steps(ctx, 'go-test')
     files = tree_files()
+    if a.run:
+        run_pattern_ok(a.run)
     if a.affected:
         hashes = hash_files(files)
         pkgs = select_tests(a, ctx, files, hashes)[1]['go']
     elif a.packages:
         pkgs = {p.lstrip('./').rstrip('/') or '.': None for p in a.packages}
+    elif a.run:
+        pkgs = packages_with_tests_matching(files, a.run)
+        if not pkgs:
+            say(f'-run {a.run!r} 에 이름이 맞는 시험 함수가 없다.')
+            return 1
+        say('-run 에 맞는 패키지: ' + ', '.join(sorted(pkgs)))
     else:
         pkgs = {d: None for d in go_packages(files)[0] if any(f.endswith('_test.go') for f in go_packages(files)[0][d])}
+    if a.run:
+        # 고른 패키지 모두에 같은 패턴을 건다(--affected 가 정한 좁힘도 이 패턴이 대신한다).
+        pkgs = {d: a.run for d in pkgs}
     pg = Pg(ctx)
     try:
         pg.start()
@@ -1982,6 +2032,8 @@ def main():
     p.add_argument('--base'), p.add_argument('--since-last', action='store_true'), p.add_argument('--json', action='store_true')
     p = add('go-test', cmd_go_test, 'Go 시험(일회용 Postgres 포함)')
     p.add_argument('--affected', action='store_true'), p.add_argument('--base'), p.add_argument('--since-last', action='store_true')
+    p.add_argument('-run', '--run', dest='run', metavar='REGEX',
+                   help='go test -run 으로 시험 이름을 좁힌다. 패키지를 안 주면 이름이 맞는 시험이 있는 패키지만 돈다')
     p.add_argument('packages', nargs='*')
     p = add('e2e', cmd_e2e, 'Cypress 시험')
     p.add_argument('--affected', action='store_true'), p.add_argument('--base'), p.add_argument('--since-last', action='store_true')
