@@ -354,6 +354,39 @@ func TestRestoreKeepsSourceOfBlocked(t *testing.T) {
 	}
 }
 
+// The base list B1 of a dynamic source comes back from the trash while a drawn list GD of that
+// source is alive and has the person. Before LST-112 a blocklisted person's restored B1 row was
+// forced to 'unsubscribed' and axm_propagate_draw_unsub read that as the person's own
+// unsubscribe: it unsubscribed GD (and the rest of the base). Now the row comes back
+// unsubscribed and nothing else moves.
+func TestRestoreKeepsDynamicSourceOfBlocked(t *testing.T) {
+	e := newPathEnv(t)
+	beforeQ := e.statuses(e.q)
+	if _, err := e.c.TrashLists([]int{e.b1}, TrashActor{Username: "tester"}); err != nil {
+		t.Fatal(err)
+	}
+	e.bounceBlock(e.p)
+	if _, err := e.c.RestoreList(e.b1); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("p after:  %s", e.statuses(e.p))
+	if got := e.status(e.b1, e.p); got != "unsubscribed" {
+		t.Fatalf("the blocked person's restored B1 row came back %q: %s", got, e.statuses(e.p))
+	}
+	for name, l := range map[string]int{"S": e.src, "G1": e.g1, "GD": e.gd} {
+		if got := e.status(l, e.p); got != "confirmed" {
+			t.Fatalf("the restore reached %s of the blocked person (%s): %s", name, got, e.statuses(e.p))
+		}
+	}
+	if got := e.status(e.ds, e.p); got != "none" {
+		t.Fatalf("the restore made a row on the dynamic source DS (%s): %s", got, e.statuses(e.p))
+	}
+	// Another person's rows are the same as before.
+	if after := e.statuses(e.q); after != beforeQ {
+		t.Fatalf("the restore changed another person: %s -> %s", beforeQ, after)
+	}
+}
+
 // pauseAt makes the next insert into subscriber_lists wait for an advisory lock the test holds.
 func (e *pathEnv) pauseAt(when string) {
 	e.db.MustExec(`CREATE FUNCTION axm_test_pause() RETURNS TRIGGER LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(777112); RETURN NEW; END $$`)
@@ -430,12 +463,23 @@ func TestBlockedWhileAddPathRuns(t *testing.T) {
 		"add by query": func(e *pathEnv) error {
 			return e.c.AddSubscriptionsByQuery("", e.only(e.p), nil, []int{e.g2, e.x}, "confirmed", "")
 		},
+		// The base list B1 of the dynamic source comes back from the trash (set up below).
+		"trash restore": func(e *pathEnv) error {
+			_, err := e.c.RestoreList(e.b1)
+			return err
+		},
 	}
 	for name, add := range paths {
 		for _, when := range []string{"BEFORE", "AFTER"} {
 			for _, kind := range []string{"bounce", "admin"} {
 				t.Run(name+"/"+when+"/"+kind, func(t *testing.T) {
 					e := newPathEnv(t)
+					restore := name == "trash restore"
+					if restore {
+						if _, err := e.c.TrashLists([]int{e.b1}, TrashActor{Username: "tester"}); err != nil {
+							t.Fatal(err)
+						}
+					}
 					e.pauseAt(when)
 					block := e.bounceFn(e.p)
 					if kind == "admin" {
@@ -446,11 +490,15 @@ func TestBlockedWhileAddPathRuns(t *testing.T) {
 						t.Fatalf("add: %v, block: %v", addErr, blockErr)
 					}
 					if kind == "bounce" {
-						if e.status(e.src, e.p) != "confirmed" || e.status(e.g1, e.p) != "confirmed" || e.status(e.b1, e.p) != "confirmed" {
+						if e.status(e.src, e.p) != "confirmed" || e.status(e.g1, e.p) != "confirmed" || e.status(e.gd, e.p) != "confirmed" {
 							t.Fatalf("a bounce unsubscribed the source: %s", e.statuses(e.p))
 						}
+						// The restored B1 row comes back unsubscribed when the bounce came first.
+						if st := e.status(e.b1, e.p); st != "confirmed" && !(restore && st == "unsubscribed") {
+							t.Fatalf("B1 of the bounced person is %s: %s", st, e.statuses(e.p))
+						}
 						var n int
-						e.db.Get(&n, `SELECT COUNT(*) FROM subscriber_lists WHERE subscriber_id=$1 AND status='unsubscribed'`, e.p)
+						e.db.Get(&n, `SELECT COUNT(*) FROM subscriber_lists WHERE subscriber_id=$1 AND status='unsubscribed' AND list_id != $2`, e.p, e.b1)
 						if n != 0 {
 							t.Fatalf("an unsubscribed row for a bounced person: %s", e.statuses(e.p))
 						}
@@ -543,6 +591,13 @@ func TestAddAndBlockManyDoNotDeadlock(t *testing.T) {
 		rev[len(ids)-1-i] = id
 	}
 	for round := 0; round < 30; round++ {
+		// A list of these people in the trash, restored while the adds and blocks run (its rows go in
+		// in ID order, like every add).
+		z := e.list(fmt.Sprintf("Z%d", round), "single")
+		e.db.MustExec(`INSERT INTO subscriber_lists(subscriber_id,list_id,status) SELECT id,$1,'confirmed' FROM subscribers WHERE id = ANY($2) ORDER BY id`, z, pq.Array(ids))
+		if _, err := e.c.TrashLists([]int{z}, TrashActor{Username: "tester"}); err != nil {
+			t.Fatal(err)
+		}
 		var wg sync.WaitGroup
 		errs := make(chan error, 8)
 		run := func(f func() error) {
@@ -556,6 +611,7 @@ func TestAddAndBlockManyDoNotDeadlock(t *testing.T) {
 		}
 		run(func() error { return e.c.AddSubscriptions(ids, []int{e.x, e.g2}, "confirmed") })
 		run(func() error { return e.c.AddSubscriptions(rev, []int{e.x, e.g2}, "confirmed") })
+		run(func() error { _, err := e.c.RestoreList(z); return err })
 		run(func() error { return e.c.BlocklistSubscribers(rev) })
 		run(func() error { return e.c.BlocklistSubscribers(ids) })
 		run(func() error {
