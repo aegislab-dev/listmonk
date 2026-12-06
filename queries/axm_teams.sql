@@ -3,6 +3,7 @@
 -- permissions (LST-68): wide is the ones the default user role has, wide_members the number
 -- of members whose user role has one of them (or is the super admin role).
 SELECT r.id, r.name, r.axm_team_tag AS tag, r.axm_team_user_role_id AS user_role_id,
+    r.axm_ses_tenant AS ses_tenant,
     (SELECT COUNT(*) FROM roles c WHERE c.parent_id = r.id) AS lists,
     (SELECT COUNT(*) FROM users u WHERE u.list_role_id = r.id) AS members,
     COALESCE((SELECT ARRAY(SELECT p FROM UNNEST(d.permissions) AS p WHERE p = ANY($1::TEXT[]) ORDER BY p)
@@ -21,18 +22,18 @@ ORDER BY u.list_role_id, u.id;
 
 -- name: axm-get-team-role
 -- One list role: its team tag is NULL when it is an ordinary list role.
-SELECT id, name, axm_team_tag AS tag, axm_team_user_role_id AS user_role_id
+SELECT id, name, axm_team_tag AS tag, axm_team_user_role_id AS user_role_id, axm_ses_tenant AS ses_tenant
 FROM roles WHERE id = $1 AND parent_id IS NULL AND type = 'list';
 
 -- name: axm-count-team-roles
 SELECT COUNT(*) FROM roles WHERE parent_id IS NULL AND type = 'list' AND axm_team_tag IS NOT NULL;
 
 -- name: axm-create-team-role
-INSERT INTO roles (name, type, permissions, axm_team_tag, axm_team_user_role_id, created_at, updated_at)
-VALUES ($1, 'list', '{}', $2, $3, NOW(), NOW()) RETURNING id;
+INSERT INTO roles (name, type, permissions, axm_team_tag, axm_team_user_role_id, axm_ses_tenant, created_at, updated_at)
+VALUES ($1, 'list', '{}', $2, $3, $4, NOW(), NOW()) RETURNING id;
 
 -- name: axm-update-team-role
-UPDATE roles SET name = $2, axm_team_tag = $3, axm_team_user_role_id = $4, updated_at = NOW()
+UPDATE roles SET name = $2, axm_team_tag = $3, axm_team_user_role_id = $4, axm_ses_tenant = $5, updated_at = NOW()
 WHERE id = $1 AND parent_id IS NULL AND type = 'list' AND axm_team_tag IS NOT NULL;
 
 -- name: axm-retag-lists

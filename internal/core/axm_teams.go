@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -202,6 +203,7 @@ type teamRoleRow struct {
 	Name       string  `db:"name"`
 	Tag        *string `db:"tag"`
 	UserRoleID *int    `db:"user_role_id"`
+	SESTenant  *string `db:"ses_tenant"`
 }
 
 func (c *Core) getTeamRole(stmt *sqlx.Stmt, id int) (teamRoleRow, bool, error) {
@@ -284,6 +286,26 @@ func (c *Core) teamName(name string) (string, error) {
 	return name, nil
 }
 
+// sesTenantRe is the name of an SES tenant: 1-64 letters, digits, hyphens and underscores
+// (SES CreateTenant, TenantName).
+var sesTenantRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// ValidSESTenant tells whether name can be the name of an SES tenant.
+func ValidSESTenant(name string) bool { return sesTenantRe.MatchString(name) }
+
+// teamSESTenant checks the tenant a team is given (LST-108): the surrounding blanks go, an
+// empty name is no tenant (nil).
+func (c *Core) teamSESTenant(name string) (*string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, nil
+	}
+	if !ValidSESTenant(name) {
+		return nil, c.teamBad("teams.sesTenantInvalid")
+	}
+	return &name, nil
+}
+
 func isUnique(err error) bool {
 	pqErr, ok := err.(*pq.Error)
 	return ok && pqErr.Code == "23505"
@@ -292,9 +314,21 @@ func isUnique(err error) bool {
 // CreateTeam makes a team: a list role with the team tag. Lists that already carry the tag
 // join it at once (the migration's trigger).
 func (c *Core) CreateTeam(name string, userRoleID int) (models.Team, error) {
+	return c.CreateTeamTenant(name, userRoleID, nil)
+}
+
+// CreateTeamTenant is CreateTeam with the team's SES tenant (LST-108). A nil sesTenant or an
+// empty name gives the team none.
+func (c *Core) CreateTeamTenant(name string, userRoleID int, sesTenant *string) (models.Team, error) {
 	name, err := c.teamName(name)
 	if err != nil {
 		return models.Team{}, err
+	}
+	var tenant *string
+	if sesTenant != nil {
+		if tenant, err = c.teamSESTenant(*sesTenant); err != nil {
+			return models.Team{}, err
+		}
 	}
 	tx, err := c.beginTeamRoleTx()
 	if err != nil {
@@ -309,7 +343,7 @@ func (c *Core) CreateTeam(name string, userRoleID int) (models.Team, error) {
 		role = userRoleID
 	}
 	var id int
-	if err := tx.Stmtx(c.q.AxmCreateTeamRole).Get(&id, name, models.TeamTagFromName(name), role); err != nil {
+	if err := tx.Stmtx(c.q.AxmCreateTeamRole).Get(&id, name, models.TeamTagFromName(name), role, tenant); err != nil {
 		if isUnique(err) {
 			return models.Team{}, c.teamBad("teams.exists")
 		}
@@ -324,9 +358,21 @@ func (c *Core) CreateTeam(name string, userRoleID int) (models.Team, error) {
 // UpdateTeam renames a team (its tag changes with the name, on the lists too) and sets the
 // user role members get by default. applyToMembers gives that role to the current members.
 func (c *Core) UpdateTeam(id int, name string, userRoleID int, applyToMembers bool) (models.Team, error) {
+	return c.UpdateTeamTenant(id, name, userRoleID, applyToMembers, nil)
+}
+
+// UpdateTeamTenant is UpdateTeam with the team's SES tenant (LST-108). A nil sesTenant keeps
+// the one the team has, an empty name takes it off.
+func (c *Core) UpdateTeamTenant(id int, name string, userRoleID int, applyToMembers bool, sesTenant *string) (models.Team, error) {
 	name, err := c.teamName(name)
 	if err != nil {
 		return models.Team{}, err
+	}
+	var tenant *string
+	if sesTenant != nil {
+		if tenant, err = c.teamSESTenant(*sesTenant); err != nil {
+			return models.Team{}, err
+		}
 	}
 	tx, err := c.beginTeamRoleTx()
 	if err != nil {
@@ -344,6 +390,9 @@ func (c *Core) UpdateTeam(id int, name string, userRoleID int, applyToMembers bo
 		return models.Team{}, echo.NewHTTPError(http.StatusNotFound, c.i18n.Ts("globals.messages.notFound", "name", "team"))
 	}
 
+	if sesTenant == nil {
+		tenant = old.SESTenant
+	}
 	tag := models.TeamTagFromName(name)
 	if tag != *old.Tag {
 		// A tag that lists already carry belongs to nobody yet; taking it over would pull
@@ -360,7 +409,7 @@ func (c *Core) UpdateTeam(id int, name string, userRoleID int, applyToMembers bo
 	if userRoleID > 0 {
 		role = userRoleID
 	}
-	if _, err := tx.Stmtx(c.q.AxmUpdateTeamRole).Exec(id, name, tag, role); err != nil {
+	if _, err := tx.Stmtx(c.q.AxmUpdateTeamRole).Exec(id, name, tag, role, tenant); err != nil {
 		if isUnique(err) {
 			return models.Team{}, c.teamBad("teams.exists")
 		}

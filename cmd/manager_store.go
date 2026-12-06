@@ -76,6 +76,23 @@ func (s *store) NextCampaigns(currentIDs []int64) ([]*models.Campaign, error) {
 		return out, err
 	}
 
+	// AXM (LST-108): the tenant that was confirmed when each campaign was started or scheduled. A
+	// campaign that cannot be read with its tenant is not handed over (it is read again at the
+	// next scan), so mail never goes out for a different account than the one that was confirmed.
+	if len(out) > 0 {
+		ids := make([]int, len(out))
+		for i, c := range out {
+			ids[i] = c.ID
+		}
+		tenants, err := s.core.NextSESTenants(ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range out {
+			c.AxmSESTenant = tenants[c.ID]
+		}
+	}
+
 	// AXM (LST-71): a regular campaign that is due and has nobody on its lists was not started
 	// above (it keeps its state). It is taken out of the schedule instead of being found again at
 	// every scan, and sent to whoever subscribes later. It is not handed to the manager.
@@ -117,6 +134,11 @@ func (s *store) NextCampaigns(currentIDs []int64) ([]*models.Campaign, error) {
 		}
 	}
 	return kept, nil
+}
+
+// SESTenantEnabled reads the SES tenant switch for the manager (AXM, LST-108).
+func (s *store) SESTenantEnabled() (bool, error) {
+	return s.core.SESTenantEnabled()
 }
 
 // NextSubscribers retrieves a subset of subscribers of a given campaign.

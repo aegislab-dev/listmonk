@@ -26,6 +26,11 @@ type Message struct {
 
 	// Messenger is the messenger backend to use: email|postback.
 	Messenger string
+
+	// AxmSESTenant (AXM, LST-108) is the SES tenant of a campaign message: the e-mail messenger
+	// sends it as X-SES-TENANT. Only the campaign worker sets it, at the moment it hands the
+	// message over; empty = no tenant header.
+	AxmSESTenant string
 }
 
 // Attachment represents a file or blob attachment that can be
