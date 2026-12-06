@@ -6,7 +6,6 @@ import (
 	"math/rand"
 	"net/mail"
 	"net/smtp"
-	"net/textproto"
 	"strings"
 
 	"github.com/knadh/listmonk/internal/utils"
@@ -164,17 +163,9 @@ func (e *Emailer) Push(m models.Message) error {
 		Attachments: files,
 	}
 
-	em.Headers = textproto.MIMEHeader{}
-
-	// Attach SMTP level headers.
-	for k, v := range srv.EmailHeaders {
-		em.Headers.Set(k, v)
-	}
-
-	// Attach e-mail level headers.
-	for k, v := range m.Headers {
-		em.Headers.Set(k, v[0])
-	}
+	// AXM (LST-108): the SMTP level headers, the e-mail level headers and the SES tenant, put
+	// together by one function (it also drops headers that cannot be sent as they are).
+	em.Headers = axmBuildHeaders(srv, m)
 
 	// Generate Message-Id based on the From address.
 	if em.Headers.Get(hdrMessageID) == "" {

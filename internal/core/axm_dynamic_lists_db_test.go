@@ -771,6 +771,7 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 		{"-- AXM recent-send audience on resume (LST-65). Keep this block identical to V6_2_1_axm_24.", "-- End of AXM recent-send audience on resume.", "v6.2.1-axm.24.go"},
 		{"-- AXM delivered audience after subscriber deletion (LST-65). Keep this block identical to V6_2_1_axm_25.", "-- End of AXM delivered audience after subscriber deletion.", "v6.2.1-axm.25.go"},
 		{"-- AXM dynamic list picks (LST-101). Keep this block identical to V6_2_1_axm_26.", "-- End of AXM dynamic list picks.", "v6.2.1-axm.26.go"},
+		{"-- AXM team SES tenants (LST-108). Keep this block identical to V6_2_1_axm_27.", "-- End of AXM team SES tenants.", "v6.2.1-axm.27.go"},
 	} {
 		raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../migrations", b.migration))
 		if err != nil {
@@ -899,6 +900,9 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := migrations.V6_2_1_axm_26(db, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := migrations.V6_2_1_axm_27(db, nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

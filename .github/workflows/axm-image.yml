@@ -369,7 +369,7 @@ jobs:
           # one process per spec. Keep the spec names literal, one command per group: the local
           # selection tool (scripts/axm/axm) reads the CI browser set from these commands.
           case "$SHARD" in
-            1) npx cypress run --browser chrome --spec 'cypress/e2e/import-mapping.cy.js,cypress/e2e/sender-addresses.cy.js,cypress/e2e/dynamic-list-pick.cy.js,cypress/e2e/richtext-editor.cy.js' ;;
+            1) npx cypress run --browser chrome --spec 'cypress/e2e/import-mapping.cy.js,cypress/e2e/sender-addresses.cy.js,cypress/e2e/dynamic-list-pick.cy.js,cypress/e2e/richtext-editor.cy.js,cypress/e2e/ses-tenant.cy.js' ;;
             2) npx cypress run --browser chrome --spec 'cypress/e2e/from-addresses.cy.js,cypress/e2e/dynamic-lists.cy.js,cypress/e2e/list-draw.cy.js,cypress/e2e/list-teams.cy.js,cypress/e2e/reaction-lists.cy.js,cypress/e2e/followup.cy.js,cypress/e2e/subscriber-columns.cy.js,cypress/e2e/column-presets.cy.js,cypress/e2e/audit.cy.js,cypress/e2e/list-trash.cy.js' ;;
             3) npx cypress run --browser chrome --spec 'cypress/e2e/campaign-recent-exclude.cy.js,cypress/e2e/campaign-tracking-check.cy.js,cypress/e2e/analytics-proof.cy.js,cypress/e2e/address-check.cy.js,cypress/e2e/address-gate.cy.js,cypress/e2e/campaign-test-send.cy.js,cypress/e2e/schedule-time.cy.js' ;;
             4) npx cypress run --browser chrome --spec 'cypress/e2e/campaign-send-confirm.cy.js,cypress/e2e/campaign-delete-guard.cy.js,cypress/e2e/campaign-clone-lists.cy.js,cypress/e2e/campaign-scheduled-edit.cy.js,cypress/e2e/import-campaign-flow.cy.js,cypress/e2e/stats-dashboard.cy.js,cypress/e2e/bounce-filter-delete.cy.js,cypress/e2e/visual-text-format.cy.js' ;;
@@ -443,7 +443,7 @@ jobs:
           count=$(docker exec ${{ job.services.postgres.id }} psql -U listmonk -d listmonk_upgrade -Atc "SELECT count(*) FROM settings WHERE key = 'axm.business_footer' AND value->'enabled' = 'false'::jsonb")
           test "$count" = 1
           migration=$(docker exec ${{ job.services.postgres.id }} psql -U listmonk -d listmonk_upgrade -Atc "SELECT value->>-1 FROM settings WHERE key = 'migrations'")
-          test "$migration" = v6.2.1-axm.26
+          test "$migration" = v6.2.1-axm.27
           test_domains=$(docker exec ${{ job.services.postgres.id }} psql -U listmonk -d listmonk_upgrade -Atc "SELECT value::text FROM settings WHERE key = 'axm.test_domains'")
           test "$test_domains" = '[]'
           test_addr=$(docker exec ${{ job.services.postgres.id }} psql -U listmonk -d listmonk_upgrade -Atc "SELECT (SELECT count(*) FROM information_schema.columns WHERE table_name = 'axm_test_addresses')::text || ':' || (SELECT count(*) FROM pg_indexes WHERE tablename = 'axm_test_addresses')::text")
@@ -468,6 +468,8 @@ jobs:
           test "$number" = 100000:true
           column=$(docker exec ${{ job.services.postgres.id }} psql -U listmonk -d listmonk_upgrade -Atc "SELECT count(*) FROM information_schema.columns WHERE table_name = 'lists' AND column_name = 'axm_filter'")
           test "$column" = 1
+          ses_tenant=$(docker exec ${{ job.services.postgres.id }} psql -U listmonk -d listmonk_upgrade -Atc "SELECT (SELECT count(*) FROM information_schema.columns WHERE table_name = 'roles' AND column_name = 'axm_ses_tenant')::text || ':' || (SELECT count(*) FROM information_schema.columns WHERE table_name = 'axm_campaign_ses_tenants')::text || ':' || (SELECT count(*) FROM settings WHERE key = 'axm.ses_tenant_enabled' AND value = 'false'::jsonb)::text || ':' || (SELECT count(*) FROM settings WHERE key = 'axm.ses_tenant_default' AND value = '\"\"'::jsonb)::text")
+          test "$ses_tenant" = 1:8:1:1
           trigger=$(docker exec ${{ job.services.postgres.id }} psql -U listmonk -d listmonk_upgrade -Atc "SELECT count(*) FROM pg_trigger WHERE tgname = 'axm_guard_dynamic_subscription' AND NOT tgisinternal")
           test "$trigger" = 1
           # Lists that existed before the upgrade get the default column preset.

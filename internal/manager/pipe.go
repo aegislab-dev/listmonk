@@ -205,7 +205,7 @@ func (p *pipe) OnError() {
 	}
 
 	p.Stop(true)
-	p.m.log.Printf("error count exceeded %d. pausing campaign %s", p.m.cfg.MaxSendErrors, p.camp.Name)
+	p.m.log.Printf("error count exceeded %d. pausing campaign %s%s", p.m.cfg.MaxSendErrors, p.camp.Name, sesTenantLog(p.camp.AxmSESTenant))
 }
 
 // Stop "marks" a campaign as stopped. It doesn't actually stop the processing
