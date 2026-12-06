@@ -146,6 +146,91 @@ class SelectGoTest(unittest.TestCase):
             self.assertNotIn(without[0], r['go'])
 
 
+
+class GoTestRunOptionTest(unittest.TestCase):
+    """axm go-test -run <이름>: 이름이 맞는 시험이 있는 패키지만 고르고 패턴을 그대로 건다."""
+
+    def test_run_picks_only_packages_with_a_matching_test(self):
+        found = axm.packages_with_tests_matching(FILES, '^TestStripInvisible$')
+        self.assertEqual(set(found), {'internal/utils'})
+
+    def test_subtest_part_after_slash_is_ignored_for_picking(self):
+        found = axm.packages_with_tests_matching(FILES, '^TestStripInvisible$/some_case')
+        self.assertEqual(set(found), {'internal/utils'})
+
+    def test_no_match_picks_nothing(self):
+        self.assertEqual(axm.packages_with_tests_matching(FILES, '^TestNoSuchThingAnywhere$'), {})
+
+    def test_top_level_split_follows_go(self):
+        top = axm.go_run_top_patterns
+        self.assertEqual(top('^TestA$'), ['^TestA$'])
+        self.assertEqual(top('^TestA$/sub'), ['^TestA$'])
+        self.assertEqual(top('[T/]estA'), ['[T/]estA'])       # 대괄호 안의 / 는 나누지 않는다
+        self.assertEqual(top('(a/b)c'), ['(a/b)c'])           # 괄호 안도
+        self.assertEqual(top('^TestNo$/sub|^TestA$'), ['^TestNo$', '^TestA$'])  # 대안마다 첫 조각
+        self.assertEqual(top('a\\\\/b'), ['a\\\\'])            # \\ 뒤의 / 는 나눈다, \/ 는 나누지 않는다
+        self.assertEqual(top('a\\/b'), ['a\\/b'])
+
+    def test_slash_in_class_or_alternation_still_finds_the_package(self):
+        self.assertEqual(set(axm.packages_with_tests_matching(FILES, '[T/]estStripInvisible')), {'internal/utils'})
+        self.assertEqual(set(axm.packages_with_tests_matching(FILES, '^TestNoSuchThingAnywhere$/sub|^TestStripInvisible$')), {'internal/utils'})
+
+    def test_pattern_python_cannot_read_does_not_narrow_or_fail(self):
+        # \p{L} 는 Go(RE2)에는 있고 Python re 에는 없다: 거절하지 말고 시험 함수가 있는 패키지를 모두 고른다.
+        found = axm.packages_with_tests_matching(FILES, '^TestStripInvisibl\\p{L}$')
+        self.assertIn('internal/utils', found)
+        self.assertGreater(len(found), 1)
+
+    def test_posix_class_and_other_go_only_syntax_does_not_narrow(self):
+        # Python 은 [[:alpha:]] 를 다른 뜻으로 읽고 경고만 낸다: 믿지 말고 시험 패키지를 모두 고른다.
+        import warnings
+        for pattern in ['^[[:alpha:]]estStripInvisible$', '^TestStripInvisibl[[:lower:]]$', '(?i)^teststripinvisible$',
+                        '\\Qxx\\E', '^TestStripInvisible$|^[[:upper:]]x']:
+            with warnings.catch_warnings():
+                warnings.simplefilter('error')  # 경고가 새어 나오면 실패
+                found = axm.packages_with_tests_matching(FILES, pattern)
+            self.assertIn('internal/utils', found, pattern)
+            self.assertGreater(len(found), 1, pattern)
+        # 같은 뜻으로 읽을 수 있는 패턴은 그대로 좁힌다.
+        self.assertEqual(set(axm.packages_with_tests_matching(FILES, '^Test[S]tripInvisible$')), {'internal/utils'})
+
+    def test_generated_script_quotes_the_pattern_for_bash(self):
+        import os
+        for pattern in ["a'b|c", '^TestX$/sub case', 'x"y$z`w']:
+            script = axm.go_test_script({'internal/utils': pattern}, 2)
+            ok = subprocess.run(['bash', '-n'], input=script, capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            # go 를 인자 출력기로 바꿔 돌리면 -run 다음 인자가 패턴 그대로여야 한다.
+            probe = 'go() { printf "%s\\n" "$@"; }\n' + script
+            out = subprocess.run(['bash', '-c', probe], capture_output=True, text=True, env={**os.environ, 'PATH': os.environ['PATH']})
+            args = out.stdout.splitlines()
+            self.assertIn('-run', args, out.stderr)
+            self.assertEqual(args[args.index('-run') + 1], pattern)
+
+    def test_run_option_parses_in_single_dash_form(self):
+        p = axm.build_parser()
+        self.assertEqual(p.parse_args(['go-test', '-run', '^TestX$']).run, '^TestX$')
+        self.assertEqual(p.parse_args(['go-test', '--run', '^TestX$', 'cmd']).packages, ['cmd'])
+        self.assertIsNone(p.parse_args(['go-test']).run)
+
+    def test_go_timeout_default_is_double_and_env_overrides(self):
+        import os
+        old = os.environ.pop('AXM_GO_TIMEOUT', None)
+        try:
+            self.assertEqual(axm.go_timeout(900), 1800)
+            self.assertEqual(axm.go_timeout(600), 1200)
+            os.environ['AXM_GO_TIMEOUT'] = '3000'
+            self.assertEqual(axm.go_timeout(900), 3000)
+            for bad in ('abc', '0', '-5'):
+                os.environ['AXM_GO_TIMEOUT'] = bad
+                with self.assertRaises(SystemExit):
+                    axm.go_timeout(900)
+        finally:
+            os.environ.pop('AXM_GO_TIMEOUT', None)
+            if old is not None:
+                os.environ['AXM_GO_TIMEOUT'] = old
+
+
 class MapIntegrityTest(unittest.TestCase):
     def test_ci_specs_match_workflow(self):
         # 워크플로의 `cypress run` 명령 전부(두 번째 명령 포함)를 읽는다.
