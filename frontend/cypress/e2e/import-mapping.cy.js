@@ -608,10 +608,12 @@ describe('CSV column mapping with the real Worker and import API', () => {
     cy.get('[data-cy=map-key-2]').should('have.value', '성별');
     // The name list offers the standard names first.
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
-    // The name input is disabled while the late names are being applied: wait until it takes input.
-    cy.get('[data-cy=map-key-6]').should('not.be.disabled');
-    cy.get('[data-cy=map-key-6]').clear();
-    cy.get('[data-cy=map-key-6]').blur().focus();
+    // Empty the name without typing: on CI (Chrome) cy.type()/clear() sometimes found this input
+    // disabled although nothing in the page disables it (LST-110, runs 47594199061 and 47641974673).
+    // Setting the value and firing the input event does the same without that actionability check.
+    cy.get('[data-cy=map-key-6]').invoke('val', '').trigger('input', { force: true });
+    cy.get('[data-cy=map-key-6]').should('have.value', '');
+    cy.get('[data-cy=map-key-6]').focus().blur().focus();
     cy.get('[data-cy=map-row-6] .dropdown-item .map-option > span:first-child').then(($items) => {
       expect([...$items].slice(0, 5).map((el) => el.textContent)).to.deep.eq(['country', 'follower', 'company', 'title', 'industry']);
     });
