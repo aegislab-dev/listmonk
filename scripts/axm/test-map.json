@@ -389,7 +389,8 @@
     "from-addresses.cy.js",
     "analytics-proof.cy.js",
     "dynamic-list-pick.cy.js",
-    "richtext-editor.cy.js"
+    "richtext-editor.cy.js",
+    "campaign-send-confirm.cy.js"
    ]
   },
   {

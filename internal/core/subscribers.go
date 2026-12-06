@@ -473,7 +473,8 @@ func (c *Core) UpdateSubscriberWithLists(id int, sub models.Subscriber, listIDs 
 
 // BlocklistSubscribers blocklists the given list of subscribers.
 func (c *Core) BlocklistSubscribers(subIDs []int) error {
-	if _, err := c.q.BlocklistSubscribers.Exec(pq.Array(subIDs)); err != nil {
+	// AXM (LST-112): see axm_draws_block_lock.go.
+	if err := c.blockLocked(subIDs); err != nil {
 		c.log.Printf("error blocklisting subscribers: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("subscribers.errorBlocklisting", "error", err.Error()))
@@ -489,7 +490,15 @@ func (c *Core) BlocklistSubscribersByQuery(searchStr, queryExp string, listIDs [
 	if resolveErr != nil {
 		return resolveErr
 	}
-	if err := c.execSubQueryTpl(searchStr, sanitizeSQLExp(queryExp), c.q.BlocklistSubscribersByQuery, listIDs, subStatus); err != nil {
+	// AXM (LST-112): the people are chosen first, then locked and blocked by ID (axm_draws_block_lock.go).
+	if len(listIDs) == 0 {
+		listIDs = []int{}
+	}
+	ids, err := c.querySubscriberIDs(searchStr, sanitizeSQLExp(queryExp), listIDs, subStatus)
+	if err == nil {
+		err = c.blockLocked(ids)
+	}
+	if err != nil {
 		c.log.Printf("error blocklisting subscribers: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("subscribers.errorBlocklisting", "error", pqErrMsg(err)))
@@ -535,7 +544,17 @@ func (c *Core) DeleteSubscribersByQuery(searchStr, queryExp string, listIDs []in
 
 // UnsubscribeByCampaign unsubscribes a given subscriber from lists in a given campaign.
 func (c *Core) UnsubscribeByCampaign(subUUID, campUUID string, blocklist bool) error {
-	if _, err := c.q.UnsubscribeByCampaign.Exec(campUUID, subUUID, blocklist); err != nil {
+	// AXM (LST-112): a blocking unsubscribe waits for the adds that run, see axm_draws_block_lock.go.
+	err := c.inRetriedTx(func(tx *sqlx.Tx) error {
+		if blocklist {
+			if _, err := tx.Exec(c.q.AxmLockSubscriberUUIDSQL, subUUID); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(c.q.UnsubscribeByCampaignSQL, campUUID, subUUID, blocklist)
+		return err
+	})
+	if err != nil {
 		c.log.Printf("error unsubscribing: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("globals.messages.errorUpdating", "name", "{globals.terms.subscribers}", "error", pqErrMsg(err)))
