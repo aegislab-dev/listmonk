@@ -139,6 +139,12 @@ func (a *App) QuerySubscribers(c echo.Context) error {
 		pg        = a.pg.NewFromURL(c.Request().URL.Query())
 	)
 
+	// The condition stays inside its own parentheses (LST-110).
+	if err := a.core.CheckSQLExp(core.SQLExpCheck{Kind: core.SQLExpSearch, Exp: query, WithAttrib: filtered != query,
+		Search: searchStr, SubStatus: subStatus, ListIDs: listIDs, Offset: pg.Offset, Limit: pg.Limit}); err != nil {
+		return err
+	}
+
 	// Query subscribers from the DB.
 	res, total, err := a.core.QuerySubscribers(searchStr, filtered, listIDs, subStatus, order, orderBy, pg.Offset, pg.Limit)
 	if err != nil {
@@ -195,6 +201,7 @@ func (a *App) ExportSubscribers(c echo.Context) error {
 		}
 	}
 
+	userExp := query
 	query, err = a.withAttribFilter(query, []byte(c.FormValue("attrib_filter")))
 	if err != nil {
 		return err
@@ -208,6 +215,14 @@ func (a *App) ExportSubscribers(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "attrib_col"))
 	}
 	header = append(header, attribHeaders...)
+
+	// The condition stays inside its own parentheses. This is the one check of the export: it
+	// is made before the first byte of the CSV goes out, and every batch runs the same
+	// statement with another cursor (LST-110).
+	if err := a.core.CheckSQLExp(core.SQLExpCheck{Kind: core.SQLExpExport, Exp: userExp, WithAttrib: query != userExp,
+		Search: searchStr, SubStatus: subStatus, ListIDs: listIDs, SubIDs: subIDs, BatchSize: a.cfg.DBBatchSize}); err != nil {
+		return err
+	}
 
 	// Get the batched export iterator.
 	exp, err := a.core.ExportSubscribers(searchStr, query, subIDs, listIDs, subStatus, a.cfg.DBBatchSize)
@@ -232,6 +247,13 @@ loop:
 	for {
 		out, err := exp()
 		if err != nil {
+			// Part of the CSV is on its way: answering with an error page now would end the
+			// stream as if it were complete. Break the connection, so that a cut file is not
+			// taken for the whole one (LST-110).
+			if c.Response().Committed {
+				a.log.Printf("error streaming CSV export, the response is aborted: %v", err)
+				panic(http.ErrAbortHandler)
+			}
 			return err
 		}
 		if len(out) == 0 {
@@ -257,6 +279,9 @@ loop:
 
 		// Flush CSV to stream after each batch.
 		wr.Flush()
+		// Send it on: whoever reads the file sees it as it is made, and a later failure cuts
+		// a stream that has begun instead of one that has not (LST-110).
+		c.Response().Flush()
 	}
 
 	return nil
@@ -712,6 +737,9 @@ func (a *App) DeleteSubscribersByQuery(c echo.Context) error {
 
 	// Filter list IDs against the current user's permitted lists.
 	listIDs := user.GetPermittedListIDs(req.ListIDs)
+	if err := a.checkBulkSQLExp(user, req, attribExp, listIDs); err != nil {
+		return err
+	}
 
 	// Count the subscribers the conditions reach before they go (for the audit log). A user
 	// who may not manage all lists leaves out the people who are on other lists too.
@@ -765,6 +793,9 @@ func (a *App) BlocklistSubscribersByQuery(c echo.Context) error {
 
 	// Filter list IDs against the current user's permitted lists.
 	listIDs := user.GetPermittedListIDs(req.ListIDs)
+	if err := a.checkBulkSQLExp(user, req, attribExp, listIDs); err != nil {
+		return err
+	}
 
 	// Count the subscribers the conditions reach before they change (for the audit log). A
 	// user who may not manage all lists leaves out the people who are on other lists too.
@@ -814,6 +845,10 @@ func (a *App) ManageSubscriberListsByQuery(c echo.Context) error {
 
 	query, err := a.withAttribFilter(req.Query, req.AttribFilter)
 	if err != nil {
+		return err
+	}
+	if err := a.core.CheckSQLExp(core.SQLExpCheck{Kind: core.SQLExpListChange, Exp: req.Query, WithAttrib: query != req.Query,
+		Search: req.Search, SubStatus: req.SubscriptionStatus, ListIDs: sourceListIDs}); err != nil {
 		return err
 	}
 

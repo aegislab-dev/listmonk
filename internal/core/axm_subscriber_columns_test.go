@@ -78,7 +78,7 @@ func TestAttribFilterExp(t *testing.T) {
 }
 
 func TestAndSQLExp(t *testing.T) {
-	for _, tc := range [][3]string{{"", "", ""}, {"a", "", "a"}, {"", "b", "b"}, {"a OR b", "c", "(a OR b) AND (c)"}} {
+	for _, tc := range [][3]string{{"", "", ""}, {"a", "", "a"}, {"", "b", "b"}, {"a OR b", "c", "(a OR b\n) AND (c\n)"}, {"a -- note", "c", "(a -- note\n) AND (c\n)"}} {
 		if got := AndSQLExp(tc[0], tc[1]); got != tc[2] {
 			t.Fatalf("%v: %q", tc, got)
 		}

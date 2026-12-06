@@ -134,7 +134,7 @@ func TestDynamicListQueryContainsOnlyIDs(t *testing.T) {
 		}
 	}
 	_, q := dynamicListQuery([]int{2}, []int{2}, "name = 'test'")
-	if !strings.HasPrefix(q, "(name = 'test') AND (") {
+	if !strings.HasPrefix(q, "(name = 'test'\n) AND (") {
 		t.Fatal(q)
 	}
 	ids, q := dynamicListQuery([]int{1}, nil, "x")

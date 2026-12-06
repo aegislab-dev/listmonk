@@ -483,7 +483,7 @@ func dynamicListQuery(ids, dynamicIDs []int, query string) ([]int, string) {
 	if query == "" {
 		query = "TRUE"
 	}
-	return []int{}, "(" + query + ") AND (" + strings.Join(parts, " OR ") + ")"
+	return []int{}, "(" + query + "\n) AND (" + strings.Join(parts, " OR ") + ")"
 }
 
 // Only validated DB IDs enter the generated expression. Attribute keys/values stay in JSONB.
