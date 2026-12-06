@@ -45,7 +45,8 @@ func (c *Core) AddSubscriptionsByQuery(searchStr, queryExp string, sourceListIDs
 		sourceListIDs = []int{}
 	}
 
-	err := c.execSubQueryTpl(searchStr, queryExp, c.q.AddSubscribersToListsByQuery, sourceListIDs, subStatus, pq.Array(targetListIDs), status)
+	// AXM (LST-109): see axm_draws_bulk_add.go.
+	err := c.execBulkAdd(searchStr, queryExp, sourceListIDs, subStatus, targetListIDs, status)
 	if err != nil {
 		c.log.Printf("error adding subscriptions by query: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError,
