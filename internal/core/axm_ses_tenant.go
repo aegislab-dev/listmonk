@@ -128,9 +128,7 @@ func resolveSESTenant(in sesInputs) SESTenantInfo {
 		teamName   string
 		teamTenant string
 	)
-	if (in.Status == models.CampaignStatusPaused || in.Reconfirm) && in.HasRecord && in.RecTeamID != nil {
-		teamID, teamName, teamTenant = in.RecTeamID, strOf(in.RecTeamName), strOf(in.RecTeamTenant)
-	} else if in.Status == models.CampaignStatusPaused && in.HasRecord {
+	if (in.Status == models.CampaignStatusPaused || in.Reconfirm) && in.HasRecord {
 		teamID, teamName, teamTenant = in.RecTeamID, strOf(in.RecTeamName), strOf(in.RecTeamTenant)
 	} else {
 		info.newTeam = true
@@ -236,6 +234,14 @@ func (c *Core) recordSESTenant(tx *sqlx.Tx, campID, userID int, reconfirm bool) 
 				c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.campaign}"))
 		}
 		return c.sesTenantFail(err)
+	}
+	if reconfirm {
+		// Only a save that makes a campaign go by SMTP that was recorded as not going by SMTP (or has no
+		// record) settles it again. Any other save (a title, the schedule, another user saving, the
+		// switch being off meanwhile) leaves what was confirmed when it was scheduled as it is.
+		if !IsEmailMessenger(in.Messenger) || (in.HasRecord && in.RecSource != SESTenantNotEmail) {
+			return nil
+		}
 	}
 	in.Reconfirm = reconfirm
 	info := resolveSESTenant(in)

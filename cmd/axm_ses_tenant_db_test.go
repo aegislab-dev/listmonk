@@ -815,12 +815,53 @@ func TestSESTenantScheduledMessengerChange(t *testing.T) {
 	if got, _ := e.core.NextSESTenants([]int{id}); got[id] != "tenant-a" {
 		t.Fatalf("the sender's snapshot: %v", got)
 	}
-	// And back to a postback messenger: no tenant goes out.
+	// And back to a postback messenger.
 	o.Messenger = "webhook"
 	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.ua, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := e.core.NextSESTenants([]int{id}); got[id] != "" {
+	// The snapshot is not touched (only the SMTP messenger ever reads it).
+	if got, _ := e.core.NextSESTenants([]int{id}); got[id] != "tenant-a" {
 		t.Fatalf("webhook: %v", got)
+	}
+}
+
+// Saving a scheduled SMTP campaign (a title, by another team's user, with the switch off for a moment)
+// leaves the tenant confirmed when it was scheduled as it is (LST-108 review 4).
+func TestSESTenantScheduledSaveKeepsTheConfirmedTenant(t *testing.T) {
+	e := newSESEnv(t)
+	e.setSwitch(true, "review-default")
+	id := e.draft(e.aList)
+	if err := e.start(id, models.CampaignStatusScheduled, e.admin); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := e.record(id)
+	if before.Tenant == nil || *before.Tenant != "review-default" || before.Source != core.SESTenantDefaultNoTeam {
+		t.Fatalf("scheduled by the admin: %+v", before)
+	}
+	var o models.Campaign
+	o.Name, o.Subject, o.FromEmail, o.Body, o.ContentType, o.Messenger = "N", "New title", "Team <team@crevasse.ai>", "<p>x</p>", "richtext", "email"
+	o.SendAt.Valid, o.SendAt.Time = true, time.Now().Add(time.Hour)
+	o.ArchiveMeta = json.RawMessage("{}")
+	o.Headers, o.Attribs = models.Headers{}, models.JSON{}
+	// Team 나's user saves the title.
+	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.ub, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := e.record(id); r.Tenant == nil || *r.Tenant != "review-default" || r.Source != core.SESTenantDefaultNoTeam || r.Team != nil {
+		t.Fatalf("another team's save changed it: %+v", r)
+	}
+	// Team 가 schedules with the switch on; a save while it is off meanwhile keeps the tenant.
+	id2 := e.draft(e.aList)
+	if err := e.start(id2, models.CampaignStatusScheduled, e.ua); err != nil {
+		t.Fatal(err)
+	}
+	e.setSwitch(false, "review-default")
+	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id2, o, []int{e.aList}, nil, e.ua, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.setSwitch(true, "review-default")
+	if r, _ := e.record(id2); r.Tenant == nil || *r.Tenant != "tenant-a" || r.Source != core.SESTenantTeam {
+		t.Fatalf("a save with the switch off changed it: %+v", r)
 	}
 }
