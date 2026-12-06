@@ -2457,5 +2457,10 @@
     "stats.flow.teamSameNamed": "같은 팀 · {name}",
     "stats.flow.axisTitle": "발송 후 경과 시간",
     "stats.flow.dailyCum": "누적 {share}",
-    "stats.flow.noteBounces": "이 캠페인의 누적 반송 건수입니다. 비교군은 열람·클릭에만 있습니다. 발송 시각부터 재므로 위의 날짜 범위와 무관합니다."
+    "stats.flow.noteBounces": "이 캠페인의 누적 반송 건수입니다. 비교군은 열람·클릭에만 있습니다. 발송 시각부터 재므로 위의 날짜 범위와 무관합니다.",
+    "campaigns.headerNotAllowed": "`{name}` 헤더는 캠페인에 쓸 수 없습니다. SES 테넌트 헤더는 팀이 정하고, 헤더 이름은 공백·콜론 없는 영문 기호여야 하며 값에 줄바꿈이 있으면 안 됩니다.",
+    "teams.sesTenantInvalid": "SES 테넌트 이름은 영문·숫자·하이픈·밑줄 1~64자여야 합니다.",
+    "settings.sesTenantChanged": "다른 관리자가 SES 테넌트 설정을 바꿨습니다. GET /api/settings-ses-tenant 으로 다시 읽고 그 revision 으로 다시 저장하세요.",
+    "settings.useSesTenantAPI": "SES 테넌트 설정은 전용 API(/api/settings-ses-tenant)로만 바꿉니다.",
+    "settings.smtp.sesTenantHeader": "서버 헤더에는 X-SES-TENANT 를 넣을 수 없습니다. 테넌트는 팀별로 정합니다."
 }

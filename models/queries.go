@@ -110,6 +110,9 @@ type Queries struct {
 	AxmGetTeams                    *sqlx.Stmt `query:"axm-get-teams"`
 	AxmGetTeamMembers              *sqlx.Stmt `query:"axm-get-team-members"`
 	AxmGetTeamRole                 *sqlx.Stmt `query:"axm-get-team-role"`
+	AxmSESTenantInputs             *sqlx.Stmt `query:"axm-ses-tenant-inputs"`
+	AxmSESTenantSettings           *sqlx.Stmt `query:"axm-ses-tenant-settings"`
+	AxmNextSESTenants              *sqlx.Stmt `query:"axm-next-ses-tenants"`
 	AxmCountTeamRoles              *sqlx.Stmt `query:"axm-count-team-roles"`
 	AxmCreateTeamRole              *sqlx.Stmt `query:"axm-create-team-role"`
 	AxmUpdateTeamRole              *sqlx.Stmt `query:"axm-update-team-role"`

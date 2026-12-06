@@ -2451,5 +2451,10 @@
     "stats.flow.teamSameNamed": "Same team · {name}",
     "stats.flow.axisTitle": "Time since sending",
     "stats.flow.dailyCum": "running {share}",
-    "stats.flow.noteBounces": "Bounces so far, for this campaign only: the group is for opens and clicks. Time is counted from the send, so the dates above do not change this chart."
+    "stats.flow.noteBounces": "Bounces so far, for this campaign only: the group is for opens and clicks. Time is counted from the send, so the dates above do not change this chart.",
+    "campaigns.headerNotAllowed": "The header `{name}` cannot be used in a campaign: the SES tenant headers are set by the team, and a header name must be plain ASCII without spaces or colons, with no line breaks in its value.",
+    "teams.sesTenantInvalid": "The SES tenant name must be 1-64 letters, digits, hyphens or underscores.",
+    "settings.sesTenantChanged": "Another admin changed the SES tenant settings. Read GET /api/settings-ses-tenant again and save with its revision.",
+    "settings.useSesTenantAPI": "The SES tenant settings are changed only through /api/settings-ses-tenant.",
+    "settings.smtp.sesTenantHeader": "A server's headers cannot set X-SES-TENANT: the tenant is chosen per team."
 }
