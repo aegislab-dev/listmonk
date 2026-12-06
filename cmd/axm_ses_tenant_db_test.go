@@ -865,3 +865,28 @@ func TestSESTenantScheduledSaveKeepsTheConfirmedTenant(t *testing.T) {
 		t.Fatalf("a save with the switch off changed it: %+v", r)
 	}
 }
+
+// A campaign scheduled by SMTP before the tenant existed (no snapshot) keeps having none when its title is
+// saved by a user of a team (LST-108 review 5).
+func TestSESTenantScheduledBeforeTheFeatureStaysSo(t *testing.T) {
+	e := newSESEnv(t)
+	id := e.draft(e.aList)
+	e.db.MustExec(`UPDATE campaigns SET status = 'scheduled', send_at = NOW() + INTERVAL '1 day' WHERE id = $1`, id)
+	if _, ok := e.record(id); ok {
+		t.Fatal("a record")
+	}
+	var o models.Campaign
+	o.Name, o.Subject, o.FromEmail, o.Body, o.ContentType, o.Messenger = "N", "New title", "Team <team@crevasse.ai>", "<p>x</p>", "richtext", "email"
+	o.SendAt.Valid, o.SendAt.Time = true, time.Now().Add(time.Hour)
+	o.ArchiveMeta = json.RawMessage("{}")
+	o.Headers, o.Attribs = models.Headers{}, models.JSON{}
+	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.ub, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := e.record(id); ok {
+		t.Fatalf("a title save made a record: %+v", r)
+	}
+	if got, _ := e.core.NextSESTenants([]int{id}); got[id] != "" {
+		t.Fatalf("%v", got)
+	}
+}

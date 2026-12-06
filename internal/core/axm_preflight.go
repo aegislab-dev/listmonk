@@ -354,8 +354,9 @@ func (c *Core) updateCampaignSave(ctx context.Context, id int, o models.Campaign
 		Type             string `db:"type"`
 		LastSubscriberID int    `db:"last_subscriber_id"`
 		Started          bool   `db:"started"`
+		Messenger        string `db:"messenger"`
 	}
-	if err := tx.GetContext(ctx, &before, `SELECT status, type, last_subscriber_id, started_at IS NOT NULL AS started FROM campaigns WHERE id = $1 FOR NO KEY UPDATE`, id); err != nil {
+	if err := tx.GetContext(ctx, &before, `SELECT status, type, last_subscriber_id, started_at IS NOT NULL AS started, messenger FROM campaigns WHERE id = $1 FOR NO KEY UPDATE`, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return models.Campaign{}, echo.NewHTTPError(http.StatusBadRequest,
 				c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.campaign}"))
@@ -383,7 +384,10 @@ func (c *Core) updateCampaignSave(ctx context.Context, id int, o models.Campaign
 		return models.Campaign{}, c.updateCampaignErr(err)
 	}
 	// AXM (LST-108): the snapshot of a scheduled campaign was taken for the messenger it had then.
-	if before.Status == models.CampaignStatusScheduled {
+	// Only a save that changes the messenger from one that does not go by SMTP to one that does settles
+	// it again: a campaign that already went by SMTP keeps what was confirmed (or, scheduled before the
+	// tenant existed, what it had: nothing).
+	if before.Status == models.CampaignStatusScheduled && !IsEmailMessenger(before.Messenger) && IsEmailMessenger(o.Messenger) {
 		if err := c.reconfirmSESTenant(tx, id, userID); err != nil {
 			return models.Campaign{}, err
 		}
