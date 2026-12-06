@@ -52,6 +52,8 @@ func (c *Core) execBulkAdd(searchStr, queryExp string, sourceListIDs []int, subS
 	if len(ids) == 0 {
 		return nil
 	}
+	// LST-112: in ID order, the order a block locks the people in, so that the two cannot wait for each other.
+	ids = sortedIDs(ids)
 
 	// Never interpolate the user expression into a writable statement.
 	stmt := strings.ReplaceAll(c.q.AddSubscribersToListsByQuery, "%query%", "SELECT UNNEST($1::INT[]) AS id")

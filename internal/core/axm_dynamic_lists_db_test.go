@@ -396,9 +396,17 @@ func TestDynamicDBPreviewExcluded(t *testing.T) {
 	dynamic := testList(db, filter, "single")
 	f, _ := ValidateDynamicFilter([]byte(filter))
 	sub := func(attrs, status string, rows ...any) int {
-		id := testSub(db, attrs, status)
+		// A blocklisted person is blocked after the rows are written (they get no new rows, LST-112).
+		ins := status
+		if status == "blocklisted" {
+			ins = "enabled"
+		}
+		id := testSub(db, attrs, ins)
 		for i := 0; i < len(rows); i += 2 {
 			db.MustExec(`INSERT INTO subscriber_lists(subscriber_id,list_id,status) VALUES($1,$2,$3)`, id, rows[i], rows[i+1])
+		}
+		if status == "blocklisted" {
+			db.MustExec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, id)
 		}
 		return id
 	}
@@ -451,11 +459,7 @@ func TestDynamicDBMembershipAndQueries(t *testing.T) {
 	dynamic := testList(db, filter, "single")
 	ids := []int{}
 	for i := 0; i < 7; i++ {
-		status := "enabled"
-		if i == 4 {
-			status = "blocklisted"
-		}
-		ids = append(ids, testSub(db, `{"plan":"pro"}`, status))
+		ids = append(ids, testSub(db, `{"plan":"pro"}`, "enabled"))
 	}
 	// Single valid, double unconfirmed, double confirmed, unsubscribed, blocklisted, orphan, excluded.
 	for i, row := range []struct {
@@ -467,6 +471,8 @@ func TestDynamicDBMembershipAndQueries(t *testing.T) {
 		}
 	}
 	db.MustExec(`INSERT INTO subscriber_lists(subscriber_id,list_id,status) VALUES($1,$2,'unsubscribed')`, ids[6], dynamic)
+	// The fifth is blocklisted after its row is written (a blocklisted person gets no new rows, LST-112).
+	db.MustExec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, ids[4])
 	want := []int{ids[0], ids[2]}
 	wantIDs(t, dbIDs(t, db, `SELECT * FROM axm_dynamic_list_members($1)`, dynamic), want)
 	all := testFilter("all", nil)
@@ -772,6 +778,7 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 		{"-- AXM delivered audience after subscriber deletion (LST-65). Keep this block identical to V6_2_1_axm_25.", "-- End of AXM delivered audience after subscriber deletion.", "v6.2.1-axm.25.go"},
 		{"-- AXM dynamic list picks (LST-101). Keep this block identical to V6_2_1_axm_26.", "-- End of AXM dynamic list picks.", "v6.2.1-axm.26.go"},
 		{"-- AXM team SES tenants (LST-108). Keep this block identical to V6_2_1_axm_27.", "-- End of AXM team SES tenants.", "v6.2.1-axm.27.go"},
+		{"-- AXM blocked subscriber rows (LST-112). Keep this block identical to V6_2_1_axm_28.", "-- End of AXM blocked subscriber rows.", "v6.2.1-axm.28.go"},
 	} {
 		raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../migrations", b.migration))
 		if err != nil {
@@ -835,7 +842,7 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 		DROP FUNCTION axm_campaign_audience(INT[]); DROP TABLE axm_campaign_recent_rules`)
 	db.MustExec(`DROP TRIGGER axm_unsubscribe_blocked_email ON subscribers; DROP FUNCTION axm_unsubscribe_blocked_email(); DROP TRIGGER axm_suppress_changed_email ON subscribers; DROP FUNCTION axm_suppress_changed_email();
 		DROP TRIGGER axm_suppress_new_subscriber ON subscribers; DROP TRIGGER axm_track_blocklist_ins ON subscribers; DROP TRIGGER axm_track_blocklist_upd ON subscribers;
-		DROP TRIGGER axm_keep_blocklist ON subscribers; DROP TRIGGER axm_block_subscription ON subscriber_lists;
+		DROP TRIGGER axm_keep_blocklist ON subscribers; DROP TRIGGER axm_block_subscription ON subscriber_lists; DROP TRIGGER axm_block_subscription_ins ON subscriber_lists;
 		DROP FUNCTION axm_suppress_new_subscriber(); DROP FUNCTION axm_track_blocklist(); DROP FUNCTION axm_keep_blocklist();
 		DROP FUNCTION axm_block_subscription(); DROP TABLE axm_suppressed_emails; DROP FUNCTION axm_email_hash(TEXT)`)
 	db.MustExec(`DROP TABLE axm_audit_log; DROP TABLE axm_deleted_list_subs; DROP TABLE axm_deleted_lists`)
@@ -903,6 +910,9 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := migrations.V6_2_1_axm_27(db, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := migrations.V6_2_1_axm_28(db, nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

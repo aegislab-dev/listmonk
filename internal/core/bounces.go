@@ -141,7 +141,13 @@ func (c *Core) BlocklistBouncedSubscribers() error {
 // (0 = any campaign) and source ("" = any source), which is what the bounces screen shows when
 // it is filtered.
 func (c *Core) BlocklistBouncedSubscribersFiltered(campID int, source string) error {
-	if _, err := c.q.BlocklistBouncedSubscribers.Exec(campID, source); err != nil {
+	// AXM (LST-112): the people with a bounce in the filter are locked first, then blocked (axm_draws_block_lock.go).
+	var subIDs []int
+	err := c.q.AxmBouncedSubscribers.Select(&subIDs, campID, source)
+	if err == nil {
+		err = c.blockLocked(subIDs)
+	}
+	if err != nil {
 		c.log.Printf("error blocklisting bounced subscribers: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError, c.i18n.Ts("subscribers.errorBlocklisting", "error", err.Error()))
 	}

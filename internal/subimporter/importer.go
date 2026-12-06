@@ -101,6 +101,7 @@ func (im *Importer) SetAxmVerify(fn func(emails []string) []AxmVerdict) {
 type Options struct {
 	UpsertStmt         *sql.Stmt
 	BlocklistStmt      *sql.Stmt
+	BlocklistLockStmt  *sql.Stmt
 	UpdateListDateStmt *sql.Stmt
 	PostCB             func(subject string, data any) error
 
@@ -572,11 +573,13 @@ func (s *Session) finish(status string) {
 // invoked as a goroutine.
 func (s *Session) Start() {
 	var (
-		tx    *sql.Tx
-		stmt  *sql.Stmt
-		err   error
-		total = 0
-		cur   = 0
+		tx   *sql.Tx
+		stmt *sql.Stmt
+		// lockStmt (AXM, LST-112) locks an address's subscriber before the block mode's statement.
+		lockStmt *sql.Stmt
+		err      error
+		total    = 0
+		cur      = 0
 	)
 
 	listIDs := make([]int, len(s.opt.ListIDs))
@@ -611,6 +614,10 @@ func (s *Session) Start() {
 				stmt = tx.Stmt(s.im.opt.UpsertStmt)
 			} else {
 				stmt = tx.Stmt(s.im.opt.BlocklistStmt)
+				lockStmt = nil
+				if s.im.opt.BlocklistLockStmt != nil {
+					lockStmt = tx.Stmt(s.im.opt.BlocklistLockStmt)
+				}
 			}
 		}
 
@@ -624,7 +631,12 @@ func (s *Session) Start() {
 		if s.opt.Mode == ModeSubscribe {
 			_, err = stmt.Exec(uu, sub.Email, sub.Name, sub.Attribs, pq.Array(listIDs), s.opt.SubStatus, s.opt.OverwriteUserInfo, s.opt.OverwriteSubStatus)
 		} else if s.opt.Mode == ModeBlocklist {
-			_, err = stmt.Exec(uu, sub.Email, sub.Name, sub.Attribs)
+			if lockStmt != nil {
+				_, err = lockStmt.Exec(sub.Email)
+			}
+			if err == nil {
+				_, err = stmt.Exec(uu, sub.Email, sub.Name, sub.Attribs)
+			}
 		}
 		if err != nil {
 			s.log.Printf("error executing insert: %v", err)

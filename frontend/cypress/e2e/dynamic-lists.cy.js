@@ -134,10 +134,11 @@ describe('dynamic lists', () => {
       attribs: { amount }, lists: [baseId],
     }));
     // Matches the number condition but is blocklisted, so it is reported as left out.
+    // Added to the list first and blocked after: a person blocklisted from the start gets no rows (LST-112).
     cy.request('POST', '/api/subscribers', {
-      email: `dynamic-${baseId}-blocked@example.invalid.example.net`, name: '가상 차단', status: 'blocklisted',
+      email: `dynamic-${baseId}-blocked@example.invalid.example.net`, name: '가상 차단', status: 'enabled',
       attribs: { amount: 200000 }, lists: [baseId],
-    });
+    }).then(({ body }) => cy.request('PUT', '/api/subscribers/blocklist', { ids: [body.data.id] }));
     const name = `Dynamic numbers ${Date.now()}`;
     cy.get('[data-cy=btn-new]').click();
     cy.get('[data-cy=list-composition]').select('dynamic');

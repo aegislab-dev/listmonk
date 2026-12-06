@@ -130,7 +130,8 @@ subs AS (
     FROM sub, UNNEST($5::INT[]) AS listID
     ON CONFLICT (subscriber_id, list_id) DO UPDATE
     SET updated_at = NOW(),
-        status = CASE WHEN $8 THEN EXCLUDED.status ELSE subscriber_lists.status END
+        -- AXM (LST-112): the rows of a blocklisted person are not changed by an import (the trigger skips them too)
+        status = CASE WHEN $8 AND (SELECT status FROM sub) != 'blocklisted' THEN EXCLUDED.status ELSE subscriber_lists.status END
 )
 SELECT uuid, id from sub;
 
@@ -160,7 +161,11 @@ WHERE id = $1;
 -- name: update-subscriber-with-lists
 -- Updates a subscriber's data, and given a list of list_ids, inserts subscriptions
 -- for them while deleting existing subscriptions not in the list.
-WITH s AS (
+-- AXM (LST-112): prev is the status before this statement, so that an edit of somebody who is already blocklisted keeps their rows
+WITH prev AS (
+    SELECT status FROM subscribers WHERE id = $1
+),
+s AS (
     UPDATE subscribers SET
         email=(CASE WHEN $2 != '' THEN $2 ELSE email END),
         name=(CASE WHEN $3 != '' THEN $3 ELSE name END),
@@ -188,6 +193,7 @@ INSERT INTO subscriber_lists (subscriber_id, list_id, status)
     ON CONFLICT (subscriber_id, list_id) DO UPDATE
     SET status = (
         CASE
+            WHEN $4='blocklisted' AND (SELECT status FROM prev)='blocklisted' THEN subscriber_lists.status
             WHEN $4='blocklisted' THEN 'unsubscribed'::subscription_status
             -- When $11 (allow resubscribe) is true, override existing statuses except confirmed (used by
             -- public subscription form).
@@ -220,8 +226,9 @@ UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
     WHERE subscriber_id = ANY($1::INT[]);
 
 -- name: add-subscribers-to-lists
+-- AXM (LST-112): in subscriber ID order, the order the block statements take their locks in
 INSERT INTO subscriber_lists (subscriber_id, list_id, status)
-    (SELECT a, b, (CASE WHEN $3 != '' THEN $3::subscription_status ELSE 'unconfirmed' END) FROM UNNEST($1::INT[]) a, UNNEST($2::INT[]) b)
+    (SELECT a, b, (CASE WHEN $3 != '' THEN $3::subscription_status ELSE 'unconfirmed' END) FROM UNNEST($1::INT[]) a, UNNEST($2::INT[]) b ORDER BY a, b)
     ON CONFLICT (subscriber_id, list_id) DO UPDATE SET status=(CASE WHEN $3 != '' THEN $3::subscription_status ELSE subscriber_lists.status END);
 
 -- name: delete-subscriptions
@@ -405,7 +412,7 @@ UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
 -- AXM (LST-109) blocklisted subscribers are skipped, and core.execBulkAdd reruns this when somebody is blocked meanwhile, see FORK.md
 WITH subs AS (%query%)
 INSERT INTO subscriber_lists (subscriber_id, list_id, status)
-    (SELECT a, b, (CASE WHEN $3 != '' THEN $3::subscription_status ELSE 'unconfirmed' END) FROM UNNEST(ARRAY(SELECT s.id FROM subs JOIN subscribers s ON s.id = subs.id WHERE s.status != 'blocklisted')) a, UNNEST($2::INT[]) b)
+    (SELECT a, b, (CASE WHEN $3 != '' THEN $3::subscription_status ELSE 'unconfirmed' END) FROM UNNEST(ARRAY(SELECT s.id FROM subs JOIN subscribers s ON s.id = subs.id WHERE s.status != 'blocklisted' ORDER BY s.id)) a, UNNEST($2::INT[]) b ORDER BY a, b)
     ON CONFLICT (subscriber_id, list_id) DO NOTHING;
 
 -- name: delete-subscriptions-by-query

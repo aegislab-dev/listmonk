@@ -71,11 +71,11 @@ func TestSuppressionFollowsBlocklist(t *testing.T) {
 	if e.suppressed() != 1 {
 		t.Fatal("deleting a blocked subscriber keeps the record")
 	}
-	// The same address, in any case, comes back blocklisted and unsubscribed.
+	// The same address, in any case, comes back blocklisted, with no subscription (LST-112).
 	back := e.sub("someone@example.invalid", "enabled")
 	e.join(l, back, "confirmed")
 	st, subs := e.status("someone@example.invalid")
-	if st != "blocklisted" || len(subs) != 1 || subs[0] != "unsubscribed" {
+	if st != "blocklisted" || len(subs) != 0 {
 		t.Fatalf("%s %v", st, subs)
 	}
 	// An unblocked address is free again, and deleting it then leaves nothing behind.
@@ -125,8 +125,9 @@ func TestSuppressionStopsEveryEntry(t *testing.T) {
 	if _, err := e.db.Exec(e.q["upsert-subscriber"], "00000000-0000-4000-8000-000000000002", "gone@example.invalid", "x", `{}`, pq.Array([]int{l}), "confirmed", true, true); err != nil {
 		t.Fatal(err)
 	}
+	// LST-112: a blocked new subscriber gets no subscription rows at all.
 	st, subs := e.status("gone@example.invalid")
-	if st != "blocklisted" || len(subs) != 1 || subs[0] != "unsubscribed" {
+	if st != "blocklisted" || len(subs) != 0 {
 		t.Fatalf("after delete and import: %s %v", st, subs)
 	}
 	e.db.MustExec(`DELETE FROM subscribers WHERE lower(email)='gone@example.invalid'`)
@@ -137,7 +138,7 @@ func TestSuppressionStopsEveryEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, subs = e.status("gone@example.invalid")
-	if st != "blocklisted" || len(subs) != 1 || subs[0] != "unsubscribed" {
+	if st != "blocklisted" || len(subs) != 0 {
 		t.Fatalf("after the API insert: %s %v", st, subs)
 	}
 
@@ -145,10 +146,8 @@ func TestSuppressionStopsEveryEntry(t *testing.T) {
 	e.db.MustExec(`INSERT INTO subscriber_lists(subscriber_id,list_id,status) VALUES($1,$2,'confirmed') ON CONFLICT (subscriber_id,list_id) DO UPDATE SET status='confirmed'`, newID, l2)
 	e.db.MustExec(`UPDATE subscriber_lists SET status='confirmed' WHERE subscriber_id=$1 AND list_id=$2`, newID, l)
 	_, subs = e.status("gone@example.invalid")
-	for _, s := range subs {
-		if s != "unsubscribed" {
-			t.Fatalf("a blocked subscriber got subscribed: %v", subs)
-		}
+	if len(subs) != 0 {
+		t.Fatalf("a blocked subscriber got subscribed: %v", subs)
 	}
 
 	// "Delete all blocklisted" keeps the addresses blocked.
@@ -216,7 +215,7 @@ func TestSuppressionSurvivesEmailEdit(t *testing.T) {
 	e.db.MustExec(`UPDATE subscribers SET email='moved@example.invalid' WHERE id=$1`, id)
 	again := e.sub("blocked@example.invalid", "enabled")
 	e.join(l, again, "confirmed")
-	if st, subs := e.status("blocked@example.invalid"); st != "blocklisted" || subs[0] != "unsubscribed" {
+	if st, subs := e.status("blocked@example.invalid"); st != "blocklisted" || len(subs) != 0 {
 		t.Fatalf("the old address came back: %s %v", st, subs)
 	}
 	// Taking the subscriber off the blocklist frees the address it has now, not the old one.
