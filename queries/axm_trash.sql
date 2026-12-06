@@ -76,11 +76,16 @@ SELECT r.id, r.uuid, r.name, r.type, r.optin, r.status, r.tags, COALESCE(r.descr
     r.axm_filter, COALESCE(r.axm_preset, 'creator')
 FROM jsonb_populate_record(NULL::lists, $1::JSONB) r;
 
+-- name: axm-trash-restore-mark
+-- LST-112: marks the list being restored for the rest of the transaction (blocked people's rows come back
+-- 'unsubscribed' and no unsubscribe in it is passed on). $1 = '' clears it.
+SELECT set_config('axm.restore_list', $1::text, true);
+
 -- name: axm-trash-restore-subs
--- The subscriptions the list had, for the subscribers that still exist.
+-- The subscriptions the list had, for the subscribers that still exist. In subscriber ID order, like every add.
 INSERT INTO subscriber_lists (subscriber_id, list_id, meta, status, created_at, updated_at)
 SELECT s.subscriber_id, s.list_id, s.meta, s.status, s.created_at, s.updated_at
-FROM axm_deleted_list_subs s WHERE s.list_id = $1
+FROM axm_deleted_list_subs s WHERE s.list_id = $1 ORDER BY s.subscriber_id
 ON CONFLICT (subscriber_id, list_id) DO NOTHING;
 
 -- name: axm-trash-restore-campaigns

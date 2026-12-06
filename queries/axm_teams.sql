@@ -221,6 +221,14 @@ WHERE ($1::INT = 0 OR campaign_id = $1::INT) AND ($2::TEXT = '' OR source = $2::
 -- subscription can be added to these people between the "locked?" check and the change.
 SELECT id FROM subscribers WHERE id = ANY($1::INT[]) ORDER BY id FOR UPDATE;
 
+-- name: axm-lock-subscriber-uuid
+-- LST-112: the lock a block takes in a statement of its own before the statement that blocks, so that the
+-- block sees the subscription rows an add has written and not committed yet (it waits for that add).
+SELECT id FROM subscribers WHERE uuid = $1::UUID FOR UPDATE;
+
+-- name: axm-lock-subscriber-email
+-- LST-112: the same lock, for the importer's block mode (one address at a time).
+SELECT id FROM subscribers WHERE email = $1 FOR UPDATE;
 -- name: axm-update-subscriber-lists
 -- The subscriptions part of update-subscriber-with-lists, without writing the subscriber row
 -- (LST-42): for a subscriber whose profile the user may not change. $2 are the lists to be
@@ -244,7 +252,8 @@ INSERT INTO subscriber_lists (subscriber_id, list_id, status)
     ON CONFLICT (subscriber_id, list_id) DO UPDATE
     SET status = (
         CASE
-            WHEN (SELECT status FROM s) = 'blocklisted' THEN 'unsubscribed'::subscription_status
+            -- AXM (LST-112): the rows of a blocklisted person are left as they are
+            WHEN (SELECT status FROM s) = 'blocklisted' THEN subscriber_lists.status
             WHEN subscriber_lists.status = 'confirmed' THEN 'confirmed'
             WHEN subscriber_lists.status = 'unsubscribed' THEN 'unsubscribed'::subscription_status
             ELSE $3::subscription_status

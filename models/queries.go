@@ -130,6 +130,7 @@ type Queries struct {
 	AxmSubscriberOtherTeams        *sqlx.Stmt `query:"axm-subscriber-other-teams"`
 	AxmSubscriberLocked            *sqlx.Stmt `query:"axm-subscriber-locked"`
 	AxmLockSubscribers             *sqlx.Stmt `query:"axm-lock-subscribers"`
+	AxmLockSubscriberEmail         *sqlx.Stmt `query:"axm-lock-subscriber-email"`
 	AxmBounceSubscribers           *sqlx.Stmt `query:"axm-bounce-subscribers"`
 	AxmDeleteBouncesOf             *sqlx.Stmt `query:"axm-delete-bounces-of"`
 	AxmBouncedSubscribers          *sqlx.Stmt `query:"axm-bounced-subscribers"`
@@ -172,6 +173,7 @@ type Queries struct {
 	AxmGetListTrash      *sqlx.Stmt `query:"axm-get-list-trash"`
 	AxmTrashLock         *sqlx.Stmt `query:"axm-trash-lock"`
 	AxmTrashRestoreList  *sqlx.Stmt `query:"axm-trash-restore-list"`
+	AxmTrashRestoreMark  *sqlx.Stmt `query:"axm-trash-restore-mark"`
 	AxmTrashRestoreSubs  *sqlx.Stmt `query:"axm-trash-restore-subs"`
 	AxmTrashRestoreCamps *sqlx.Stmt `query:"axm-trash-restore-campaigns"`
 	AxmTrashRestoreRoles *sqlx.Stmt `query:"axm-trash-restore-roles"`
@@ -320,4 +322,12 @@ type Queries struct {
 	DeleteRole            *sqlx.Stmt `query:"delete-role"`
 	UpsertListPermissions *sqlx.Stmt `query:"upsert-list-permissions"`
 	DeleteListPermission  *sqlx.Stmt `query:"delete-list-permission"`
+
+	// AXM (LST-112): the same statements as text, for the transaction that locks the people in a
+	// statement of its own and blocks them in the next (core.blockLockedTx). A prepared statement
+	// belongs to one database handle; a transaction takes the text.
+	AxmLockSubscribersSQL    string `query:"axm-lock-subscribers"`
+	AxmLockSubscriberUUIDSQL string `query:"axm-lock-subscriber-uuid"`
+	BlocklistSubscribersSQL  string `query:"blocklist-subscribers"`
+	UnsubscribeByCampaignSQL string `query:"unsubscribe-by-campaign"`
 }

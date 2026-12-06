@@ -261,14 +261,21 @@ func TestBulkAddBlockedWhileRunning(t *testing.T) {
 				if blockErr != nil {
 					t.Fatal(blockErr)
 				}
-				if !blockDone {
-					t.Fatal("the block had to wait for the add and never saw its rows")
-				}
-				if got := e.dump(); got != afterBlock {
-					t.Fatalf("the add left rows behind\nbefore it ended:\n%s\nafter:\n%s", afterBlock, got)
-				}
-				if e.status(g2.ID, p) != "none" {
-					t.Fatalf("g2 row for the blocked person: %s", e.status(g2.ID, p))
+				// LST-112: the admin's block waits for an add that has written its row and not committed
+				// it (the block's own statement would not see that row), and then unsubscribes it.
+				// A hard bounce never waits.
+				if kind == "bounce" {
+					if !blockDone {
+						t.Fatal("the bounce had to wait for the add")
+					}
+					if got := e.dump(); got != afterBlock {
+						t.Fatalf("the add left rows behind\nbefore it ended:\n%s\nafter:\n%s", afterBlock, got)
+					}
+					if e.status(g2.ID, p) != "none" {
+						t.Fatalf("g2 row for the blocked person: %s", e.status(g2.ID, p))
+					}
+				} else if s := e.status(g2.ID, p); s != "none" && s != "unsubscribed" {
+					t.Fatalf("g2 row for the blocked person: %s", s)
 				}
 				if kind == "bounce" && (e.status(src, p) != "confirmed" || e.status(g1.ID, p) != "confirmed") {
 					t.Fatalf("src %s g1 %s", e.status(src, p), e.status(g1.ID, p))

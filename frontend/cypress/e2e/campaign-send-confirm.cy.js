@@ -11,8 +11,13 @@ let listY;
 let listEmpty;
 const camp = {};
 
+// A blocklisted person is added to the lists first and blocked after: a person who is blocklisted
+// from the start gets no subscription rows at all (LST-112).
 const person = (n, lists, status = 'enabled') => cy.request('POST', '/api/subscribers', {
-  email: `send-${n}-${stamp}@example.invalid.example.net`, name: `Send ${n}`, status, lists, preconfirm_subscriptions: true,
+  email: `send-${n}-${stamp}@example.invalid.example.net`, name: `Send ${n}`,
+  status: status === 'blocklisted' ? 'enabled' : status, lists, preconfirm_subscriptions: true,
+}).then(({ body }) => {
+  if (status === 'blocklisted') cy.request('PUT', '/api/subscribers/blocklist', { ids: [body.data.id] });
 });
 
 const create = (key, data) => cy.request('POST', '/api/campaigns', {

@@ -53,10 +53,18 @@ func newRecentListEnv(t *testing.T) *recentListEnv {
 
 	person := func(name, status string, lists map[int]string) int {
 		var id int
+		// A blocklisted person is blocked after the rows are written: a blocklisted one gets no new rows (LST-112).
+		ins := status
+		if status == "blocklisted" {
+			ins = "enabled"
+		}
 		e.get(&id, `INSERT INTO subscribers(uuid,email,name,status) VALUES(gen_random_uuid(),$1,$1,$2::subscriber_status) RETURNING id`,
-			name+"@example.test", status)
+			name+"@example.test", ins)
 		for list, sub := range lists {
 			e.db.MustExec(`INSERT INTO subscriber_lists(subscriber_id,list_id,status) VALUES ($1,$2,$3::subscription_status)`, id, list, sub)
+		}
+		if status == "blocklisted" {
+			e.db.MustExec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, id)
 		}
 		return id
 	}

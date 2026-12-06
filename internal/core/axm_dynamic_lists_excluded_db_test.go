@@ -85,7 +85,8 @@ func TestDynamicDBExcludedCountsMatchPerSubscriberForm(t *testing.T) {
 		if rng.Intn(4) == 0 {
 			plan = "free"
 		}
-		id := testSub(db, fmt.Sprintf(`{"plan":%q}`, plan), statuses[rng.Intn(len(statuses))])
+		status := statuses[rng.Intn(len(statuses))]
+		id := testSub(db, fmt.Sprintf(`{"plan":%q}`, plan), "enabled")
 		for _, l := range lists {
 			if rng.Intn(3) != 0 {
 				continue
@@ -95,6 +96,10 @@ func TestDynamicDBExcludedCountsMatchPerSubscriberForm(t *testing.T) {
 				st = "unsubscribed"
 			}
 			db.MustExec(`INSERT INTO subscriber_lists(subscriber_id,list_id,status) VALUES($1,$2,$3)`, id, l, st)
+		}
+		// Blocked after its rows are written (a blocklisted person gets no new rows, LST-112).
+		if status == "blocklisted" {
+			db.MustExec(`UPDATE subscribers SET status='blocklisted' WHERE id=$1`, id)
 		}
 	}
 

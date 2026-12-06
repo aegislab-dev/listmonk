@@ -96,7 +96,7 @@ func TestCampaignCountUpgradeSmoke(t *testing.T) {
 		upgrade(e.db, nil, false, true)
 		var recorded string
 		e.get(&recorded, `SELECT value->>-1 FROM settings WHERE key = 'migrations'`)
-		if recorded != "v6.2.1-axm.26" {
+		if recorded != "v6.2.1-axm.28" {
 			t.Fatalf("upgrade %d: got %s", i+1, recorded)
 		}
 		var count int
@@ -139,12 +139,12 @@ func TestRecentSendMigrationsUpgradeFromV20(t *testing.T) {
 
 	upgrade(e.db, nil, false, true)
 	last, pending, err := getPendingMigrations(e.db)
-	if err != nil || last != "v6.2.1-axm.26" || len(pending) != 0 {
+	if err != nil || last != "v6.2.1-axm.28" || len(pending) != 0 {
 		t.Fatalf("upgrade result: last=%s pending=%v err=%v", last, names(pending), err)
 	}
 	var recorded string
 	e.get(&recorded, `SELECT value->>-1 FROM settings WHERE key='migrations'`)
-	if recorded != "v6.2.1-axm.26" {
+	if recorded != "v6.2.1-axm.28" {
 		t.Fatalf("last migration record = %s", recorded)
 	}
 	if got := e.ids(`SELECT subscriber_id FROM axm_campaign_sends WHERE campaign_id=$1 ORDER BY subscriber_id`, prior); len(got) != 1 || got[0] != e.eligible[0] {

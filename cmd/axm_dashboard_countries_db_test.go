@@ -28,7 +28,7 @@ func countryFixture(e *sendsEnv) (big, other int) {
 	other = e.pfList("single", "")
 	e.db.MustExec(`INSERT INTO subscribers (uuid, email, name, status, attribs)
 		SELECT gen_random_uuid(), 'cty'||g||'@country.invalid', 'C',
-			(CASE WHEN g % 53 = 0 THEN 'blocklisted' WHEN g % 31 = 0 THEN 'disabled' ELSE 'enabled' END)::subscriber_status,
+			(CASE WHEN g % 53 = 0 THEN 'enabled' WHEN g % 31 = 0 THEN 'disabled' ELSE 'enabled' END)::subscriber_status,
 			(CASE WHEN g % 20 < 8 THEN '{"country":"US"}'
 				WHEN g % 20 < 12 THEN '{"country":"KR"}'
 				WHEN g % 20 = 12 THEN '{"country":" us "}'
@@ -48,6 +48,9 @@ func countryFixture(e *sendsEnv) (big, other int) {
 		FROM subscribers WHERE email LIKE 'cty%@country.invalid'`, big)
 	e.db.MustExec(`INSERT INTO subscriber_lists (subscriber_id, list_id, status)
 		SELECT id, $1, 'confirmed' FROM subscribers WHERE email LIKE 'cty%@country.invalid' ORDER BY id LIMIT 7`, other)
+	// Every 53rd is blocklisted, after the rows are written (a blocklisted person gets no new rows, LST-112).
+	e.db.MustExec(`UPDATE subscribers SET status = 'blocklisted' WHERE email LIKE 'cty%@country.invalid'
+		AND (substring(email from 4 for position('@' in email) - 4))::INT % 53 = 0`)
 	e.db.MustExec(`REFRESH MATERIALIZED VIEW mat_list_subscriber_stats`)
 	return big, other
 }

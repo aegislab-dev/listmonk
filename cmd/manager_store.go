@@ -438,8 +438,8 @@ func (s *store) dropLockConn() {
 
 // BlocklistSubscriber blocklists a subscriber permanently.
 func (s *store) BlocklistSubscriber(id int64) error {
-	_, err := s.queries.BlocklistSubscribers.Exec(pq.Int64Array{id})
-	return err
+	// AXM (LST-112): the person is locked first, so that the block sees the rows of a running add.
+	return s.core.BlocklistSubscribers([]int{int(id)})
 }
 
 // DeleteSubscriber deletes a subscriber from the DB.
