@@ -5,6 +5,7 @@
   "sender-addresses.cy.js",
   "dynamic-list-pick.cy.js",
   "richtext-editor.cy.js",
+  "ses-tenant.cy.js",
   "from-addresses.cy.js",
   "dynamic-lists.cy.js",
   "list-draw.cy.js",
@@ -239,7 +240,8 @@
     "list-teams.cy.js",
     "stats-dashboard.cy.js",
     "visual-text-format.cy.js",
-    "richtext-editor.cy.js"
+    "richtext-editor.cy.js",
+    "ses-tenant.cy.js"
    ]
   },
   {
@@ -267,7 +269,8 @@
     "import-campaign-flow.cy.js",
     "list-teams.cy.js",
     "stats-dashboard.cy.js",
-    "visual-text-format.cy.js"
+    "visual-text-format.cy.js",
+    "ses-tenant.cy.js"
    ]
   },
   {
@@ -529,6 +532,23 @@
    ],
    "specs": [
     "campaign-recent-exclude.cy.js"
+   ]
+  },
+  {
+   "paths": [
+    "cmd/axm_ses_tenant*.go",
+    "internal/core/axm_ses_tenant*.go",
+    "internal/manager/axm_ses_tenant*.go",
+    "internal/messenger/email/axm_ses_tenant*.go",
+    "internal/testutil/fakesmtp/**",
+    "queries/axm_ses_tenant.sql",
+    "frontend/cypress/e2e/ses-tenant.cy.js",
+    "internal/manager/manager.go",
+    "internal/manager/pipe.go",
+    "internal/messenger/email/email.go"
+   ],
+   "specs": [
+    "ses-tenant.cy.js"
    ]
   },
   {

@@ -625,6 +625,7 @@ DROP TABLE IF EXISTS axm_campaign_followup_members CASCADE;
 DROP TABLE IF EXISTS axm_tracking_off CASCADE;
 DROP TABLE IF EXISTS axm_campaign_followup_reactions CASCADE;
 DROP TABLE IF EXISTS axm_campaign_followups CASCADE;
+DROP TABLE IF EXISTS axm_campaign_ses_tenants CASCADE;
 
 -- AXM campaign send records. Keep this block identical to V6_2_1_axm_6.
 -- One row per campaign message that a messenger accepted: who got which campaign and when,
@@ -2073,3 +2074,29 @@ RETURNS TABLE(subscriber_id INT) LANGUAGE SQL STABLE PARALLEL SAFE AS $$
     WHERE l.id = p_list_id AND l.axm_filter IS NOT NULL AND l.axm_filter->'pick' IS NOT NULL;
 $$;
 -- End of AXM dynamic list picks.
+
+-- AXM team SES tenants (LST-108). Keep this block identical to V6_2_1_axm_27.
+-- The SES tenant of a team, kept on the team role (not on the tag: the name of a team may change).
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS axm_ses_tenant VARCHAR(64) NULL;
+
+-- Who sent a campaign and the tenant its mail goes out with. team_* is the team of the user who
+-- started (or scheduled) it; tenant is the name that the pre-send confirmation showed and the
+-- sender uses (NULL = no tenant header). A team that is deleted leaves the name that was
+-- confirmed.
+CREATE TABLE IF NOT EXISTS axm_campaign_ses_tenants (
+    campaign_id     INTEGER PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    team_role_id    INTEGER NULL REFERENCES roles(id) ON DELETE SET NULL ON UPDATE CASCADE,
+    team_set_by     INTEGER NULL REFERENCES users(id) ON DELETE SET NULL ON UPDATE CASCADE,
+    team_set_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    tenant          VARCHAR(64) NULL,
+    tenant_source   TEXT NOT NULL,
+    tenant_set_by   INTEGER NULL REFERENCES users(id) ON DELETE SET NULL ON UPDATE CASCADE,
+    tenant_set_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- The switch and the default tenant. They are changed only through their own API.
+INSERT INTO settings (key, value) VALUES
+    ('axm.ses_tenant_enabled', 'false'),
+    ('axm.ses_tenant_default', '""')
+    ON CONFLICT DO NOTHING;
+-- End of AXM team SES tenants.
