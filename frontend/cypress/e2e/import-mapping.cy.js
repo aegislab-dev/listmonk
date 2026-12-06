@@ -12,8 +12,8 @@ function chooseFile(fixture) {
 function inlineFile(contents, name = 'synthetic.csv') {
   fileInput().selectFile({ contents: Cypress.Buffer.from(contents), fileName: name, mimeType: 'text/csv' }, { force: true });
 }
-function ready(count) {
-  cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
+function ready(count, wait = 30000) {
+  cy.get('[data-cy=map-busy]', { timeout: wait }).should('not.exist');
   cy.get('[data-cy=map-summary]').should('contain', `${count}`);
   submit().should('not.be.disabled');
 }
@@ -22,6 +22,27 @@ function setKey(index, value) {
   // Forced: a conversion started by the step before may still take the focus off the input.
   cy.get(`[data-cy=map-key-${index}]`).clear({ force: true });
   cy.get(`[data-cy=map-key-${index}]`).focus().type(value, { force: true });
+}
+// A late list of names makes the Worker suggest again, and the reply changes the columns that are
+// still left out. Nothing on the screen shows that reply, and "not busy" is also true just before
+// it comes, so the page's Workers are wrapped once to count the replies.
+function watchSuggestions() {
+  cy.window().then((win) => {
+    if (win.axmSuggested !== undefined) return;
+    win.axmSuggested = 0;
+    const Original = win.Worker;
+    win.Worker = class extends Original {
+      constructor(...args) {
+        super(...args);
+        // Registered before the page's own handler, so a count seen by the test is a reply the page has used.
+        this.addEventListener('message', ({ data }) => { if (data && data.type === 'suggest') win.axmSuggested += 1; });
+      }
+    };
+  });
+}
+function suggestionsApplied(count) {
+  cy.window().should((win) => expect(win.axmSuggested, 'suggestion replies').to.be.at.least(count));
+  settled();
 }
 function settled() {
   cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
@@ -49,11 +70,35 @@ function turnOnAll(skip = []) {
     settled();
   });
 }
+// Waits for the import itself, not for a fixed time: it passes when the server says "finished",
+// fails at once when the server says it failed or stopped, and gives up only when the progress
+// has not moved for `stall` ms (a busy machine slows the rows down, it does not stop them).
+function importFinished(stall = 60000) {
+  const poll = (lastImported, since) => cy.request({ url: '/api/import/subscribers', log: false }).then(({ body }) => {
+    const { status, imported } = body.data;
+    if (status === 'finished') return;
+    if (['failed', 'stopped'].includes(status)) throw new Error(`The import ended as "${status}" after ${imported} rows`);
+    const moved = imported !== lastImported;
+    if (!moved && Date.now() - since > stall) throw new Error(`The import (${status}) has not moved for ${stall} ms at ${imported} rows`);
+    cy.wait(500, { log: false });
+    poll(imported, moved ? Date.now() : since);
+  });
+  poll(-1, Date.now());
+  // The screen follows the server by its own polling.
+  cy.get('.status .has-text-success', { timeout: 30000 }).should('contain', 'finished');
+}
 function importRows(count, mapped = true) {
   if (mapped) ready(count);
   submit().click();
-  cy.get('.status .has-text-success', { timeout: 120000 }).should('contain', 'finished');
+  importFinished();
   cy.request('/api/import/subscribers').its('body.data.imported').should('eq', count);
+}
+// Back to the upload form. The button is clicked itself, not at the spot Cypress measured: the
+// used-lists table and the address check fill in above and below it after the import ends, which
+// moves the button once the click is on its way.
+function backToForm() {
+  cy.get('[data-cy=import-done]').should('be.visible').and('not.have.class', 'is-loading').then(($button) => $button[0].click());
+  cy.get('form.box', { timeout: 15000 }).should('be.visible');
 }
 function subscriber(email) {
   return cy.request({ url: '/api/subscribers', qs: { query: `email = '${email}'`, per_page: 1 } })
@@ -135,7 +180,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
       expect(JSON.parse(stored).columns['회원 번호']).to.deep.eq({ role: 'attribute', key: 'member_code' });
       ['example.invalid', '가상 하나', '가상 회사', '00123'].forEach((cell) => expect(stored).not.to.include(cell));
     });
-    cy.get('[data-cy=import-done]').click();
+    backToForm();
     cy.get('form.box').should('be.visible');
     chooseFile('import-map-cp949.csv');
     cy.get('[data-cy=map-key-4]').should('have.value', 'member_code');
@@ -306,8 +351,8 @@ describe('CSV column mapping with the real Worker and import API', () => {
   it('uploads a standard 60,000-row CSV unchanged while keeping the mapping row limit', () => {
     const text = `email;name;attributes\n${Array.from({ length: 60000 }, (_, i) => `raw-rows-${i}@example.invalid.example.net;Synthetic;`).join('\n')}`;
     inlineFile(text);
-    cy.get('[data-cy=map-mode-raw] input').should('be.checked').and('not.be.disabled');
-    cy.get('[data-cy=map-busy]').should('not.exist');
+    cy.get('[data-cy=map-mode-raw] input', { timeout: 30000 }).should('be.checked').and('not.be.disabled');
+    cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     cy.get('input[name=delim]').should('have.value', ';');
     cy.get('[data-cy=map-mode-mapping]').click();
     cy.get('[data-cy=map-error]').should('contain', '50,000');
@@ -379,7 +424,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     inlineFile('email,name,attributes\nstandard@example.invalid.example.net,가상 표준,"{""nested"":{""code"":""00123""},""tags"":[""AI""]}"');
     cy.get('[data-cy=map-mode-raw] input').should('be.checked');
     submit().should('not.be.disabled').click();
-    cy.get('.status .has-text-success', { timeout: 30000 }).should('exist');
+    importFinished();
     subscriber('standard@example.invalid.example.net').its('attribs').should('deep.eq', { nested: { code: '00123' }, tags: ['AI'] });
   });
 
@@ -394,7 +439,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
       cy.get('[data-cy=map-mode-raw] input').should('be.checked');
       submit().should('not.be.disabled').click();
       if (confirm) cy.get('.modal button.is-primary').click();
-      cy.get('.status .has-text-success', { timeout: 30000 }).should('exist');
+      importFinished();
     };
     upload();
     subscriber(email).then((sub) => {
@@ -402,7 +447,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
       expect(sub.attribs).to.deep.eq({ keep: 'original', legacy: 'value' });
       expect(sub.lists.find((list) => list.id === listId).subscription_status).to.eq('confirmed');
     });
-    cy.get('[data-cy=import-done]').click();
+    backToForm();
     cy.get('[data-cy=overwrite-user-info]').click();
     upload();
     subscriber(email).then((sub) => {
@@ -410,16 +455,16 @@ describe('CSV column mapping with the real Worker and import API', () => {
       expect(sub.attribs).to.deep.eq({ new_key: '00123' });
       expect(sub.lists.find((list) => list.id === listId).subscription_status).to.eq('confirmed');
     });
-    cy.get('[data-cy=import-done]').click();
+    backToForm();
     cy.get('[data-cy=overwrite-sub-status]').click();
     upload(true);
     subscriber(email).then((sub) => expect(sub.lists.find((list) => list.id === listId).subscription_status).to.eq('unconfirmed'));
-    cy.get('[data-cy=import-done]').click();
+    backToForm();
     cy.get('[data-cy=check-blocklist] .check').click();
     inlineFile(`email\n${email}`);
     cy.get('[data-cy=map-mode-raw] input').should('be.checked');
     submit().should('not.be.disabled').click();
-    cy.get('.status .has-text-success', { timeout: 30000 }).should('exist');
+    importFinished();
     subscriber(email).its('status').should('eq', 'blocklisted');
   });
 
@@ -461,7 +506,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
     const text = `이메일,이름,회사명\n${Array.from({ length: 50000 }, (_, i) => `bulk-${i}@example.invalid.example.net,가상 ${i},00123`).join('\n')}`;
     inlineFile(text);
     turnOnAll();
-    ready(50000);
+    ready(50000, 120000);
     cy.get('[data-cy=map-list] .map-row').should('have.length', 3);
     cy.get('[data-cy=map-row-0] .map-sample').should('have.length', 3);
     cy.get('[data-cy=map-preview] tbody tr').should('have.length', 5);
@@ -579,14 +624,22 @@ describe('CSV column mapping with the real Worker and import API', () => {
       },
       keys: ['region', 'palrowo'],
     })));
-    // The names in use come back late: after the file has been read.
-    cy.intercept('GET', '/api/subscribers?*list_id=*', (req) => req.on('response', (res) => res.setDelay(1500))).as('lateKeys');
+    // The names in use come back late: after the file has been read. The answer is held until the
+    // columns are on the screen, not for a fixed time, so a slow read cannot let it arrive first
+    // (then the Worker would never be asked again and there would be no reply to wait for).
+    let fileRead = false;
+    cy.intercept('GET', '/api/subscribers?*list_id=*', (req) => req.continue((res) => new Promise((resolve) => {
+      const started = Date.now();
+      const release = () => (fileRead || Date.now() - started > 90000 ? resolve() : setTimeout(release, 50));
+      release();
+    }))).as('lateKeys');
+    watchSuggestions();
     inlineFile('이메일,TikTokerURL,성별,지역,팔로워,업종,Followers\nlate@example.invalid.example.net,u,여,US,100,뷰티,5');
-    cy.get('[data-cy=map-list] .map-row').should('have.length', 7);
+    cy.get('[data-cy=map-list] .map-row').should('have.length', 7).then(() => { fileRead = true; });
     cy.wait('@lateKeys');
     // The suggestion with the names in use reaches the columns that are still left out; the
     // columns turned on after that take its keys.
-    cy.wait(500);
+    suggestionsApplied(1);
     turnOnAll();
     cy.get('[data-cy=map-key-1]').should('have.value', 'tiktokerurl');
     cy.get('[data-cy=map-key-2]').should('have.value', '성별');
@@ -600,10 +653,14 @@ describe('CSV column mapping with the real Worker and import API', () => {
     ready(1);
     // A column the user set is not replaced when the names arrive again.
     setKey(1, 'profile_url');
-    cy.get('.list-selector .tag .delete').click();
-    cy.get('.list-selector input').type(listName);
-    cy.contains('.list-selector .autocomplete a', listName).click();
-    cy.wait('@lateKeys');
+    cy.window().its('axmSuggested').then((before) => {
+      // Taking the list off asks the Worker once, putting it back asks again when its names arrive.
+      cy.get('.list-selector .tag .delete').click();
+      cy.get('.list-selector input').type(listName);
+      cy.contains('.list-selector .autocomplete a', listName).click();
+      cy.wait('@lateKeys');
+      suggestionsApplied(before + 2);
+    });
     cy.get('[data-cy=map-key-1]').should('have.value', 'profile_url');
     cy.get('[data-cy=map-key-2]').should('have.value', '성별');
     // The name list offers the standard names first.
@@ -683,7 +740,7 @@ describe('CSV column mapping with the real Worker and import API', () => {
       expect(columns).not.to.have.property('회사명');
       expect(columns).not.to.have.property('이메일');
     });
-    cy.get('[data-cy=import-done]').click();
+    backToForm();
     inlineFile(`이메일,지역,회사명\nmemory-2-${listId}@example.invalid.example.net,US,가상 상사`);
     cy.get('[data-cy=map-busy]', { timeout: 30000 }).should('not.exist');
     cy.get('[data-cy=map-role-1]').should('have.value', 'attribute');
