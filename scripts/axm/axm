@@ -1265,16 +1265,8 @@ def go_timeout(base):
     return base * 2
 
 
-def go_test(ctx, steps, pkgs, pg, tag=''):
-    """pkgs: {패키지 디렉터리: -run 패턴 또는 None}. 같은 -run 이 아니면 패키지별로 나눠 한 번의 컨테이너에서 순서대로 돈다.
-    실패한 패키지를 {디렉터리: -run} 으로 돌려준다(통과면 빈 dict)."""
-    if not pkgs:
-        return {}
-    cache = Path(os.environ.get('AXM_GO_CACHE') or cache_dir())
-    (cache / 'gomod').mkdir(parents=True, exist_ok=True)
-    (cache / 'gocache').mkdir(parents=True, exist_ok=True)
-    dsn = pg.fresh_db(f'gotest{ctx.n}')
-    n = cpus() or os.cpu_count()
+def go_test_script(pkgs, n):
+    """컨테이너에서 도는 bash 스크립트. pkgs: {패키지 디렉터리: -run 패턴 또는 None}."""
     lines = ['set -uo pipefail', 'fail=0', MARK_FN]
     whole = sorted(d for d, r in pkgs.items() if r is None)
     if whole:
@@ -1285,8 +1277,21 @@ def go_test(ctx, steps, pkgs, pg, tag=''):
         if r is not None:
             lines.append(f"mark {d.replace('/', '_')}:start; go test -count=1 -timeout {go_timeout(600)}s -p {n} -run {shlex.quote(r)} ./{d} || fail=1; mark {d.replace('/', '_')}:end")
     lines.append('exit $fail')
+    return '\n'.join(lines) + '\n'
+
+
+def go_test(ctx, steps, pkgs, pg, tag=''):
+    """pkgs: {패키지 디렉터리: -run 패턴 또는 None}. 같은 -run 이 아니면 패키지별로 나눠 한 번의 컨테이너에서 순서대로 돈다.
+    실패한 패키지를 {디렉터리: -run} 으로 돌려준다(통과면 빈 dict)."""
+    if not pkgs:
+        return {}
+    cache = Path(os.environ.get('AXM_GO_CACHE') or cache_dir())
+    (cache / 'gomod').mkdir(parents=True, exist_ok=True)
+    (cache / 'gocache').mkdir(parents=True, exist_ok=True)
+    dsn = pg.fresh_db(f'gotest{ctx.n}')
+    n = cpus() or os.cpu_count()
     (ctx.run / 'ctx').mkdir(parents=True, exist_ok=True)
-    (ctx.run / 'ctx' / 'gotest.sh').write_text('\n'.join(lines) + '\n')
+    (ctx.run / 'ctx' / 'gotest.sh').write_text(go_test_script(pkgs, n))
     dargs = ['--network', 'host', *limit_args(), '--user', f'{UID}:{GID}', '-v', f'{ROOT}:/src:ro', '-w', '/src',
              '-v', f'{cache / "gomod"}:/gomod', '-v', f'{cache / "gocache"}:/gocache',
              '-e', 'HOME=/tmp', '-e', 'GOCACHE=/gocache', '-e', 'GOMODCACHE=/gomod', '-e', 'GOFLAGS=-buildvcs=false',
@@ -1692,25 +1697,56 @@ def cmd_affected(a):
     return 0
 
 
-TEST_FUNC = re.compile(r'^func\s+((?:Test|Example|Fuzz|Benchmark)\w*)\s*\(', re.M)
+TEST_FUNC = re.compile(r'^func\s+((?:Test|Example|Fuzz)\w*)\s*\(', re.M)
 
 
-def run_pattern_ok(pattern):
-    """`go test -run` 패턴이 정규식으로 읽히는지(Go 는 RE2 이고 여기서는 re 로 근사한다)."""
-    try:
-        re.compile(pattern)
-    except re.error as e:
-        raise SystemExit(f'-run 패턴이 정규식이 아니다: {e}')
+def go_run_top_patterns(pattern):
+    """`go test -run` 패턴에서 최상위 시험 이름에 거는 조각들. Go 의 splitRegexp 와 같게 읽는다:
+    대괄호·괄호 밖의 `/` 는 단계를 나누고 `|` 는 대안을 나눈다(대안마다 첫 조각이 최상위 이름 패턴이다).
+    `\\` 뒤 글자는 건너뛴다."""
+    tops, cs, cp, i, start = [], 0, 0, 0, 0
+    first_of_alt = True
+    while i < len(pattern):
+        c = pattern[i]
+        if c == '[':
+            cs += 1
+        elif c == ']':
+            cs = max(0, cs - 1)
+        elif c == '(' and cs == 0:
+            cp += 1
+        elif c == ')' and cs == 0:
+            cp -= 1
+        elif c == '\\':
+            i += 1
+        elif c in '/|' and cs == 0 and cp == 0:
+            if first_of_alt:
+                tops.append(pattern[start:i])
+                first_of_alt = False
+            if c == '|':
+                first_of_alt = True
+            start = i + 1
+        i += 1
+    if first_of_alt:
+        tops.append(pattern[start:])
+    return tops
 
 
 def packages_with_tests_matching(files, pattern):
-    """-run 패턴(최상위 시험 이름은 `/` 앞 조각)에 이름이 맞는 시험 함수를 가진 패키지 디렉터리. 패키지를 안 줬을 때 좁히는 데 쓴다."""
-    top = re.compile(pattern.split('/')[0])
+    """-run 패턴의 최상위 이름에 맞는 시험 함수를 가진 패키지 디렉터리. 패키지를 안 줬을 때 좁히는 데 쓴다.
+    Go(RE2)에는 있고 Python re 에는 없는 문법(`\\p{L}` 등)이라 읽을 수 없는 패턴이 하나라도 있으면 좁히지 않고
+    시험 함수가 있는 패키지 모두를 고른다(패턴의 옳고 그름은 go test 가 판정한다)."""
+    tops, readable = [], True
+    for t in go_run_top_patterns(pattern):
+        try:
+            tops.append(re.compile(t))
+        except re.error:
+            readable = False
     found = {}
     for f in files:
         if f.endswith('_test.go'):
             text = (ROOT / f).read_text(errors='replace')
-            if any(top.search(m) for m in TEST_FUNC.findall(text)):
+            names = TEST_FUNC.findall(text)
+            if names and (not readable or any(t.search(m) for t in tops for m in names)):
                 found[os.path.dirname(f) or '.'] = None
     return found
 
@@ -1719,8 +1755,6 @@ def cmd_go_test(a):
     ctx = Ctx(a.role)
     steps = Steps(ctx, 'go-test')
     files = tree_files()
-    if a.run:
-        run_pattern_ok(a.run)
     if a.affected:
         hashes = hash_files(files)
         pkgs = select_tests(a, ctx, files, hashes)[1]['go']
@@ -2015,7 +2049,7 @@ def cmd_prune(a):
     return 0
 
 
-def main():
+def build_parser():
     ap = argparse.ArgumentParser(prog='axm', description=__doc__.split('\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
 
@@ -2051,7 +2085,11 @@ def main():
     p.add_argument('--image')
     add('down', cmd_down, '내 컨테이너를 내린다')
     add('prune', cmd_prune, '오래된 캐시·이미지를 지운다')
-    a = ap.parse_args()
+    return ap
+
+
+def main():
+    a = build_parser().parse_args()
     rc = a.fn(a)
     sys.exit(rc or 0)
 

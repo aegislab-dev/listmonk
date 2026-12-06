@@ -161,13 +161,44 @@ class GoTestRunOptionTest(unittest.TestCase):
     def test_no_match_picks_nothing(self):
         self.assertEqual(axm.packages_with_tests_matching(FILES, '^TestNoSuchThingAnywhere$'), {})
 
-    def test_pattern_with_quote_is_shell_safe_in_script(self):
-        import shlex
-        self.assertEqual(shlex.split('-run ' + shlex.quote("a'b|c")), ['-run', "a'b|c"])
+    def test_top_level_split_follows_go(self):
+        top = axm.go_run_top_patterns
+        self.assertEqual(top('^TestA$'), ['^TestA$'])
+        self.assertEqual(top('^TestA$/sub'), ['^TestA$'])
+        self.assertEqual(top('[T/]estA'), ['[T/]estA'])       # 대괄호 안의 / 는 나누지 않는다
+        self.assertEqual(top('(a/b)c'), ['(a/b)c'])           # 괄호 안도
+        self.assertEqual(top('^TestNo$/sub|^TestA$'), ['^TestNo$', '^TestA$'])  # 대안마다 첫 조각
+        self.assertEqual(top('a\\\\/b'), ['a\\\\'])            # \\ 뒤의 / 는 나눈다, \/ 는 나누지 않는다
+        self.assertEqual(top('a\\/b'), ['a\\/b'])
 
-    def test_bad_regex_is_refused(self):
-        with self.assertRaises(SystemExit):
-            axm.run_pattern_ok('(unclosed')
+    def test_slash_in_class_or_alternation_still_finds_the_package(self):
+        self.assertEqual(set(axm.packages_with_tests_matching(FILES, '[T/]estStripInvisible')), {'internal/utils'})
+        self.assertEqual(set(axm.packages_with_tests_matching(FILES, '^TestNoSuchThingAnywhere$/sub|^TestStripInvisible$')), {'internal/utils'})
+
+    def test_pattern_python_cannot_read_does_not_narrow_or_fail(self):
+        # \p{L} 는 Go(RE2)에는 있고 Python re 에는 없다: 거절하지 말고 시험 함수가 있는 패키지를 모두 고른다.
+        found = axm.packages_with_tests_matching(FILES, '^TestStripInvisibl\\p{L}$')
+        self.assertIn('internal/utils', found)
+        self.assertGreater(len(found), 1)
+
+    def test_generated_script_quotes_the_pattern_for_bash(self):
+        import os
+        for pattern in ["a'b|c", '^TestX$/sub case', 'x"y$z`w']:
+            script = axm.go_test_script({'internal/utils': pattern}, 2)
+            ok = subprocess.run(['bash', '-n'], input=script, capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            # go 를 인자 출력기로 바꿔 돌리면 -run 다음 인자가 패턴 그대로여야 한다.
+            probe = 'go() { printf "%s\\n" "$@"; }\n' + script
+            out = subprocess.run(['bash', '-c', probe], capture_output=True, text=True, env={**os.environ, 'PATH': os.environ['PATH']})
+            args = out.stdout.splitlines()
+            self.assertIn('-run', args, out.stderr)
+            self.assertEqual(args[args.index('-run') + 1], pattern)
+
+    def test_run_option_parses_in_single_dash_form(self):
+        p = axm.build_parser()
+        self.assertEqual(p.parse_args(['go-test', '-run', '^TestX$']).run, '^TestX$')
+        self.assertEqual(p.parse_args(['go-test', '--run', '^TestX$', 'cmd']).packages, ['cmd'])
+        self.assertIsNone(p.parse_args(['go-test']).run)
 
     def test_go_timeout_default_is_double_and_env_overrides(self):
         import os
@@ -185,10 +216,6 @@ class GoTestRunOptionTest(unittest.TestCase):
             os.environ.pop('AXM_GO_TIMEOUT', None)
             if old is not None:
                 os.environ['AXM_GO_TIMEOUT'] = old
-
-    def test_option_is_accepted_in_single_dash_form(self):
-        r = subprocess.run([str(HERE / 'axm'), 'go-test', '--help'], capture_output=True, text=True)
-        self.assertIn('-run', r.stdout)
 
 
 class MapIntegrityTest(unittest.TestCase):

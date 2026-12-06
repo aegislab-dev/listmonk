@@ -624,11 +624,18 @@ describe('CSV column mapping with the real Worker and import API', () => {
       },
       keys: ['region', 'palrowo'],
     })));
-    // The names in use come back late: after the file has been read.
-    cy.intercept('GET', '/api/subscribers?*list_id=*', (req) => req.on('response', (res) => res.setDelay(1500))).as('lateKeys');
+    // The names in use come back late: after the file has been read. The answer is held until the
+    // columns are on the screen, not for a fixed time, so a slow read cannot let it arrive first
+    // (then the Worker would never be asked again and there would be no reply to wait for).
+    let fileRead = false;
+    cy.intercept('GET', '/api/subscribers?*list_id=*', (req) => req.continue((res) => new Promise((resolve) => {
+      const started = Date.now();
+      const release = () => (fileRead || Date.now() - started > 90000 ? resolve() : setTimeout(release, 50));
+      release();
+    }))).as('lateKeys');
     watchSuggestions();
     inlineFile('이메일,TikTokerURL,성별,지역,팔로워,업종,Followers\nlate@example.invalid.example.net,u,여,US,100,뷰티,5');
-    cy.get('[data-cy=map-list] .map-row').should('have.length', 7);
+    cy.get('[data-cy=map-list] .map-row').should('have.length', 7).then(() => { fileRead = true; });
     cy.wait('@lateKeys');
     // The suggestion with the names in use reaches the columns that are still left out; the
     // columns turned on after that take its keys.
