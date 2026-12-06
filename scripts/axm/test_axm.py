@@ -181,6 +181,19 @@ class GoTestRunOptionTest(unittest.TestCase):
         self.assertIn('internal/utils', found)
         self.assertGreater(len(found), 1)
 
+    def test_posix_class_and_other_go_only_syntax_does_not_narrow(self):
+        # Python 은 [[:alpha:]] 를 다른 뜻으로 읽고 경고만 낸다: 믿지 말고 시험 패키지를 모두 고른다.
+        import warnings
+        for pattern in ['^[[:alpha:]]estStripInvisible$', '^TestStripInvisibl[[:lower:]]$', '(?i)^teststripinvisible$',
+                        '\\Qxx\\E', '^TestStripInvisible$|^[[:upper:]]x']:
+            with warnings.catch_warnings():
+                warnings.simplefilter('error')  # 경고가 새어 나오면 실패
+                found = axm.packages_with_tests_matching(FILES, pattern)
+            self.assertIn('internal/utils', found, pattern)
+            self.assertGreater(len(found), 1, pattern)
+        # 같은 뜻으로 읽을 수 있는 패턴은 그대로 좁힌다.
+        self.assertEqual(set(axm.packages_with_tests_matching(FILES, '^Test[S]tripInvisible$')), {'internal/utils'})
+
     def test_generated_script_quotes_the_pattern_for_bash(self):
         import os
         for pattern in ["a'b|c", '^TestX$/sub case', 'x"y$z`w']:
