@@ -132,6 +132,8 @@ subs AS (
     SET updated_at = NOW(),
         -- AXM (LST-112): the rows of a blocklisted person are not changed by an import (the trigger skips them too)
         status = CASE WHEN $8 AND (SELECT status FROM sub) != 'blocklisted' THEN EXCLUDED.status ELSE subscriber_lists.status END
+    -- AXM (LST-117) - a blocked person's rows are not touched at all (updated_at included)
+    WHERE (SELECT status FROM sub) != 'blocklisted'
 )
 SELECT uuid, id from sub;
 
@@ -146,8 +148,8 @@ WITH sub AS (
     ON CONFLICT (email) DO UPDATE SET status='blocklisted', updated_at=NOW()
     RETURNING id
 )
-UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
-    WHERE subscriber_id = (SELECT id FROM sub);
+-- AXM (LST-117) - the subscriptions are ended by the block itself (axm_block_cleanup, at commit).
+SELECT id FROM sub;
 
 -- name: update-subscriber
 UPDATE subscribers SET
@@ -161,18 +163,15 @@ WHERE id = $1;
 -- name: update-subscriber-with-lists
 -- Updates a subscriber's data, and given a list of list_ids, inserts subscriptions
 -- for them while deleting existing subscriptions not in the list.
--- AXM (LST-112): prev is the status before this statement, so that an edit of somebody who is already blocklisted keeps their rows
-WITH prev AS (
-    SELECT status FROM subscribers WHERE id = $1
-),
-s AS (
+-- AXM (LST-117) - an edit never writes or deletes the rows of somebody who is blocklisted afterwards; the block ends the active ones (axm_block_cleanup)
+WITH s AS (
     UPDATE subscribers SET
         email=(CASE WHEN $2 != '' THEN $2 ELSE email END),
         name=(CASE WHEN $3 != '' THEN $3 ELSE name END),
         status=(CASE WHEN $4 != '' THEN $4::subscriber_status ELSE status END),
         attribs=(CASE WHEN $5 != '' THEN $5::JSONB ELSE attribs END),
         updated_at=NOW()
-    WHERE id = $1 RETURNING id
+    WHERE id = $1 RETURNING id, status
 ),
 listIDs AS (
     SELECT id FROM lists WHERE
@@ -180,7 +179,9 @@ listIDs AS (
               ELSE uuid=ANY($7::UUID[]) END)
 ),
 d AS (
+    -- AXM (LST-117) - somebody who is blocklisted after this statement keeps every row (the block ended the active ones)
     DELETE FROM subscriber_lists WHERE $9 = TRUE AND subscriber_id = $1
+        AND (SELECT status FROM s) != 'blocklisted'
         AND list_id != ALL(SELECT id FROM listIDs)
         AND (CARDINALITY($10::INT[]) = 0 OR list_id = ANY($10::INT[]))
 )
@@ -193,8 +194,8 @@ INSERT INTO subscriber_lists (subscriber_id, list_id, status)
     ON CONFLICT (subscriber_id, list_id) DO UPDATE
     SET status = (
         CASE
-            WHEN $4='blocklisted' AND (SELECT status FROM prev)='blocklisted' THEN subscriber_lists.status
-            WHEN $4='blocklisted' THEN 'unsubscribed'::subscription_status
+            -- AXM (LST-117) - the rows of a blocklisted person are not written here; the block (axm_block_cleanup) ends the active ones
+            WHEN (SELECT status FROM s) = 'blocklisted' THEN subscriber_lists.status
             -- When $11 (allow resubscribe) is true, override existing statuses except confirmed (used by
             -- public subscription form).
             WHEN subscriber_lists.status = 'confirmed' THEN 'confirmed'
@@ -218,12 +219,9 @@ DELETE FROM subscribers a WHERE NOT EXISTS
     (SELECT 1 FROM subscriber_lists b WHERE b.subscriber_id = a.id);
 
 -- name: blocklist-subscribers
-WITH b AS (
-    UPDATE subscribers SET status='blocklisted', updated_at=NOW()
-    WHERE id = ANY($1::INT[])
-)
-UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
-    WHERE subscriber_id = ANY($1::INT[]);
+-- AXM (LST-117) - the block ends the subscriptions itself (axm_block_cleanup, at commit)
+UPDATE subscribers SET status='blocklisted', updated_at=NOW()
+    WHERE id = ANY($1::INT[]);
 
 -- name: add-subscribers-to-lists
 -- AXM (LST-112): in subscriber ID order, the order the block statements take their locks in
@@ -253,7 +251,7 @@ WITH listIDs AS (
     ) id
 )
 UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
-    WHERE (subscriber_id, list_id) = ANY(SELECT a, b FROM UNNEST($1::INT[]) a, UNNEST((SELECT id FROM listIDs)) b);
+    WHERE status != 'unsubscribed' AND (subscriber_id, list_id) = ANY(SELECT a, b FROM UNNEST($1::INT[]) a, UNNEST((SELECT id FROM listIDs)) b);
 
 -- name: unsubscribe-by-campaign
 -- Unsubscribes a subscriber given a campaign UUID (from all the lists in the campaign) and the subscriber UUID.
@@ -286,10 +284,12 @@ sub AS (
 excluded AS (
     INSERT INTO subscriber_lists (subscriber_id, list_id, status)
     SELECT sub.id, d.id, 'unsubscribed' FROM sub CROSS JOIN campLists d WHERE d.axm_filter IS NOT NULL
-    ON CONFLICT (subscriber_id, list_id) DO UPDATE SET status = 'unsubscribed', updated_at = NOW()
+    ON CONFLICT (subscriber_id, list_id) DO UPDATE SET status = 'unsubscribed', axm_inactive_by_block = false, axm_block_prev_status = NULL, updated_at = NOW()
+        WHERE subscriber_lists.status != 'unsubscribed' OR subscriber_lists.axm_inactive_by_block
 )
-UPDATE subscriber_lists SET status = 'unsubscribed', updated_at=NOW() WHERE
-    subscriber_id = (SELECT id FROM sub) AND status != 'unsubscribed' AND
+-- AXM (LST-117) - the person's own refusal: every row that is active, or that a block ended, becomes a real refusal
+UPDATE subscriber_lists SET status = 'unsubscribed', axm_inactive_by_block = false, axm_block_prev_status = NULL, updated_at=NOW() WHERE
+    subscriber_id = (SELECT id FROM sub) AND (status != 'unsubscribed' OR axm_inactive_by_block) AND
     CASE WHEN $3 IS FALSE THEN list_id = ANY(SELECT list_id FROM affectedLists)
         ELSE list_id != 0 END;
 
@@ -399,13 +399,9 @@ DELETE FROM subscribers WHERE id=ANY(SELECT id FROM subs);
 
 -- name: blocklist-subscribers-by-query
 -- raw: true
-WITH subs AS (%query%),
-b AS (
-    UPDATE subscribers SET status='blocklisted', updated_at=NOW()
-    WHERE id = ANY(SELECT id FROM subs)
-)
-UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
-    WHERE subscriber_id = ANY(SELECT id FROM subs);
+WITH subs AS (%query%)
+UPDATE subscribers SET status='blocklisted', updated_at=NOW()
+    WHERE id = ANY(SELECT id FROM subs);
 
 -- name: add-subscribers-to-lists-by-query
 -- raw: true
@@ -425,7 +421,7 @@ DELETE FROM subscriber_lists
 -- raw: true
 WITH subs AS (%query%)
 UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
-    WHERE (subscriber_id, list_id) = ANY(SELECT a, b FROM UNNEST(ARRAY(SELECT id FROM subs)) a, UNNEST($2::INT[]) b);
+    WHERE status != 'unsubscribed' AND (subscriber_id, list_id) = ANY(SELECT a, b FROM UNNEST(ARRAY(SELECT id FROM subs)) a, UNNEST($2::INT[]) b);
 
 
 -- privacy

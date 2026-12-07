@@ -50,8 +50,8 @@ RETURNING list_id, name, sub_count;
 DELETE FROM axm_deleted_list_subs WHERE list_id = ANY($1::INT[]);
 
 -- name: axm-trash-save-subs
-INSERT INTO axm_deleted_list_subs (list_id, subscriber_id, status, meta, created_at, updated_at)
-SELECT list_id, subscriber_id, status, meta, created_at, updated_at
+INSERT INTO axm_deleted_list_subs (list_id, subscriber_id, status, meta, created_at, updated_at, axm_inactive_by_block, axm_block_prev_status)
+SELECT list_id, subscriber_id, status, meta, created_at, updated_at, axm_inactive_by_block, axm_block_prev_status
 FROM subscriber_lists WHERE list_id = ANY($1::INT[]);
 
 -- name: axm-get-list-trash
@@ -83,8 +83,8 @@ SELECT set_config('axm.restore_list', $1::text, true);
 
 -- name: axm-trash-restore-subs
 -- The subscriptions the list had, for the subscribers that still exist. In subscriber ID order, like every add.
-INSERT INTO subscriber_lists (subscriber_id, list_id, meta, status, created_at, updated_at)
-SELECT s.subscriber_id, s.list_id, s.meta, s.status, s.created_at, s.updated_at
+INSERT INTO subscriber_lists (subscriber_id, list_id, meta, status, created_at, updated_at, axm_inactive_by_block, axm_block_prev_status)
+SELECT s.subscriber_id, s.list_id, s.meta, s.status, s.created_at, s.updated_at, s.axm_inactive_by_block, s.axm_block_prev_status
 FROM axm_deleted_list_subs s WHERE s.list_id = $1 ORDER BY s.subscriber_id
 ON CONFLICT (subscriber_id, list_id) DO NOTHING;
 

@@ -75,6 +75,7 @@ var migList = []migFunc{
 	{"v6.2.1-axm.26", migrations.V6_2_1_axm_26},
 	{"v6.2.1-axm.27", migrations.V6_2_1_axm_27},
 	{"v6.2.1-axm.28", migrations.V6_2_1_axm_28},
+	{"v6.2.1-axm.29", migrations.V6_2_1_axm_29},
 }
 
 // upgrade upgrades the database to the current version by running SQL migration files

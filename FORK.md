@@ -264,6 +264,7 @@ v6.2.0 < v6.2.1-axm.1 < v6.2.1-axm.2 < v6.2.1-axm.3 < v6.2.1-axm.4 < v6.2.1-axm.
 - `settings.migrations`의 마지막 번호보다 큰 것만 실행한다. pending migration이 있으면 부팅을 거부한다.
 - 공식 v6.2.0으로 복귀하면 포크 컬럼은 남지만, 더 높은 기록 번호를 보고 대기 마이그레이션이 없다고 판단한다. LST-4는 공식 이미지에서도 동적 리스트 캠페인이 0명으로 끝나도록 제외 전용 행과 DB 트리거를 둔다.
 - 마이그레이션이 있는 릴리스는 릴리스 설명에 명시한다. 교체 전 DB 백업 → `./listmonk --upgrade --yes` → 기동. 프론트만 바뀐 릴리스에는 마이그레이션이 없다.
+- **되돌릴 수 없는 마이그레이션은 릴리스 설명에 「다운그레이드 불가, 백업 복원으로 복구」라고 적는다.** 지금까지 그 목록은 `.29`(LST-117: 구독 행의 차단 상태 열·제약, 현재 차단된 사람의 활성 행 정리)다. 이미지를 되돌려도 DB에 남는 새 열·제약·트리거는 옛 쿼리와 맞지 않으므로 되돌리는 SQL을 만들지 않았다. 복구 = 올리기 직전에 받은 백업을 복원하고 **이전 이미지**로 띄우는 것이다(백업 뒤에 쌓인 변경은 사라진다). 그래서 이 릴리스는 백업이 실제로 복원되는지 확인한 뒤에 올린다(`pg_dump`를 SELECT 권한만 있는 백업 역할로 받아 빈 DB에 복원하고 기동해 보는 리허설).
 - 첫 포크 마이그레이션을 추가한 LST-7에서 CI에 **새 설치와 공식 v6.2.0 스키마에서의 upgrade** 시험을 함께 추가했다. 후속 마이그레이션도 두 경로를 유지한다.
 
 ## 캠페인 사업자정보 자동 푸터 (LST-7)
@@ -628,12 +629,14 @@ API는 `POST /api/campaigns/:id/reaction-list/preview`와 `POST /api/campaigns/:
 
 ### 수신거부·차단·삭제는 전사 (`.9`)
 - **메일의 수신거부(링크, 페이지 버튼, 원클릭 `List-Unsubscribe-Post`)는 항상 전체 차단이다**: `SubscriptionPrefs`가 `unsubscribe-by-campaign`을 `blocklist=true`로 부른다(SQL은 그대로). 모든 리스트의 구독이 `unsubscribed`가 되고 상태가 `blocklisted`라 어느 팀도 다시 보낼 수 없다. 「구독 설정 관리」(리스트별 선택) 화면은 그대로 리스트별이다.
-- `axm_suppressed_emails`(주소의 `sha256(lower(trim(email)))`만 저장, 평문 주소 없음)가 차단된 주소를 기억한다. 트리거: 차단되면 기록(`axm_track_blocklist_ins/_upd`), **차단이 풀릴 때만** 그 주소를 지움(차단된 사람의 이메일을 고쳐도 옛 주소는 차단으로 남고 새 주소도 차단된다 — 풀려면 차단을 풀거나 SQL로), 차단된 사람을 지울 때 남김(`axm_keep_blocklist`, 「차단된 사람 모두 삭제」 포함), 기록에 있는 주소로 새 구독자가 들어오거나 다른 구독자의 이메일이 그 주소로 바뀌면 `blocklisted`(바뀔 때는 모든 구독 `unsubscribed`)(`axm_suppress_new_subscriber`, `axm_suppress_changed_email`; 구독 해지는 문장이 끝난 뒤 지연 트리거 `axm_unsubscribe_blocked_email`이 한다 — 구독자 수정 문장이 같은 구독 행을 쓰기 때문), 차단된 사람에게는 어떤 추가 경로로도 새 구독 행이 생기지 않고, 이미 있는 행은 추가 경로가 바꾸지 않는다(`axm_block_subscription`, LST-112 `.28`, 아래 「차단자 행 공통 규칙」). 그래서 지우거나 차단한 사람을 가져오기·API 추가·가입 폼으로 다시 넣어도 되살아나지 않는다. 마이그레이션이 지금 차단된 사람을 기록에 채운다.
+- `axm_suppressed_emails`(주소의 `sha256(lower(trim(email)))`만 저장, 평문 주소 없음)가 차단된 주소를 기억한다. 트리거: 차단되면 기록(`axm_track_blocklist_ins/_upd`), **차단이 풀릴 때만** 그 주소를 지움(차단된 사람의 이메일을 고쳐도 옛 주소는 차단으로 남고 새 주소도 차단된다 — 풀려면 차단을 풀거나 SQL로), 차단된 사람을 지울 때 남김(`axm_keep_blocklist`, 「차단된 사람 모두 삭제」 포함), 기록에 있는 주소로 새 구독자가 들어오거나 다른 구독자의 이메일이 그 주소로 바뀌면 `blocklisted`(바뀔 때는 모든 구독 `unsubscribed`)(`axm_suppress_new_subscriber`, `axm_suppress_changed_email`; 구독 해지는 문장이 끝난 뒤 지연 트리거 `axm_unsubscribe_blocked_email`이 한다(LST-117 `.29`에서 이 트리거는 없어지고 지연 트리거 `axm_block_cleanup_ins/_upd`가 같은 일을 이전 상태를 남기며 한다) — 구독자 수정 문장이 같은 구독 행을 쓰기 때문), 차단된 사람에게는 어떤 추가 경로로도 새 구독 행이 생기지 않고, 이미 있는 행은 추가 경로가 바꾸지 않는다(`axm_block_subscription`, LST-112 `.28`, 아래 「차단자 행 공통 규칙」). 그래서 지우거나 차단한 사람을 가져오기·API 추가·가입 폼으로 다시 넣어도 되살아나지 않는다. 마이그레이션이 지금 차단된 사람을 기록에 채운다.
 - 차단 해제(구독자 수정·PATCH에서 상태를 `blocklisted`에서 바꾸기)는 `subscribers:get_all` 보유자만(403). 기록은 해제하면 지워진다.
 - 차단 안 된 사람을 지우는 것은 그냥 삭제다(같은 주소를 다시 가져오면 새로 들어온다). 구독자는 전사에서 한 행이다. **LST-42부터 팀원은 자기가 관리하는 리스트에만 있는 사람만 지우거나 차단한다**(다른 리스트에도 구독 행이 있으면 403, 아래 「팀 경계」 절). 그 전에는 upstream 동작대로 내 리스트 한 곳에만 있어도 통과해 다른 팀 리스트에서도 사라졌다.
 - 반송: 설정 `bounce.actions`의 `blocklist`는 차단이라 기록된다. `unsubscribe`(구독만 해지, 상태 enabled)·`delete`(행 삭제)는 같은 주소가 다시 들어오면 되살아나므로 `blocklist`를 권장한다(운영 설정, 코드 변경 아님). SES 억제 목록과는 동기화하지 않는다(listmonk가 차단한 주소는 어차피 안 보내고, SES가 막은 주소는 반송 웹훅이 켜져 있어야 listmonk에 들어온다).
 
 ### 차단자 행 공통 규칙 (LST-112, `.28`)
+> **LST-117(`.29`)이 이 절의 일부를 바꿨다**: 관리자 차단·편집 화면의 차단·주소를 차단 주소로 바꾸기는 더 이상 모든 구독을 `unsubscribed`(실제 거부)로 바꾸지 않고 **퍼지지도 않는다**(차단이 끝낸 행은 `axm_inactive_by_block` 플래그가 붙은 기계적 비활성). 반송 차단은 「기다리지 않는다」가 아니라 **커밋이 그 사람의 진행 중 추가를 기다린다**. 메일 링크 수신거부는 사람의 거부라 실제 거부로 남고 퍼진다. 아래 절의 해당 문장은 이력이고, 현재 규칙은 「차단 상태 공통 기반 (LST-117, `.29`)」 절이다.
+
 - **규칙**: 차단된(`subscribers.status = 'blocklisted'`) 사람에게는 어떤 추가 경로로도 새 구독 행을 만들지 않고, 이미 있는 행을 활성 상태로 바꾸지도 않는다. 트리거 `axm_block_subscription`(BEFORE UPDATE: 활성으로 바꾸는 갱신은 건너뜀)과 `axm_block_subscription_ins`(BEFORE INSERT: 같은 `(사람, 리스트)` 행이 이미 있으면 통과해 ON CONFLICT의 UPDATE로 넘기고, 없으면 동적 리스트의 `unsubscribed` 행(실제 수신거부가 남기는 제외 행)만 통과, 나머지는 행을 만들지 않음)이 한 함수다. `unsubscribed`로 바꾸는 UPDATE는 트리거의 WHEN에 안 걸려 그대로 통과하므로 편집 화면의 차단·관리자 차단·메일 링크 해지·관리자 리스트 해지·주소를 차단 주소로 바꾸기는 전과 같이 모든 구독을 해지하고 뽑기 원본으로 퍼진다. 전에는 차단자의 행을 `unsubscribed`로 강제해 `axm_propagate_draw_unsub`가 사람이 한 해지로 읽었다(LST-109).
 - **이미 차단된 사람의 편집·가져오기·팀 추가는 기존 행을 그대로 둔다**: `upsert-subscriber`(`$8`이어도), `update-subscriber-with-lists`(CTE `prev`가 이 문장 전의 상태를 읽어 「이미 차단된 사람이 차단으로 저장」이면 행을 그대로, 「지금 차단」이면 `unsubscribed`), `axm-update-subscriber-lists`. ON CONFLICT DO UPDATE의 UPDATE 부분도 트리거를 지나므로, BEFORE INSERT가 `RETURN NULL`이었다면 편집 화면의 차단이 기존 행을 해지하지 못했을 것이다(리뷰 지적). 그래서 행이 있으면 INSERT를 통과시킨다.
 - **차단자 상태는 `FOR KEY SHARE`로 읽는다**: 구독 행을 쓰는 문장은 사람의 행에 키 공유 잠금을 커밋까지 쥔다. 관리자 차단은 먼저 별도 문장 `SELECT … ORDER BY id FOR UPDATE`(`axm-lock-subscribers`, 한 사람은 `axm-lock-subscriber-uuid`·`-email`)로 잠그고 다음 문장에서 차단한다(`internal/core/axm_draws_block_lock.go`: `blockLocked`). 그러면 쓰고 아직 커밋 안 한 추가를 기다렸다가 새 스냅샷으로 그 행을 본다(#5352). 한 문장 안의 CTE에서 잠가서는 안 된다: 기다리는 동안 커밋된 행을 이 문장의 스냅샷이 못 본다(재현함). 대상: `BlocklistSubscribers`, `BlocklistSubscribersByQuery`(사람을 먼저 고른 뒤 ID로), `BlocklistBouncedSubscribersFiltered`, `UnsubscribeByCampaign`(차단 모드), 가져오기 차단 모드(`upsert-blocklist-subscriber` 앞 `axm-lock-subscriber-email`), 발송 중 차단(`store.BlocklistSubscriber`), 팀원 경로(`BlocklistSubscribersBounded`는 이미 잠그고 있었다). **반송 차단은 기다리지 않는다**: `record-bounce`는 상태를 보통 UPDATE로 바꾸므로(`FOR NO KEY UPDATE`) 키 공유 잠금과 충돌하지 않고, 행은 활성으로 남는 반송의 정상 모양이다.
@@ -641,7 +644,7 @@ API는 `POST /api/campaigns/:id/reaction-list/preview`와 `POST /api/campaigns/:
 - **휴지통 복원**: `RestoreList`가 `axm-trash-restore-mark`로 트랜잭션 설정 `axm.restore_list`에 복원하는 리스트 ID를 넣는다. 그 리스트의 행은 지금 차단된 사람이면 `unsubscribed`로(활성은 강제) 들어오고, `axm_propagate_draw_unsub`는 그 리스트에 대해 아무것도 퍼뜨리지 않는다(복원은 새 해지가 아니다). 설정은 복원 트랜잭션 안에서만 쓴다.
 - **`subscribers.updated_at`(#5336·#5337)은 바꾸지 않았다**: 그 값을 동시성 판정에 쓰는 곳이 없다(구독자 표의 열·정렬, 내보내기, `.16`의 채우기뿐. 「읽은 값과 같을 때만 저장」은 캠페인만).
 - **바뀐 기대**: 차단된 주소가 다시 들어오면 그 리스트에 `unsubscribed` 행이 생기던 것이 이제 행이 없다(구독자 상세와 리스트의 수신거부 수에 보임). 시험은 `axm_suppress_db_test.go`, 차단자를 먼저 만들고 리스트에 넣던 Cypress 준비는 「리스트에 넣은 뒤 차단」 순서로 바꿨다.
-- **시험**: `axm_draws_blocklist_paths_db_test.go` — 경로별 순차(`TestBlockedPathsLeaveRowsAlone`: ID로 추가·가져오기·편집·팀 추가·옵트인 확인·조건 일괄 추가), 진짜 해지가 그대로 퍼짐(`TestRealUnsubscribesStillSpread`: 편집 화면 차단, 관리자 차단, 링크 해지, 주소를 차단 주소로 바꾸기), 복원(`TestRestoreKeepsSourceOfBlocked`), 경로 × {반송, 관리자} × {행 트리거 앞, 뒤} 동시 실행(`TestBlockedWhileAddPathRuns`), 차단 문장 6종 × 커밋 전 추가(`TestAdminBlockSeesRunningAdd`), 반송은 기다리지 않음, 정렬한 추가와 차단 30회 교착 시험(`TestAddAndBlockManyDoNotDeadlock`).
+- **시험**: `axm_draws_blocklist_paths_db_test.go` — 경로별 순차(`TestBlockedPathsLeaveRowsAlone`: ID로 추가·가져오기·편집·팀 추가·옵트인 확인·조건 일괄 추가), 진짜 해지가 그대로 퍼짐(`TestRealUnsubscribesStillSpread`: 링크 해지, 관리자의 리스트 해지. 편집 화면·관리자·이메일 변경 차단은 LST-117부터 퍼지지 않아 이 시험에서 뺐다), 복원(`TestRestoreKeepsSourceOfBlocked`), 경로 × {반송, 관리자} × {행 트리거 앞, 뒤} 동시 실행(`TestBlockedWhileAddPathRuns`), 차단 문장 6종 × 커밋 전 추가(`TestAdminBlockSeesRunningAdd`), 반송 대기는 LST-117에서 커밋 대기(`TestBounceCommitWaitsForAdd`)로 바뀜, 정렬한 추가와 차단 30회 교착 시험(`TestAddAndBlockManyDoNotDeadlock`).
 - **성능**(로컬 Postgres 17, 합성 데이터, 3회 평균, 한도 +30%): 조건 일괄 추가 10만 명 5.69초 → 5.97초(+5%), ID로 1,000명 추가 56ms → 53ms, 가져오기 5만 행 48.97초 → 52.1초(+6%). 한도 안.
 - **되돌리기**: 이전 이미지로 되돌려도 새 트리거는 DB에 남는다. 남은 트리거는 옛 쿼리에서도 차단자의 새 행을 만들지 않는다. 다만 옛 `upsert-subscriber`·`update-subscriber-with-lists`·`axm-update-subscriber-lists`는 이미 차단된 사람의 기존 행에 `unsubscribed`를 직접 쓰므로 그 경로의 전파는 전과 같이 남는다(지금보다 나빠지지 않음). 트리거까지 되돌리려면 `.9`의 `axm_block_subscription`과 `.7`의 `axm_propagate_draw_unsub` 본문을 다시 `CREATE OR REPLACE`하고 `axm_block_subscription_ins`를 지운 뒤 옛 `axm_block_subscription` 트리거(`BEFORE INSERT OR UPDATE … WHEN (NEW.status != 'unsubscribed')`)를 다시 만든다. 실행은 사람이 한다.
 - **마이그레이션 `v6.2.1-axm.28`**: 함수 2개 재정의, 트리거 1개 교체와 1개 추가. 표·시퀀스 없음. schema.sql과 본문이 같다(`TestDynamicDBMigrationParity`). 번호는 LST-108의 `.27`과 무관하게 `.28`을 쓴다(`pendingMigrations`는 기록되지 않은 낮은 번호도 돌린다).
@@ -1924,3 +1927,70 @@ audit_error                     감사 기록을 못 읽었을 때만 `audit_que
 
 ### 검증
 `internal/messenger/email/axm_ses_tenant_test.go`(가짜 SMTP: 사용자 헤더·서버 헤더로 테넌트를 못 바꿈, 형식 불량 거절), `cmd/axm_ses_tenant_db_test.go`(규칙 A 표, 스냅숏, 팀·헤더 API, 전용 설정 API, 끄기가 대기 중인 메시지에 닿음, 읽기 실패 시 끈 것으로 봄, 실제 SMTP 까지), `frontend/cypress/e2e/ses-tenant.cy.js`(API 만: 팀 테넌트·전용 설정 API·헤더 거절, 받은 편지함에서 팀별 `X-SES-TENANT`·기본값·끈 뒤 헤더 없음).
+
+## 차단 상태 공통 기반 (LST-117, `.29`)
+
+LST-113(차단 규칙) 0단계. 「차단되면 구독이 끝난다」는 상태를 DB에 한 번 정의하고, 이후 단계(LST-113 1~5단계)가 그 위에 얹힌다. **다운그레이드 불가, 백업 복원으로 복구** (아래 「복구」).
+
+### 규칙
+- **차단 커밋 뒤 차단된 사람의 활성 구독 행은 0개다**(라이브 `subscriber_lists`와 휴지통 `axm_deleted_list_subs` 모두).
+- 차단이 끝낸 행은 지우지 않고 남긴다: `status = unsubscribed`, `axm_inactive_by_block = true`, `axm_block_prev_status` = 끝나기 전 상태 (**기계적 비활성**).
+- 사람이 직접 한 거부는 `unsubscribed`이고 플래그 false, 이전 상태 NULL (**실제 거부**). 전파(`axm_propagate_draw_unsub`)는 실제 거부만 뽑기 원본·뽑은 리스트로 퍼뜨린다.
+- **차단을 풀기만 해서는 행이 되살아나지 않는다**(되살리는 것은 사람이 하는 새 추가·확인).
+- 제약 `axm_inactive_by_block_unsub`(두 표 모두): `(플래그 AND unsubscribed AND 이전 상태 있음) OR (NOT 플래그 AND 이전 상태 없음)`.
+
+### 쓰는 쪽 표 (표 A, 라이브/휴지통)
+| 쓰기 | 부모가 차단 아님 | 부모가 차단됨 |
+|---|---|---|
+| 새 행, 활성 | 그대로 저장(플래그 열은 비움) | 라이브: 행을 만들지 않음 / 휴지통: `unsubscribed`/true/이전 상태로 저장 |
+| 새 행, 실제 거부 | 저장 | 일반 리스트: 만들지 않음 / 동적 리스트: 제외 행 저장 / 휴지통: 그대로 |
+| 새 행, 기계적 비활성 | 저장 | 라이브는 **복원 설정(`axm.restore_list`)이 있을 때만** 저장, 없으면 안 만듦 / 휴지통 저장 |
+| 기계적·실제 거부 → 활성 | 허용(플래그 열 지움) | 라이브: 건너뜀(행 그대로) / 휴지통: **실제 거부 행은 건너뜀(그대로)**, 기계적 행은 새 이전 상태로 저장 |
+| `subscriber_id` 옮기기 | 새 부모 기준으로 위와 같음 | 같음(라이브는 활성 행이면 건너뜀). **이미 `unsubscribed`인 행은 따라간다**: 부모 키를 바꾸면 외래 키 `ON UPDATE CASCADE`가 자식 키를 바꾸는데, 이것을 건너뛰면 행이 옛 키에 고아로 남아 그 키를 다시 쓰는 다른 사람에게 붙는다(`TestBlockedKeyChangeMovesRows`) |
+| 활성 → `unsubscribed`(실제 거부) | 저장, 전파 | (정리가 이미 끝냄) |
+| 차단 커밋 | 지연 트리거 `axm_block_cleanup_ins/_upd`: 부모를 `FOR UPDATE`로 잠그고 라이브·휴지통 행을 전부 `FOR UPDATE`로 잠근 뒤 **새 문장**에서 활성 행을 기계적 비활성으로 바꾼다. 전파는 일어나지 않는다. |
+| 차단 → 해제(같은 트랜잭션) | 행은 기계적 비활성으로 남고 되살아나지 않음 | |
+
+### 쓰는 쪽 잠금 (표 B)
+- **R1 (고친 규칙)** 새 행을 쓰는 가드(라이브·휴지통)는 부모를 `FOR KEY SHARE`로 잠근 **다음 문장에서** 상태를 읽는다. 한 문장에서 `SELECT status ... FOR KEY SHARE`로 잠그며 읽으면, 키가 아닌 열(`status`)을 바꾸는 UPDATE를 기다린 뒤에도 **갱신 전 행**을 돌려줘 차단 커밋 뒤에 활성 행이 생긴다(PostgreSQL, 단계 0에서 6칸으로 재현).
+- **R2** 같은 행을 바꾸는 쓰기(옵트인 확인, ON CONFLICT 갱신, 휴지통 UPDATE)는 행 잠금만으로 차단과 줄을 선다. 차단의 커밋 정리가 그 행을 `FOR UPDATE`로 기다린다.
+- **R3** 차단 쪽은 ① 부모 `FOR UPDATE` → ② 모든 행 잠금 → ③ 활성 행 정리의 순서이고, 관리자 차단 경로는 ①을 앞 문장으로 먼저 한다(`blockLocked`, LST-112). 반송·편집 화면·이메일 변경·직접 `UPDATE`는 상태만 바꾸고 **커밋에서 ①~③이 기다린다**(반송은 더 이상 "기다리지 않는다": 그 사람에게 쓰는 추가가 있으면 그 추가가 끝날 때까지 **커밋이** 기다린다).
+- 표 B: 쓰기 12종 × 차단 2종(Bf: 앞 문장 `FOR UPDATE`, Bn: 상태만 갱신) × 겹침 6종(`TestBlockRaces`) = 144칸, 모두 직렬 순서가 말하는 결과와 같고 불변식(차단된 사람의 활성 행 0, 실제 거부 보존)을 지킨다.
+- **교착이 나는 직접 SQL 모양**: 같은 사람의 기존 행을 갱신한 뒤 새 행을 추가하는 쓰기(`mix`, 뽑기 목록의 실제 해지가 동적 원본 제외 행을 넣는 `dynun`) × Bf 겹침 V1에서 PostgreSQL이 40P01로 **차단 쪽**을 끝낸다(다시 실행하면 쓰기→차단 순서로 정상). 앱 경로는 이 모양을 만들지 않도록 `axm-key-share-subscribers`(사람 ID 순 `FOR KEY SHARE`)를 같은 트랜잭션 첫 문장으로 먼저 건다: `AddSubscriptions`, `UnsubscribeLists`, `UnsubscribeListsByQuery`. `RecordBounce`, `ConfirmOptionSubscription`는 40P01/40001이면 트랜잭션을 3번까지 다시 한다(`inRetriedTx`). `UnsubscribeByCampaign`은 차단·비차단 모두 사람을 `FOR UPDATE`로 먼저 잠가 같은 사람의 추가가 쓴 행을 본다(`TestLinkUnsubscribeSeesRunningAdd`).
+
+### 경로별로 달라진 것
+- **관리자 차단·편집 화면의 차단·주소를 차단 주소로 바꾸기·반송 차단·가져오기 차단 모드**: 자식 행 `UPDATE`가 없다. 상태만 바꾸고 커밋 정리가 기계적 비활성으로 만든다 → **뽑기 원본으로 퍼지지 않는다**(LST-112 절의 「진짜 해지는 퍼진다」는 이 경로들에 더는 해당하지 않음). 편집 문장(`update-subscriber-with-lists`, `axm-update-subscriber-lists`)은 **차단된 상태로 저장되면 목록에서 빠진 소속도 지우지 않는다**(전에는 지움: 실제 거부 행까지 사라짐).
+- **메일 링크 수신거부(`unsubscribe-by-campaign`)**: 사람의 거부다. 활성이든 기계적 비활성이든 모든 행이 **실제 거부**가 된다(플래그·이전 상태 비움). 같은 링크를 다시 눌러도 행이 안 바뀐다.
+- **관리자의 리스트 해지·수신 설정 화면**: 활성 행만 바꾼다(기계적 비활성 행은 그대로).
+- **순서 동등성**: 같은 사람에 대해 「링크 해지 → 차단」과 「차단 → 링크 해지」의 결과 행이 같다(동적 원본이 더블 옵트인 기준 리스트일 때도, `TestUnsubOrderEquivalence`). 동적 원본 소속 판정은 기계적 비활성 행의 이전 상태로 하고 부모의 차단 여부는 보지 않는다.
+- **휴지통**: 저장·복원 쿼리가 두 열을 복사한다. 휴지통 가드(`axm_block_trash_subscription`)가 차단된 사람의 활성 쓰기를 기계적 비활성으로 저장한다. 복원은 `axm.restore_list`로 새 해지 전파를 막는 것은 그대로다.
+- `axm_unsubscribe_blocked_email`(.9)는 없앴다. 주소를 차단 주소로 바꿔 차단하는 경우도 같은 커밋 정리가 한다.
+
+### 마이그레이션 `v6.2.1-axm.29`
+- 열 4개(`IF NOT EXISTS`), 함수·트리거 교체(`axm_block_subscription`, `axm_block_trash_subscription`, `axm_block_cleanup`, `axm_propagate_draw_unsub`), **현재 차단된 사람의 활성 행(휴지통 포함)을 기계적 비활성으로 채움**(이미 `unsubscribed`인 행은 실제 거부로 둔다 — 예전 차단이 만든 것인지 사람이 한 것인지 구별할 수 없으므로 보수적으로), 제약은 `NOT VALID` 뒤 `VALIDATE`, 설정 `axm.block_state_since`(처음 실행한 시각, 다시 실행해도 안 바뀜). schema.sql의 같은 블록과 글자까지 같다(`TestDynamicDBMigrationParity`가 열·제약·트리거 정의까지 신규 설치와 비교).
+- **재실행해도 안전**하다(`TestBlockMigrationBackfill`가 두 번 돌려 행·설정이 안 바뀜을 확인).
+- **차단 전 상태를 모르는 행은 만들 수 없다**: 이 마이그레이션 뒤에 생기는 기계적 비활성 행만 이전 상태를 가진다.
+
+### 복구: 다운그레이드 불가, 백업 복원으로 복구
+- 이전 이미지로 되돌려도 새 열·제약·트리거는 DB에 남는다. 옛 쿼리는 차단 때 자식 행을 직접 `unsubscribed`로 바꾸는데, 새 트리거 아래에서 그것은 **실제 거부**(플래그 false)가 되어 뽑기 원본으로 퍼지고 이전 상태도 남지 않는다. **그래서 되돌리는 SQL(제약 제거·`.28` 트리거 복원)은 만들지 않았고, 복구는 마이그레이션 직전 백업을 복원하는 것뿐이다.**
+- 운영 순서: ① 이미지를 올리기 **직전에** DB 백업(`pg_dump`, SELECT 권한만 있는 역할로도 가능)을 받아 둔다 ② 올린다(부팅에서 `.29`가 한 번 돈다) ③ 문제가 있으면 앱을 내리고 그 백업을 복원한 뒤 **이전 이미지**로 띄운다. 백업을 받은 뒤 쌓인 변경(구독·발송 기록 등)은 복원하면 사라진다.
+- 복원 리허설(실제 이미지, 임시 PG17): 옛 이미지 `v6.2.0-axm.15`로 설치·시험 데이터를 넣고 SELECT 전용 역할로 `pg_dump` → 새 이미지로 `--upgrade` 두 번(두 번째는 무변화) → 덤프를 복원하면 행·거부·집계·마지막 마이그레이션(`.26`)이 마이그레이션 전과 같고 옛 이미지가 그 DB에서 기동하며, 복원본에 `.29`를 다시 돌리면 첫 업그레이드와 같은 행이 된다(보고서 §4, 20단계 통과).
+
+### 운영에 들어가는 순간 / HOLD-MERGE
+- 이 변경은 병합·배포되면 다음 부팅에서 `.29`가 돈다. **LST-113의 나머지 단계(차단 경로·가져오기·화면)가 이 기반 위에 올라올 때까지 병합을 보류**하는 것을 권한다(`axm.block_state_since`가 켜진 시각이다).
+- 운영에서 영향을 보는 읽기 전용 SQL은 보고서 「7. 운영 영향 조회」(`reports/listmonk/117/report.md`)에 있다.
+
+### 측정 (4 CPU 컨테이너, 3회 평균, .28 스키마 대비 .29, 구독 행 약 63만)
+- 조건 일괄 추가 10만 명 5.36 → 6.86초(+28%), ID로 1,000명×2리스트 추가 102 → 134ms(+31%, 선잠금 문장 제외 +23%), 가져오기 5만×2 6.67 → 8.14초(+22%), **뽑기 1만 명 369 → 500ms(+36%)**.
+- 차단 1명 7.0 → 7.1ms(+1%), 1,000명 72 → 130ms(+81%), 5만 명 3.2 → 6.2초(+92%), **조건 차단 10만 명 5.9 → 11.6초(+98%)**. **여러 사람을 한 번에 차단하는 비용과 뽑기는 한도(+30%)를 넘고, ID 추가는 +31%로 경계다.** LST-117 보고서 §5에 원인과 대안이 있고 진행 여부는 사람이 정한다.
+- `.29` 마이그레이션: 행 128만 3천 개(차단자 활성 행 15만 3천)에서 첫 실행 1.4초, 재실행 0.3초(직접 측정, 추정 아님). 반송 한 건이 10만 명 추가를 기다리는 시간은 그 추가가 끝날 때까지(측정에서 8.4초).
+
+### 알려진 한계
+- **휴지통 복원의 경쟁 틈(5단계로 넘김)**: 복원 쿼리(`axm-trash-restore-subs`, `internal/core/axm_trash.go`)는 휴지통 행을 읽어 라이브에 쓴다. 복원이 부모 행 잠금에서 기다리는 동안 다른 트랜잭션이 그 사람을 차단→해제까지 커밋하면, 복원은 기다리기 전에 읽은 **옛 상태**(활성)를 라이브에 쓰고 휴지통 원본은 정리로 `unsubscribed`/true가 되어 서로 달라진다(재현: 복원 쿼리가 부모 잠금을 기다리는 사이 차단→해제 커밋 → 라이브 `confirmed`/false, 휴지통 원본 `unsubscribed`/true). 차단은 활성 행 0개 규칙이 `subscribers` 차단 시점에만 지켜지므로 그 뒤 복원된 활성 행은 다음 차단까지 남는다. 앱에는 이 순서를 막는 경로가 아직 없다. LST-113 5단계에서 복원이 부모를 먼저 `FOR KEY SHARE`로 잠그고 읽도록 고친다.
+- 휴지통 가드는 새 행·부모 옮기기에만 부모를 잠근다. 같은 행의 UPDATE와 차단의 커밋 정리는 행 잠금(R2)으로 줄을 선다.
+- 정리는 사람 한 명당 행 수에 비례하고(인덱스 `subscriber_id`), 지연 트리거가 사람마다 돌기 때문에 한 번에 많은 사람을 차단하면 느려진다(측정 아래).
+- 동적 원본 제외 행(`ds`)은 이미 기준 리스트의 행과 뽑은 리스트의 행을 실제 거부로 만든다(LST-112 이전부터의 동작). 차단 전에 그 행이 있던 사람의 기준·뽑은 리스트 행은 차단 뒤에도 실제 거부로 남는다.
+
+### 시험
+- `internal/core/axm_block_state_db_test.go`: 제약, 차단 경로 9종의 정리, 편집·팀 경로가 생략한 소속을 지우지 않음, 메일 전체 수신거부, 수신 설정이 비활성 행을 안 바꿈, 같은 트랜잭션 차단→해제, 해지/차단 순서 동등성, 표 B 144칸(`TestBlockRaces`), 반송 커밋 대기, 링크 해지가 진행 중 추가를 봄, 휴지통 가드, 잠금 순서 5종, 마이그레이션 채움·재실행. 한 연결이 락에서 막혀 실패해도 정리 단계가 멈추지 않도록 시험의 연결은 취소하고 백엔드를 끝낸 뒤 닫는다.
+- 기존 시험(`axm_draws_blocklist*_test.go`)의 기대를 새 규칙으로 바꿨다: 차단된 사람의 원본 행은 `unsubscribed`+플래그(시험 도우미 `status()`가 "blocked:<이전 상태>"로 읽음).

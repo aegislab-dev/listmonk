@@ -28,9 +28,10 @@ func (e *drawEnv) dump() string {
 	return sb.String()
 }
 
+// status is the status of a row; a row that a block ended reads "blocked:<the status it had>" (LST-117).
 func (e *drawEnv) status(list, sub int) string {
 	var s string
-	e.db.Get(&s, `SELECT COALESCE((SELECT status::text FROM subscriber_lists WHERE list_id=$1 AND subscriber_id=$2),'none')`, list, sub)
+	e.db.Get(&s, `SELECT COALESCE((SELECT CASE WHEN axm_inactive_by_block THEN 'blocked:'||axm_block_prev_status ELSE status::text END FROM subscriber_lists WHERE list_id=$1 AND subscriber_id=$2),'none')`, list, sub)
 	return s
 }
 
@@ -71,7 +72,7 @@ func TestBulkAddSkipsBlocklistedKeepsSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.mustDump(before, "add")
-	if e.status(g2.ID, p) != "none" || e.status(src, p) != "confirmed" || e.status(g1.ID, p) != "confirmed" {
+	if e.status(g2.ID, p) != "none" || e.status(src, p) != "blocked:confirmed" || e.status(g1.ID, p) != "blocked:confirmed" {
 		t.Fatalf("g2 %s src %s g1 %s", e.status(g2.ID, p), e.status(src, p), e.status(g1.ID, p))
 	}
 	// The admin unsubscribes the person from that list: nothing to change, nothing spreads.
@@ -169,7 +170,7 @@ func TestBulkAddMixedKeepsOthers(t *testing.T) {
 	if err := e.c.AddSubscriptionsByQuery("", exp, nil, []int{g2.ID}, "confirmed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if e.status(g2.ID, blocked) != "none" || e.status(src, blocked) != "confirmed" || e.status(g1.ID, blocked) != "confirmed" {
+	if e.status(g2.ID, blocked) != "none" || e.status(src, blocked) != "blocked:confirmed" || e.status(g1.ID, blocked) != "blocked:confirmed" {
 		t.Fatalf("blocked: g2 %s src %s g1 %s", e.status(g2.ID, blocked), e.status(src, blocked), e.status(g1.ID, blocked))
 	}
 	for _, id := range ids[1:] {
@@ -261,28 +262,23 @@ func TestBulkAddBlockedWhileRunning(t *testing.T) {
 				if blockErr != nil {
 					t.Fatal(blockErr)
 				}
-				// LST-112: the admin's block waits for an add that has written its row and not committed
-				// it (the block's own statement would not see that row), and then unsubscribes it.
-				// A hard bounce never waits.
-				if kind == "bounce" {
-					if !blockDone {
-						t.Fatal("the bounce had to wait for the add")
-					}
-					if got := e.dump(); got != afterBlock {
-						t.Fatalf("the add left rows behind\nbefore it ended:\n%s\nafter:\n%s", afterBlock, got)
-					}
-					if e.status(g2.ID, p) != "none" {
-						t.Fatalf("g2 row for the blocked person: %s", e.status(g2.ID, p))
-					}
-				} else if s := e.status(g2.ID, p); s != "none" && s != "unsubscribed" {
+				// LST-117: both kinds of block end the person's active rows when they commit, and the
+				// commit waits for an add that has written its row and not committed it. Whichever way the add and
+				// the block interleave, the person has no active row, the new row (if any) is a row that the block
+				// ended, and nothing of it is a real refusal that could spread to the source.
+				var active, real int
+				e.db.Get(&active, `SELECT COUNT(*) FROM subscriber_lists WHERE subscriber_id=$1 AND status != 'unsubscribed'`, p)
+				e.db.Get(&real, `SELECT COUNT(*) FROM subscriber_lists WHERE subscriber_id=$1 AND status = 'unsubscribed' AND NOT axm_inactive_by_block`, p)
+				if active != 0 || real != 0 {
+					t.Fatalf("%d active and %d real-refusal rows of the blocked person", active, real)
+				}
+				if s := e.status(g2.ID, p); s != "none" && s != "blocked:confirmed" {
 					t.Fatalf("g2 row for the blocked person: %s", s)
 				}
-				if kind == "bounce" && (e.status(src, p) != "confirmed" || e.status(g1.ID, p) != "confirmed") {
+				if e.status(src, p) != "blocked:confirmed" || e.status(g1.ID, p) != "blocked:confirmed" {
 					t.Fatalf("src %s g1 %s", e.status(src, p), e.status(g1.ID, p))
 				}
-				if kind == "admin" && (e.status(src, p) != "unsubscribed" || e.status(g1.ID, p) != "unsubscribed") {
-					t.Fatalf("admin block: src %s g1 %s", e.status(src, p), e.status(g1.ID, p))
-				}
+				_ = afterBlock
 			})
 		}
 	}
@@ -327,8 +323,11 @@ func TestBulkAddUnderContinuousBounces(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the add failed after %d blocks: %v", blocks, err)
 			}
-			if n := len(dbIDs(t, e.db, `SELECT subscriber_id FROM subscriber_lists WHERE status='unsubscribed'`)); n != 0 {
-				t.Fatalf("%d subscriptions were unsubscribed", n)
+			if n := len(dbIDs(t, e.db, `SELECT subscriber_id FROM subscriber_lists WHERE status='unsubscribed' AND NOT axm_inactive_by_block`)); n != 0 {
+				t.Fatalf("%d subscriptions were really unsubscribed (a block must not spread)", n)
+			}
+			if n := len(dbIDs(t, e.db, `SELECT sl.subscriber_id FROM subscriber_lists sl JOIN subscribers s ON s.id=sl.subscriber_id WHERE s.status='blocklisted' AND sl.status != 'unsubscribed'`)); n != 0 {
+				t.Fatalf("%d active rows of blocked people", n)
 			}
 			if n := len(e.members(g2.ID)); n < 9000 {
 				t.Fatalf("only %d people on the list", n)

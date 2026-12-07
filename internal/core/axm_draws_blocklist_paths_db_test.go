@@ -103,6 +103,9 @@ func (e *pathEnv) rowsOf(sub int, times bool) string {
 	return s
 }
 
+// noActiveRows asserts the person has no active subscription (the rows a block ended are 'unsubscribed').
+func (e *pathEnv) noActiveRows(sub int, what string) { e.allUnsubscribed(sub, what) }
+
 // allUnsubscribed asserts every subscription of the person is 'unsubscribed' (none left active).
 func (e *pathEnv) allUnsubscribed(sub int, what string) {
 	e.t.Helper()
@@ -192,7 +195,7 @@ func TestBlockedPathsLeaveRowsAlone(t *testing.T) {
 					t.Fatalf("the other person was not added: %s", e.statuses(e.q))
 				}
 			}
-			if e.status(e.src, e.p) != "confirmed" || e.status(e.g1, e.p) != "confirmed" || e.status(e.b1, e.p) != "confirmed" {
+			if e.status(e.src, e.p) != "blocked:confirmed" || e.status(e.g1, e.p) != "blocked:confirmed" || e.status(e.b1, e.p) != "blocked:confirmed" {
 				t.Fatalf("the source lost its subscription: %s", e.statuses(e.p))
 			}
 		})
@@ -235,7 +238,10 @@ func TestBlockedNewSubscriberHasNoRows(t *testing.T) {
 	}
 }
 
-// What really unsubscribes still does, and spreads to the source and the drawn lists as before.
+// What the person really unsubscribes (the link in a mail, an admin's unsubscribe from a list) still
+// spreads to the source and the drawn lists as before. A block (admin, edit screen, e-mail change,
+// bounce) is not an unsubscribe any more and spreads nowhere (LST-117; TestBlockCleanupBySource,
+// TestUnsubOrderEquivalence).
 func TestRealUnsubscribesStillSpread(t *testing.T) {
 	check := func(e *pathEnv, sub int, what string) {
 		t.Helper()
@@ -245,35 +251,11 @@ func TestRealUnsubscribesStillSpread(t *testing.T) {
 		}
 	}
 	cases := map[string]func(e *pathEnv) error{
-		"edit screen blocklists": func(e *pathEnv) error {
-			s := e.subscriber(e.p)
-			s.Status = "blocklisted"
-			// The edit form sends every list the person is on.
-			_, _, err := e.c.UpdateSubscriberWithLists(e.p, s, []int{e.src, e.g1, e.b1, e.gd, e.d}, nil, true, false, false, nil, false)
-			return err
-		},
-		"edit screen blocklists, with a new list": func(e *pathEnv) error {
-			s := e.subscriber(e.p)
-			s.Status = "blocklisted"
-			_, _, err := e.c.UpdateSubscriberWithLists(e.p, s, []int{e.src, e.g1, e.b1, e.gd, e.d, e.x}, nil, true, false, false, nil, false)
-			return err
-		},
-		"admin blocklists": func(e *pathEnv) error { return e.c.BlocklistSubscribers([]int{e.p}) },
-		"admin blocklists by query": func(e *pathEnv) error {
-			return e.c.BlocklistSubscribersByQuery("", e.only(e.p), nil, "")
-		},
 		"unsubscribe link, blocklist": func(e *pathEnv) error {
 			camp := e.campaign(e.g1)
 			var cu string
 			e.db.Get(&cu, `SELECT uuid::text FROM campaigns WHERE id=$1`, camp)
 			return e.c.UnsubscribeByCampaign(e.uuidOf(e.p), cu, true)
-		},
-		"address changed to a blocked address": func(e *pathEnv) error {
-			e.db.MustExec(`INSERT INTO axm_suppressed_emails(email_hash) VALUES (axm_email_hash('bad@example.invalid'))`)
-			s := e.subscriber(e.p)
-			s.Email = "bad@example.invalid"
-			_, _, err := e.c.UpdateSubscriberWithLists(e.p, s, []int{e.src, e.g1, e.b1, e.gd, e.d}, nil, true, false, false, nil, false)
-			return err
 		},
 	}
 	for name, run := range cases {
@@ -337,10 +319,10 @@ func TestRestoreKeepsSourceOfBlocked(t *testing.T) {
 	if _, err := e.c.RestoreList(e.g1); err != nil {
 		t.Fatal(err)
 	}
-	if e.status(e.g1, e.p) != "unsubscribed" {
+	if e.status(e.g1, e.p) != "blocked:confirmed" {
 		t.Fatalf("the blocked person's row came back %s", e.status(e.g1, e.p))
 	}
-	if e.status(e.src, e.p) != beforeS || e.status(e.src, e.p) != "confirmed" {
+	if e.status(e.src, e.p) != beforeS || e.status(e.src, e.p) != "blocked:confirmed" {
 		t.Fatalf("restore reached the source: %s", e.statuses(e.p))
 	}
 	if e.status(e.g1, e.q) != "unsubscribed" || e.status(e.src, e.q) != "confirmed" {
@@ -370,11 +352,11 @@ func TestRestoreKeepsDynamicSourceOfBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("p after:  %s", e.statuses(e.p))
-	if got := e.status(e.b1, e.p); got != "unsubscribed" {
+	if got := e.status(e.b1, e.p); got != "blocked:confirmed" {
 		t.Fatalf("the blocked person's restored B1 row came back %q: %s", got, e.statuses(e.p))
 	}
 	for name, l := range map[string]int{"S": e.src, "G1": e.g1, "GD": e.gd} {
-		if got := e.status(l, e.p); got != "confirmed" {
+		if got := e.status(l, e.p); got != "blocked:confirmed" {
 			t.Fatalf("the restore reached %s of the blocked person (%s): %s", name, got, e.statuses(e.p))
 		}
 	}
@@ -489,21 +471,17 @@ func TestBlockedWhileAddPathRuns(t *testing.T) {
 					if addErr != nil || blockErr != nil {
 						t.Fatalf("add: %v, block: %v", addErr, blockErr)
 					}
-					if kind == "bounce" {
-						if e.status(e.src, e.p) != "confirmed" || e.status(e.g1, e.p) != "confirmed" || e.status(e.gd, e.p) != "confirmed" {
-							t.Fatalf("a bounce unsubscribed the source: %s", e.statuses(e.p))
-						}
-						// The restored B1 row comes back unsubscribed when the bounce came first.
-						if st := e.status(e.b1, e.p); st != "confirmed" && !(restore && st == "unsubscribed") {
-							t.Fatalf("B1 of the bounced person is %s: %s", st, e.statuses(e.p))
-						}
-						var n int
-						e.db.Get(&n, `SELECT COUNT(*) FROM subscriber_lists WHERE subscriber_id=$1 AND status='unsubscribed' AND list_id != $2`, e.p, e.b1)
-						if n != 0 {
-							t.Fatalf("an unsubscribed row for a bounced person: %s", e.statuses(e.p))
-						}
-					} else {
-						e.allUnsubscribed(e.p, "admin block")
+					// LST-117: either block ends the person's active rows when it commits (after the add, if the
+					// add had a row to write), so the person has none, what the block ended is mechanical, and no
+					// real refusal exists that could spread to the source or the drawn lists.
+					e.noActiveRows(e.p, kind)
+					var real int
+					e.db.Get(&real, `SELECT COUNT(*) FROM subscriber_lists WHERE subscriber_id=$1 AND status='unsubscribed' AND NOT axm_inactive_by_block`, e.p)
+					if real != 0 {
+						t.Fatalf("a real refusal for a blocked person: %s", e.statuses(e.p))
+					}
+					if e.status(e.src, e.p) != "blocked:confirmed" || e.status(e.g1, e.p) != "blocked:confirmed" || e.status(e.gd, e.p) != "blocked:confirmed" {
+						t.Fatalf("the source or a drawn list is not as the block left it: %s", e.statuses(e.p))
 					}
 				})
 			}
@@ -559,23 +537,16 @@ func TestAdminBlockSeesRunningAdd(t *testing.T) {
 				t.Fatalf("add: %v, block: %v", addErr, blockErr)
 			}
 			e.allUnsubscribed(e.p, name)
-			if e.status(e.g2, e.p) != "unsubscribed" || e.status(e.x, e.p) != "unsubscribed" {
-				t.Fatalf("the new rows were missed: %s", e.statuses(e.p))
+			// A block ends the new rows too and keeps what they were; the link of a mail is the person's own
+			// refusal (a real one).
+			want := "blocked:confirmed"
+			if name == "UnsubscribeByCampaign" {
+				want = "unsubscribed"
+			}
+			if e.status(e.g2, e.p) != want || e.status(e.x, e.p) != want {
+				t.Fatalf("the new rows were missed (want %s): %s", want, e.statuses(e.p))
 			}
 		})
-	}
-}
-
-// A bounce does not wait for a running add.
-func TestBounceDoesNotWaitForAdd(t *testing.T) {
-	e := newPathEnv(t)
-	e.pauseAt("AFTER")
-	first, addErr, blockErr := e.race(func() error { return e.c.AddSubscriptions([]int{e.p}, []int{e.g2}, "confirmed") }, e.bounceFn(e.p))
-	if addErr != nil || blockErr != nil {
-		t.Fatal(addErr, blockErr)
-	}
-	if !first {
-		t.Fatal("the bounce had to wait for the add")
 	}
 }
 
