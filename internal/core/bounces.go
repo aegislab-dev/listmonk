@@ -57,8 +57,19 @@ func (c *Core) GetBounce(id int) (models.Bounce, error) {
 	return out[0], nil
 }
 
-// RecordBounce records a new bounce.
+// RecordBounce records a new bounce. A block that commits with it can make it the victim of a
+// deadlock (LST-117); then it is run again.
 func (c *Core) RecordBounce(b models.Bounce) error {
+	var err error
+	for attempt := 0; attempt < blockLockedAttempts; attempt++ {
+		if err = c.recordBounceOnce(b); err == nil || !isDeadlock(err) {
+			return err
+		}
+	}
+	return err
+}
+
+func (c *Core) recordBounceOnce(b models.Bounce) error {
 	action, ok := c.consts.BounceActions[b.Type]
 	if !ok {
 		return echo.NewHTTPError(http.StatusBadRequest, c.i18n.Ts("globals.messages.invalidData")+": "+b.Type)

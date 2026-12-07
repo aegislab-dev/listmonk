@@ -26,6 +26,13 @@ import (
 // AXM_TEST_DB_URL must name a disposable database. Each test owns a separate schema.
 func dynamicTestDB(t *testing.T) (*sqlx.DB, map[string]string, string) {
 	t.Helper()
+	return dynamicTestDBUntil(t, "")
+}
+
+// dynamicTestDBUntil installs schema.sql up to (not including) the line that starts with stop; "" installs all
+// of it. A block that is the last one of the file gives the database as the version before it left it.
+func dynamicTestDBUntil(t *testing.T, stop string) (*sqlx.DB, map[string]string, string) {
+	t.Helper()
 	url := os.Getenv("AXM_TEST_DB_URL")
 	if url == "" {
 		t.Skip("AXM_TEST_DB_URL not set")
@@ -64,6 +71,13 @@ func dynamicTestDB(t *testing.T) (*sqlx.DB, map[string]string, string) {
 	raw, err := os.ReadFile(filepath.Join(root, "schema.sql"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if stop != "" {
+		i := strings.Index(string(raw), stop)
+		if i < 0 {
+			t.Fatal("schema.sql has no " + stop)
+		}
+		raw = raw[:i]
 	}
 	db.MustExec(string(raw))
 	// Destructive schema.sql must never fall back to public during installation.
@@ -779,6 +793,7 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 		{"-- AXM dynamic list picks (LST-101). Keep this block identical to V6_2_1_axm_26.", "-- End of AXM dynamic list picks.", "v6.2.1-axm.26.go"},
 		{"-- AXM team SES tenants (LST-108). Keep this block identical to V6_2_1_axm_27.", "-- End of AXM team SES tenants.", "v6.2.1-axm.27.go"},
 		{"-- AXM blocked subscriber rows (LST-112). Keep this block identical to V6_2_1_axm_28.", "-- End of AXM blocked subscriber rows.", "v6.2.1-axm.28.go"},
+		{"-- AXM block state (LST-117). Keep this block identical to V6_2_1_axm_29.", "-- End of AXM block state.", "v6.2.1-axm.29.go"},
 	} {
 		raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../migrations", b.migration))
 		if err != nil {
@@ -814,11 +829,33 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 		return out
 	}
 	before := defs()
+	// The columns, constraints and triggers of the tables a block touches: a fresh schema and an upgraded one must agree.
+	objs := func() []string {
+		var out []string
+		for _, q := range []string{
+			`SELECT table_name||'.'||column_name||' '||data_type||' '||is_nullable||' '||COALESCE(column_default,'') FROM information_schema.columns WHERE table_schema=current_schema() AND column_name LIKE 'axm_%block%' ORDER BY 1`,
+			`SELECT conrelid::regclass::text||' '||conname||' '||pg_get_constraintdef(oid)||' '||convalidated FROM pg_constraint WHERE conname='axm_inactive_by_block_unsub' ORDER BY 1`,
+			`SELECT regexp_replace(pg_get_triggerdef(t.oid), 'ON \S+\.', 'ON ') FROM pg_trigger t WHERE NOT tgisinternal AND tgname LIKE 'axm\_block\_%' OR tgname = 'axm_propagate_draw_unsub' ORDER BY 1`,
+			`SELECT 'setting '||key FROM settings WHERE key='axm.block_state_since'`,
+		} {
+			var part []string
+			if err := db.Select(&part, q); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, part...)
+		}
+		return out
+	}
+	beforeObjs := objs()
+	if len(beforeObjs) < 12 {
+		t.Fatalf("the block state objects are missing: %v", beforeObjs)
+	}
 	// 42: 26 on the base (with LST-56's .16), and axm_followup_reaches_otherwise, axm_followup_judge,
 	// axm_followup_reaction, axm_followup_recipients, axm_followup_to_send and axm_followup_recount
 	// (LST-47, .17), three functions for LST-67, seven for LST-65, and for LST-101 (.26) axm_pinned_members and the three trigger functions that drop picks.
-	if len(before) != 46 {
-		t.Fatalf("expected 46 axm functions, got %d", len(before))
+	// LST-117 (.29) adds axm_block_cleanup and axm_block_trash_subscription and drops axm_unsubscribe_blocked_email: 47.
+	if len(before) != 47 {
+		t.Fatalf("expected 47 axm functions, got %d", len(before))
 	}
 	db.MustExec(`DROP TRIGGER axm_drop_list_picks ON lists; DROP TRIGGER axm_drop_subscriber_picks ON subscribers;
 		DROP TRIGGER axm_drop_trashed_list_picks ON axm_deleted_lists;
@@ -840,7 +877,7 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 		DROP TABLE axm_campaign_recent_hold_lanes; DROP INDEX idx_axm_subscriber_lists_list_sub;
 		DROP FUNCTION axm_recent_exclusion(INT[], INT, TEXT, INT[], INT);
 		DROP FUNCTION axm_campaign_audience(INT[]); DROP TABLE axm_campaign_recent_rules`)
-	db.MustExec(`DROP TRIGGER axm_unsubscribe_blocked_email ON subscribers; DROP FUNCTION axm_unsubscribe_blocked_email(); DROP TRIGGER axm_suppress_changed_email ON subscribers; DROP FUNCTION axm_suppress_changed_email();
+	db.MustExec(`DROP TRIGGER axm_suppress_changed_email ON subscribers; DROP FUNCTION axm_suppress_changed_email();
 		DROP TRIGGER axm_suppress_new_subscriber ON subscribers; DROP TRIGGER axm_track_blocklist_ins ON subscribers; DROP TRIGGER axm_track_blocklist_upd ON subscribers;
 		DROP TRIGGER axm_keep_blocklist ON subscribers; DROP TRIGGER axm_block_subscription ON subscriber_lists; DROP TRIGGER axm_block_subscription_ins ON subscriber_lists;
 		DROP FUNCTION axm_suppress_new_subscriber(); DROP FUNCTION axm_track_blocklist(); DROP FUNCTION axm_keep_blocklist();
@@ -853,6 +890,12 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 		DROP TABLE axm_list_draw_campaigns; DROP TABLE axm_list_draws;
 		DROP FUNCTION axm_propagate_draw_unsub(); DROP FUNCTION axm_keep_draw_campaigns(); DROP FUNCTION axm_guard_exclude_list_delete();
 		DROP FUNCTION axm_draw_candidates(INT, TEXT, INT); DROP FUNCTION axm_list_target(INT)`)
+	// LST-117 (.29): the block state objects. The trash table is gone already; the columns of subscriber_lists
+	// go with the triggers and the constraint that use them.
+	db.MustExec(`DROP TRIGGER axm_block_cleanup_ins ON subscribers; DROP TRIGGER axm_block_cleanup_upd ON subscribers;
+		DROP FUNCTION axm_block_cleanup(); DROP FUNCTION axm_block_trash_subscription();
+		ALTER TABLE subscriber_lists DROP COLUMN axm_inactive_by_block CASCADE, DROP COLUMN axm_block_prev_status CASCADE;
+		DELETE FROM settings WHERE key='axm.block_state_since'`)
 	db.MustExec(`DROP TRIGGER axm_guard_dynamic_subscription ON subscriber_lists; ALTER TABLE lists DROP COLUMN axm_filter CASCADE;
 		DROP FUNCTION axm_dynamic_list_members(INT, INT, INT, INT); DROP FUNCTION axm_filter_members_unlimited(JSONB, INT, INT, INT);
 		DROP FUNCTION axm_filter_members(JSONB, INT, INT, INT, INT);
@@ -915,9 +958,15 @@ func TestDynamicDBMigrationParity(t *testing.T) {
 		if err := migrations.V6_2_1_axm_28(db, nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
+		if err := migrations.V6_2_1_axm_29(db, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !reflect.DeepEqual(before, defs()) {
 		t.Fatal("function definitions differ after migration")
+	}
+	if got := objs(); !reflect.DeepEqual(beforeObjs, got) {
+		t.Fatalf("block state objects differ after migration\nfresh:    %v\nmigrated: %v", beforeObjs, got)
 	}
 	var n int
 	db.Get(&n, `SELECT COUNT(*) FROM pg_trigger WHERE tgrelid='subscriber_lists'::regclass AND tgname='axm_guard_dynamic_subscription'`)

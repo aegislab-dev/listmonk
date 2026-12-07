@@ -542,14 +542,37 @@ func (c *Core) DeleteSubscribersByQuery(searchStr, queryExp string, listIDs []in
 	return err
 }
 
+// execSubQueryTplLocked is execSubQueryTpl for a statement that writes subscription rows: the
+// people are locked FOR KEY SHARE (ID order) in the same transaction first (LST-117).
+func (c *Core) execSubQueryTplLocked(searchStr, queryExp, baseQueryTpl string, listIDs []int, subStatus string, args ...any) error {
+	if len(listIDs) == 0 {
+		listIDs = []int{}
+	}
+	ids, err := c.querySubscriberIDs(searchStr, queryExp, listIDs, subStatus)
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	stmt := strings.ReplaceAll(baseQueryTpl, "%query%", "SELECT UNNEST($1::INT[]) AS id")
+	a := append([]any{pq.Array(ids)}, args...)
+	return c.inRetriedTx(func(tx *sqlx.Tx) error {
+		if err := c.keyShareTx(tx, ids); err != nil {
+			return err
+		}
+		_, err := tx.Exec(stmt, a...)
+		return err
+	})
+}
+
 // UnsubscribeByCampaign unsubscribes a given subscriber from lists in a given campaign.
 func (c *Core) UnsubscribeByCampaign(subUUID, campUUID string, blocklist bool) error {
 	// AXM (LST-112): a blocking unsubscribe waits for the adds that run, see axm_draws_block_lock.go.
 	err := c.inRetriedTx(func(tx *sqlx.Tx) error {
-		if blocklist {
-			if _, err := tx.Exec(c.q.AxmLockSubscriberUUIDSQL, subUUID); err != nil {
-				return err
-			}
+		// LST-117: both modes wait for an add that is writing (the unsubscribe must see its rows).
+		if _, err := tx.Exec(c.q.AxmLockSubscriberUUIDSQL, subUUID); err != nil {
+			return err
 		}
 		_, err := tx.Exec(c.q.UnsubscribeByCampaignSQL, campUUID, subUUID, blocklist)
 		return err
@@ -569,7 +592,12 @@ func (c *Core) ConfirmOptionSubscription(subUUID string, listUUIDs []string, met
 		meta = models.JSON{}
 	}
 
-	if _, err := c.q.ConfirmSubscriptionOptin.Exec(subUUID, pq.Array(listUUIDs), meta); err != nil {
+	// LST-117: the commit of a block can make this write the victim of a deadlock; it is run again.
+	err := c.inRetriedTx(func(tx *sqlx.Tx) error {
+		_, err := tx.Stmtx(c.q.ConfirmSubscriptionOptin).Exec(subUUID, pq.Array(listUUIDs), meta)
+		return err
+	})
+	if err != nil {
 		c.log.Printf("error confirming subscription: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("globals.messages.errorUpdating", "name", "{globals.terms.subscribers}", "error", pqErrMsg(err)))

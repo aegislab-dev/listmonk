@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jmoiron/sqlx"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v4"
 	"github.com/lib/pq"
@@ -25,7 +26,14 @@ func (c *Core) GetSubscriptions(subID int, subUUID string, allLists bool) ([]mod
 // AddSubscriptions adds list subscriptions to subscribers.
 func (c *Core) AddSubscriptions(subIDs, listIDs []int, status string) error {
 	// AXM (LST-112): people in ID order, the order a block locks them in (axm_draws_block_lock.go).
-	if _, err := c.q.AddSubscribersToLists.Exec(pq.Array(sortedIDs(subIDs)), pq.Array(listIDs), status); err != nil {
+	err := c.inRetriedTx(func(tx *sqlx.Tx) error {
+		if err := c.keyShareTx(tx, subIDs); err != nil {
+			return err
+		}
+		_, err := tx.Stmtx(c.q.AddSubscribersToLists).Exec(pq.Array(sortedIDs(subIDs)), pq.Array(listIDs), status)
+		return err
+	})
+	if err != nil {
 		c.log.Printf("error adding subscriptions: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("globals.messages.errorUpdating", "name", "{globals.terms.subscribers}", "error", err.Error()))
@@ -93,7 +101,14 @@ func (c *Core) DeleteSubscriptionsByQuery(searchStr, queryExp string, sourceList
 
 // UnsubscribeLists sets list subscriptions to 'unsubscribed'.
 func (c *Core) UnsubscribeLists(subIDs, listIDs []int, listUUIDs []string) error {
-	if _, err := c.q.UnsubscribeSubscribersFromLists.Exec(pq.Array(subIDs), pq.Array(listIDs), pq.StringArray(listUUIDs)); err != nil {
+	err := c.inRetriedTx(func(tx *sqlx.Tx) error {
+		if err := c.keyShareTx(tx, subIDs); err != nil {
+			return err
+		}
+		_, err := tx.Stmtx(c.q.UnsubscribeSubscribersFromLists).Exec(pq.Array(subIDs), pq.Array(listIDs), pq.StringArray(listUUIDs))
+		return err
+	})
+	if err != nil {
 		c.log.Printf("error unsubscribing from lists: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("globals.messages.errorUpdating", "name", "{globals.terms.subscribers}", "error", err.Error()))
@@ -114,7 +129,7 @@ func (c *Core) UnsubscribeListsByQuery(searchStr, queryExp string, sourceListIDs
 		sourceListIDs = []int{}
 	}
 
-	err := c.execSubQueryTpl(searchStr, queryExp, c.q.UnsubscribeSubscribersFromListsByQuery, sourceListIDs, subStatus, pq.Array(targetListIDs))
+	err := c.execSubQueryTplLocked(searchStr, queryExp, c.q.UnsubscribeSubscribersFromListsByQuery, sourceListIDs, subStatus, pq.Array(targetListIDs))
 	if err != nil {
 		c.log.Printf("error unsubscribing from lists by query: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError,

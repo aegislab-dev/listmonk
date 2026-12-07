@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/knadh/listmonk/internal/migrations"
 	"github.com/lib/pq"
 )
 
@@ -207,8 +208,13 @@ func TestBlockCleanupBySource(t *testing.T) {
 			}
 			e.mustBlocked(e.p, name)
 			e.noActive(e.p, name)
-			for _, l := range []int{e.src, e.g1, e.b1, e.gd} {
+			for _, l := range []int{e.src, e.g1} {
 				e.mustState(e.p, fmt.Sprintf("L%d", l), stTrueC, name)
+			}
+			// The exclusion row on DS (prepared) already ended the person's rows on its base list B1 and on
+			// the list drawn from it, as a real refusal; a block keeps a real refusal as it is.
+			for _, l := range []int{e.b1, e.gd} {
+				e.mustState(e.p, fmt.Sprintf("L%d", l), stReal, name)
 			}
 			e.mustState(e.p, fmt.Sprintf("L%d", e.d), stTrueU, name)
 			e.mustState(e.p, fmt.Sprintf("T%d", trashOne), stTrueC, name)
@@ -410,6 +416,7 @@ type rsess struct {
 	t    *testing.T
 	db   *sql.DB
 	conn *sql.Conn
+	ctx  context.Context
 	pid  int
 	done chan error
 }
@@ -419,16 +426,26 @@ func (e *pathEnv) rsess() *rsess {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	e.t.Cleanup(func() { conn.Close() })
-	s := &rsess{t: e.t, db: e.db.DB, conn: conn, done: make(chan error, 1)}
-	if err := conn.QueryRowContext(context.Background(), "SELECT pg_backend_pid()").Scan(&s.pid); err != nil {
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &rsess{t: e.t, db: e.db.DB, conn: conn, ctx: ctx, done: make(chan error, 1)}
+	if err := conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&s.pid); err != nil {
+		cancel()
+		conn.Close()
 		e.t.Fatal(err)
 	}
+	// A test that fails while a statement waits for a lock must not wait for it on the way out: the
+	// statement is cancelled and its backend ended (which also ends its open transaction) before the
+	// connection is closed.
+	e.t.Cleanup(func() {
+		cancel()
+		_, _ = e.db.DB.Exec("SELECT pg_terminate_backend($1)", s.pid)
+		conn.Close()
+	})
 	return s
 }
 
 func (s *rsess) start(q string) {
-	go func() { _, err := s.conn.ExecContext(context.Background(), q); s.done <- err }()
+	go func() { _, err := s.conn.ExecContext(s.ctx, q); s.done <- err }()
 }
 
 func (s *rsess) await(d time.Duration, what string) error {
@@ -940,4 +957,116 @@ func TestBlockLockOrder(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The migration on a database that has people who are blocked and still have active rows (what a
+// production database looks like before .29): the active rows of the blocked become mechanical, a real
+// refusal stays real, everybody else's rows are byte-for-byte as they were, the trash is treated the same,
+// and a second run changes nothing.
+func TestBlockMigrationBackfill(t *testing.T) {
+	db, _, _ := dynamicTestDBUntil(t, "-- AXM block state (LST-117).")
+	var cols int
+	db.Get(&cols, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=current_schema() AND column_name='axm_inactive_by_block'`)
+	if cols != 0 {
+		t.Fatal("the schema before the block already has the columns")
+	}
+	list := func(name, optin string) int {
+		var id int
+		db.Get(&id, `INSERT INTO lists(uuid,name,type,optin) VALUES(gen_random_uuid(),$1,'private',$2) RETURNING id`, name, optin)
+		return id
+	}
+	person := func(name, status string) int {
+		var id int
+		db.Get(&id, `INSERT INTO subscribers(uuid,email,name,status) VALUES(gen_random_uuid(),$1,$1,'enabled') RETURNING id`, name+"@example.invalid")
+		_ = status
+		return id
+	}
+	l1, l2, l3 := list("L1", "single"), list("L2", "double"), list("L3", "single")
+	blocked, blockedReal, plain, refuser := person("b1", ""), person("b2", ""), person("n1", ""), person("n2", "")
+	join := func(p, l int, st string) {
+		db.MustExec(`INSERT INTO subscriber_lists(subscriber_id,list_id,status,meta) VALUES($1,$2,$3,'{"k":1}')`, p, l, st)
+	}
+	join(blocked, l1, "confirmed")
+	join(blocked, l2, "unconfirmed")
+	join(blocked, l3, "unsubscribed") // a real refusal before the block
+	join(blockedReal, l1, "unsubscribed")
+	join(plain, l1, "confirmed")
+	join(plain, l2, "unconfirmed")
+	join(refuser, l1, "unsubscribed")
+	join(refuser, l3, "confirmed")
+	// The trash: one list with rows of a blocked and of an active person.
+	db.MustExec(`INSERT INTO axm_deleted_lists(list_id,uuid,name,list) VALUES(900001,gen_random_uuid(),'T','{}')`)
+	for _, r := range []struct {
+		p  int
+		st string
+	}{{blocked, "confirmed"}, {blocked, "unsubscribed"}, {plain, "confirmed"}} {
+		if r.p == blocked && r.st == "unsubscribed" {
+			db.MustExec(`INSERT INTO axm_deleted_lists(list_id,uuid,name,list) VALUES(900002,gen_random_uuid(),'T2','{}')`)
+			db.MustExec(`INSERT INTO axm_deleted_list_subs(list_id,subscriber_id,status) VALUES(900002,$1,'unsubscribed')`, r.p)
+			continue
+		}
+		db.MustExec(`INSERT INTO axm_deleted_list_subs(list_id,subscriber_id,status) VALUES(900001,$1,$2)`, r.p, r.st)
+	}
+	// They are blocked the way the version before did it: the status only, rows untouched.
+	db.MustExec(`UPDATE subscribers SET status='blocklisted' WHERE id IN ($1,$2)`, blocked, blockedReal)
+	const fp = `SELECT COALESCE(string_agg(subscriber_id||'/'||list_id||'/'||status||'/'||meta::text||'/'||created_at::text||'/'||updated_at::text, ' ' ORDER BY subscriber_id, list_id), '') FROM subscriber_lists WHERE subscriber_id = ANY($1)`
+	var othersBefore string
+	db.Get(&othersBefore, fp, pq.Array([]int{plain, refuser}))
+
+	run := func() {
+		if err := migrations.V6_2_1_axm_29(db, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func(table string, sub int) string {
+		var rows []string
+		db.Select(&rows, fmt.Sprintf(`SELECT list_id||':'||status||'/'||axm_inactive_by_block||'/'||COALESCE(axm_block_prev_status::text,'-') FROM %s WHERE subscriber_id=$1 ORDER BY list_id`, table), sub)
+		return strings.Join(rows, " ")
+	}
+	run()
+	want := map[string]string{
+		"b1 live":  fmt.Sprintf("%d:unsubscribed/true/confirmed %d:unsubscribed/true/unconfirmed %d:unsubscribed/false/-", l1, l2, l3),
+		"b2 live":  fmt.Sprintf("%d:unsubscribed/false/-", l1),
+		"n1 live":  fmt.Sprintf("%d:confirmed/false/- %d:unconfirmed/false/-", l1, l2),
+		"n2 live":  fmt.Sprintf("%d:unsubscribed/false/- %d:confirmed/false/-", l1, l3),
+		"b1 trash": "900001:unsubscribed/true/confirmed 900002:unsubscribed/false/-",
+		"n1 trash": "900001:confirmed/false/-",
+	}
+	got := map[string]string{
+		"b1 live": state("subscriber_lists", blocked), "b2 live": state("subscriber_lists", blockedReal),
+		"n1 live": state("subscriber_lists", plain), "n2 live": state("subscriber_lists", refuser),
+		"b1 trash": state("axm_deleted_list_subs", blocked), "n1 trash": state("axm_deleted_list_subs", plain),
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Fatalf("%s: got %q want %q", k, got[k], w)
+		}
+	}
+	var othersAfter string
+	db.Get(&othersAfter, fp, pq.Array([]int{plain, refuser}))
+	if othersAfter != othersBefore {
+		t.Fatalf("rows of people who are not blocked changed\n%s\n%s", othersBefore, othersAfter)
+	}
+	var valid bool
+	db.Get(&valid, `SELECT bool_and(convalidated) FROM pg_constraint WHERE conname='axm_inactive_by_block_unsub'`)
+	if !valid {
+		t.Fatal("the constraint is not validated")
+	}
+	var all1, since1 string
+	db.Get(&all1, `SELECT string_agg(subscriber_id||'/'||list_id||'/'||status||'/'||axm_inactive_by_block||'/'||COALESCE(axm_block_prev_status::text,'-')||'/'||updated_at::text, ' ' ORDER BY subscriber_id, list_id) FROM subscriber_lists`)
+	db.Get(&since1, `SELECT value::text FROM settings WHERE key='axm.block_state_since'`)
+	run() // again: nothing changes, the date of the setting stays
+	var all2, since2 string
+	db.Get(&all2, `SELECT string_agg(subscriber_id||'/'||list_id||'/'||status||'/'||axm_inactive_by_block||'/'||COALESCE(axm_block_prev_status::text,'-')||'/'||updated_at::text, ' ' ORDER BY subscriber_id, list_id) FROM subscriber_lists`)
+	db.Get(&since2, `SELECT value::text FROM settings WHERE key='axm.block_state_since'`)
+	if all1 != all2 || since1 != since2 || since1 == "" {
+		t.Fatalf("a second run changed something\n%s\n%s\n%s %s", all1, all2, since1, since2)
+	}
+	// After the migration a person cannot be given an active row while blocked.
+	db.MustExec(`INSERT INTO subscriber_lists(subscriber_id,list_id,status) SELECT $1,$2,'confirmed' ON CONFLICT DO NOTHING`, blockedReal, l2)
+	var n int
+	db.Get(&n, `SELECT COUNT(*) FROM subscriber_lists WHERE subscriber_id=$1 AND status!='unsubscribed'`, blockedReal)
+	if n != 0 {
+		t.Fatalf("a blocked person got %d active rows after the migration", n)
+	}
 }

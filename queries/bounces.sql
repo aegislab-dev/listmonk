@@ -17,7 +17,7 @@ block1 AS (
 ),
 block2 AS (
     UPDATE subscriber_lists SET status='unsubscribed'
-    WHERE $9 = 'unsubscribe' AND (SELECT num FROM num) >= $8 AND subscriber_id = (SELECT id FROM sub) AND (SELECT status FROM sub) != 'blocklisted'
+    WHERE status != 'unsubscribed' AND $9 = 'unsubscribe' AND (SELECT num FROM num) >= $8 AND subscriber_id = (SELECT id FROM sub) AND (SELECT status FROM sub) != 'blocklisted'
 ),
 bounce AS (
     -- Record the bounce if the subscriber is not already blocklisted;
@@ -77,9 +77,9 @@ WITH subs AS (
     WHERE ($1::INT = 0 OR campaign_id = $1::INT) AND ($2::TEXT = '' OR source = $2::TEXT)
 ),
 b AS (
-    UPDATE subscribers SET status='blocklisted', updated_at=NOW()
-    WHERE id = ANY(SELECT subscriber_id FROM subs)
+    SELECT DISTINCT subscriber_id FROM subs
 )
-UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
-    WHERE subscriber_id = ANY(SELECT subscriber_id FROM subs);
+-- AXM (LST-117) - the block ends the subscriptions itself (axm_block_cleanup, at commit)
+UPDATE subscribers SET status='blocklisted', updated_at=NOW()
+    WHERE id = ANY(SELECT subscriber_id FROM b);
 

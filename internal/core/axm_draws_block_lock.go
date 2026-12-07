@@ -68,6 +68,17 @@ func (c *Core) inRetriedTx(fn func(tx *sqlx.Tx) error) error {
 	return err
 }
 
+// keyShareTx takes the lock a subscription write needs on the people (FOR KEY SHARE, ID order) as the
+// first statement of tx. See FORK.md (LST-117): a write that updates rows it has and then adds
+// new ones would otherwise wait for a block in a ring.
+func (c *Core) keyShareTx(tx *sqlx.Tx, ids []int) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(c.q.AxmKeyShareSubscribersSQL, pq.Array(sortedIDs(ids)))
+	return err
+}
+
 // blockLocked blocks the people the way the admin's block does, after waiting for the adds that run.
 func (c *Core) blockLocked(ids []int) error {
 	if len(ids) == 0 {

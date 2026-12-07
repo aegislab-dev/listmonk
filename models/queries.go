@@ -329,8 +329,9 @@ type Queries struct {
 	// AXM (LST-112): the same statements as text, for the transaction that locks the people in a
 	// statement of its own and blocks them in the next (core.blockLockedTx). A prepared statement
 	// belongs to one database handle; a transaction takes the text.
-	AxmLockSubscribersSQL    string `query:"axm-lock-subscribers"`
-	AxmLockSubscriberUUIDSQL string `query:"axm-lock-subscriber-uuid"`
-	BlocklistSubscribersSQL  string `query:"blocklist-subscribers"`
-	UnsubscribeByCampaignSQL string `query:"unsubscribe-by-campaign"`
+	AxmLockSubscribersSQL     string `query:"axm-lock-subscribers"`
+	AxmLockSubscriberUUIDSQL  string `query:"axm-lock-subscriber-uuid"`
+	AxmKeyShareSubscribersSQL string `query:"axm-key-share-subscribers"`
+	BlocklistSubscribersSQL   string `query:"blocklist-subscribers"`
+	UnsubscribeByCampaignSQL  string `query:"unsubscribe-by-campaign"`
 }

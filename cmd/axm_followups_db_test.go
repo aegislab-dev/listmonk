@@ -183,6 +183,9 @@ func TestFollowupRefusals(t *testing.T) {
 	e.db.MustExec(`UPDATE subscribers SET status = 'blocklisted' WHERE id = ANY($1::INT[])`, pq.Array(e.ids))
 	refuse("nobody", http.StatusBadRequest, e.campID, `{"no_team":true,"followup":true}`, e.admin)
 	e.db.MustExec(`UPDATE subscribers SET status = 'enabled' WHERE id = ANY($1::INT[])`, pq.Array(e.ids))
+	// Unblocking alone does not bring the subscriptions back (LST-117); the rows the block ended are put back
+	// the way a person's new subscription would: an active write, which clears the flag.
+	e.db.MustExec(`UPDATE subscriber_lists SET status = axm_block_prev_status WHERE axm_inactive_by_block AND subscriber_id = ANY($1::INT[])`, pq.Array(e.ids))
 
 	// Without the campaign permission the list can still be made, but not the draft.
 	user := e.as(e.ua)

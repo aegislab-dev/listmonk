@@ -832,12 +832,18 @@ func TestBoundaryListSaveLeavesProfileBytes(t *testing.T) {
 	if after.Attribs != before.Attribs || !strings.Contains(after.Attribs, "9007199254740993") || stamp2 != stamp {
 		t.Fatalf("the subscriber row was written: %s (%s -> %s)", after.Attribs, stamp, stamp2)
 	}
-	// A blocklisted locked subscriber's rows are left as they are and no row is added (LST-112).
+	// A blocklisted locked subscriber's rows are left as the block left them (ended: 'unsubscribed' with the flag, LST-117)
+	// and no row is added (LST-112).
 	e.db.MustExec(`UPDATE subscribers SET status = 'blocklisted' WHERE id = $1`, e.s3)
 	if code, _ := e.call(e.a.PatchSubscriber, ua, "PATCH", "/x", itoa(e.s3), `{"lists":[`+itoa(e.aList)+`,`+itoa(e.bothList)+`]}`); code != 200 {
 		t.Fatalf("PATCH lists of a blocklisted subscriber: %d", code)
 	}
-	e.wantLists(e.s3, "blocklisted", "A1:confirmed", "Plain:confirmed")
+	e.wantLists(e.s3, "blocklisted", "A1:unsubscribed", "Plain:unsubscribed")
+	var flagged int
+	e.get(&flagged, `SELECT COUNT(*) FROM subscriber_lists WHERE subscriber_id = $1 AND axm_inactive_by_block AND axm_block_prev_status = 'confirmed'`, e.s3)
+	if flagged != 2 {
+		t.Fatalf("%d rows kept the status they had before the block, want 2", flagged)
+	}
 }
 
 // A subscription that another team adds while a member deletes or blocklists the person is

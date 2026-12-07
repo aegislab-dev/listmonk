@@ -222,6 +222,12 @@ WHERE ($1::INT = 0 OR campaign_id = $1::INT) AND ($2::TEXT = '' OR source = $2::
 -- subscription can be added to these people between the "locked?" check and the change.
 SELECT id FROM subscribers WHERE id = ANY($1::INT[]) ORDER BY id FOR UPDATE;
 
+-- name: axm-key-share-subscribers
+-- LST-117 - the lock a subscription write needs on its person (the one a new row takes), taken first
+-- and in ID order, so a statement that updates rows it already has and then adds new ones cannot
+-- wait for a block (parent FOR UPDATE, then the rows) in a ring.
+SELECT id FROM subscribers WHERE id = ANY($1::INT[]) ORDER BY id FOR KEY SHARE;
+
 -- name: axm-lock-subscriber-uuid
 -- LST-112: the lock a block takes in a statement of its own before the statement that blocks, so that the
 -- block sees the subscription rows an add has written and not committed yet (it waits for that add).
@@ -243,6 +249,7 @@ listIDs AS (
 ),
 d AS (
     DELETE FROM subscriber_lists WHERE $4 = TRUE AND subscriber_id = $1
+        AND (SELECT status FROM s) != 'blocklisted'
         AND list_id != ALL(SELECT id FROM listIDs)
         AND list_id = ANY($5::INT[])
 )
