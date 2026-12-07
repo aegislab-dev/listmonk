@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"sort"
 	"strings"
@@ -439,6 +440,8 @@ func (e *pathEnv) rsess() *rsess {
 	e.t.Cleanup(func() {
 		cancel()
 		_, _ = e.db.DB.Exec("SELECT pg_terminate_backend($1)", s.pid)
+		// the backend is gone: the pool must drop this connection, not hand it to the next case
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		conn.Close()
 	})
 	return s
@@ -779,6 +782,63 @@ func TestTrashGuard(t *testing.T) {
 	}
 	e.db.MustExec(`UPDATE axm_deleted_list_subs SET status='confirmed' WHERE list_id=$1 AND subscriber_id=$2`, z2, e.q)
 	e.mustState(e.q, fmt.Sprintf("T%d", z2), stActC, "unblocked person's trash write")
+}
+
+// A real refusal in the trash of a blocked person stays a real refusal when something writes an
+// active status over it, also after the person is unblocked and the list is restored (review LST-117).
+func TestTrashRealRefusalSurvivesActiveWrite(t *testing.T) {
+	e := newPathEnv(t)
+	z := e.list("ZR", "single")
+	r := e.person("zr")
+	e.join(z, r, "confirmed")
+	e.db.MustExec(`UPDATE subscriber_lists SET status='unsubscribed' WHERE list_id=$1 AND subscriber_id=$2`, z, r)
+	if _, err := e.c.TrashLists([]int{z}, TrashActor{Username: "tester"}); err != nil {
+		t.Fatal(err)
+	}
+	e.mustState(r, fmt.Sprintf("T%d", z), stReal, "the refusal in the trash")
+	e.bounceBlock(r)
+	e.db.MustExec(`UPDATE axm_deleted_list_subs SET status='confirmed' WHERE list_id=$1 AND subscriber_id=$2`, z, r)
+	e.mustState(r, fmt.Sprintf("T%d", z), stReal, "an active write over a real refusal while blocked")
+	e.db.MustExec(`UPDATE subscribers SET status='enabled' WHERE id=$1`, r)
+	if _, err := e.c.RestoreList(z); err != nil {
+		t.Fatal(err)
+	}
+	e.mustState(r, fmt.Sprintf("L%d", z), stReal, "restore after the unblock keeps the real refusal")
+}
+
+// Changing the key of a blocked person moves their inactive rows with it (ON UPDATE CASCADE); the
+// rows must not stay behind under the old key, where a new person with that key would inherit them.
+func TestBlockedKeyChangeMovesRows(t *testing.T) {
+	e := newPathEnv(t)
+	z := e.list("ZK", "single")
+	r := e.person("zk")
+	e.join(z, r, "confirmed")
+	y := e.list("ZK2", "single")
+	e.join(y, r, "confirmed")
+	e.db.MustExec(`UPDATE subscriber_lists SET status='unsubscribed' WHERE list_id=$1 AND subscriber_id=$2`, y, r)
+	e.bounceBlock(r)
+	count := func(id int, where string) int {
+		var n int
+		if err := e.db.QueryRow(`SELECT count(*) FROM subscriber_lists WHERE subscriber_id=$1 ` + where, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	all0, real0, mech0 := count(r, ""), count(r, "AND status='unsubscribed' AND NOT axm_inactive_by_block"), count(r, "AND axm_inactive_by_block")
+	if real0 < 1 || mech0 < 1 {
+		t.Fatalf("setup: real %d by block %d", real0, mech0)
+	}
+	var nid int
+	if err := e.db.QueryRow(`SELECT COALESCE(MAX(id), 0) + 1000 FROM subscribers`).Scan(&nid); err != nil {
+		t.Fatal(err)
+	}
+	e.db.MustExec(`UPDATE subscribers SET id=$1 WHERE id=$2`, nid, r)
+	if n := count(r, ""); n != 0 {
+		t.Fatalf("%d rows stayed under the old key", n)
+	}
+	if all, real, mech := count(nid, ""), count(nid, "AND status='unsubscribed' AND NOT axm_inactive_by_block"), count(nid, "AND axm_inactive_by_block"); all != all0 || real != real0 || mech != mech0 {
+		t.Fatalf("under the new key: rows %d/%d, real refusals %d/%d, by block %d/%d", all, all0, real, real0, mech, mech0)
+	}
 }
 
 // Delete, block, restore in every order, and the copies the move and the restore make.

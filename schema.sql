@@ -2256,6 +2256,10 @@ BEGIN
             RETURN NEW;
         END IF;
     END IF;
+    IF TG_OP = 'UPDATE' AND NEW.status = 'unsubscribed' THEN
+        -- an inactive row follows a changed key of the person (ON UPDATE CASCADE); skipping it would orphan it
+        RETURN NEW;
+    END IF;
     RETURN NULL;
 END;
 $$;
@@ -2279,6 +2283,11 @@ BEGIN
         SELECT status INTO v_status FROM subscribers WHERE id = NEW.subscriber_id;
     ELSE
         SELECT status INTO v_status FROM subscribers WHERE id = NEW.subscriber_id;
+    END IF;
+    IF NEW.status != 'unsubscribed' AND v_status = 'blocklisted' AND TG_OP = 'UPDATE'
+        AND OLD.status = 'unsubscribed' AND NOT OLD.axm_inactive_by_block THEN
+        -- a real refusal of a blocked person is not turned into an end-by-block
+        RETURN NULL;
     END IF;
     IF NEW.status != 'unsubscribed' THEN
         IF v_status = 'blocklisted' THEN
