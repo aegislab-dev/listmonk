@@ -519,6 +519,12 @@ BEGIN
         ELSE
             hit := CASE op
                 WHEN 'eq' THEN jsonb_typeof(v) IN ('string', 'number', 'boolean') AND v #>> '{}' = c->>'value'
+                -- ne/in/not_in (axm.30): a missing or non-scalar value counts as "not equal" / "not in".
+                WHEN 'ne' THEN NOT COALESCE(jsonb_typeof(v) IN ('string', 'number', 'boolean') AND v #>> '{}' = c->>'value', FALSE)
+                WHEN 'in' THEN jsonb_typeof(c->'values') = 'array' AND jsonb_typeof(v) IN ('string', 'number', 'boolean')
+                    AND (c->'values') ? (v #>> '{}')
+                WHEN 'not_in' THEN jsonb_typeof(c->'values') = 'array' AND NOT COALESCE(
+                    jsonb_typeof(v) IN ('string', 'number', 'boolean') AND (c->'values') ? (v #>> '{}'), FALSE)
                 WHEN 'contains' THEN jsonb_typeof(v) IN ('string', 'number', 'boolean')
                     AND strpos(lower(v #>> '{}'), lower(c->>'value')) > 0
                 WHEN 'empty' THEN v IS NULL OR v = 'null'::JSONB OR v = '[]'::JSONB

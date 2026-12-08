@@ -79,6 +79,8 @@ type DynamicCondition struct {
 	Value *string `json:"value,omitempty"`
 	// Value2 is the exclusive upper bound of "between".
 	Value2 *string `json:"value2,omitempty"`
+	// Values are the choices of "in" and "not_in" (axm.30).
+	Values []string `json:"values,omitempty"`
 }
 
 // The same two patterns as the axm_to_number() DB function: a plain decimal with an optional
@@ -243,12 +245,32 @@ func validateDynamicConditions(conds []DynamicCondition) error {
 		if c.Value2 != nil && c.Op != "between" {
 			return fmt.Errorf("only between takes a second value")
 		}
+		if c.Values != nil && c.Op != "in" && c.Op != "not_in" {
+			return fmt.Errorf("only in and not_in take values")
+		}
 		switch c.Op {
 		case "empty":
 			if c.Value != nil {
 				return fmt.Errorf("empty condition must not specify a value")
 			}
-		case "eq", "contains", "has":
+		case "in", "not_in":
+			if c.Value != nil || len(c.Values) < 1 || len(c.Values) > 50 {
+				return fmt.Errorf("condition requires 1 to 50 values")
+			}
+			seen := map[string]bool{}
+			vals := c.Values[:0]
+			for _, raw := range c.Values {
+				v := strings.TrimSpace(raw)
+				if utf8.RuneCountInString(v) < 1 || utf8.RuneCountInString(v) > 200 || strings.ContainsRune(v, 0) {
+					return fmt.Errorf("invalid condition value")
+				}
+				if !seen[v] {
+					seen[v] = true
+					vals = append(vals, v)
+				}
+			}
+			c.Values = vals
+		case "eq", "ne", "contains", "has":
 			if c.Value == nil {
 				return fmt.Errorf("condition requires a value")
 			}
