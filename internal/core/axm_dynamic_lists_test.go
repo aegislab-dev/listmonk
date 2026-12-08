@@ -156,3 +156,26 @@ func TestExcludeInUseName(t *testing.T) {
 		}
 	}
 }
+
+// axm.30: ne 는 값 하나, in·not_in 은 values(1~50개, 겹치면 하나로)만 받는다.
+func TestValidateDynamicFilterNeIn(t *testing.T) {
+	ne := strings.Replace(validFilter, `"op":"eq"`, `"op":"ne"`, 1)
+	if _, err := ValidateDynamicFilter([]byte(ne)); err != nil {
+		t.Fatal("ne", err)
+	}
+	in := strings.Replace(validFilter, `"op":"eq","value":" pro "`, `"op":"in","values":[" KR ","US","KR"]`, 1)
+	f, err := ValidateDynamicFilter([]byte(in))
+	if err != nil || len(f.Conditions[0].Values) != 2 || f.Conditions[0].Values[0] != "KR" {
+		t.Fatalf("in: %+v %v", f, err)
+	}
+	for name, raw := range map[string]string{
+		"in with value":  strings.Replace(validFilter, `"op":"eq"`, `"op":"in","values":["a"]`, 1),
+		"in no values":   strings.Replace(validFilter, `"op":"eq","value":" pro "`, `"op":"not_in","values":[]`, 1),
+		"values with eq": strings.Replace(validFilter, `"value":" pro "`, `"value":" pro ","values":["a"]`, 1),
+		"blank in value": strings.Replace(validFilter, `"op":"eq","value":" pro "`, `"op":"in","values":[" "]`, 1),
+	} {
+		if _, err := ValidateDynamicFilter([]byte(raw)); err == nil {
+			t.Fatal("accepted", name)
+		}
+	}
+}
