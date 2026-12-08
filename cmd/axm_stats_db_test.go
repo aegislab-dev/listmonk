@@ -523,3 +523,30 @@ func TestStatsNamedSMTPTrackingAndDistinctOverlap(t *testing.T) {
 		t.Errorf("expected three campaigns plus the company and two teams: %+v", overlaps)
 	}
 }
+
+// A campaign whose send ledger covers it counts only its recipients: a view or click of someone it
+// was not sent to (a test send, forwarded mail) or without a subscriber stays out, so the rate out
+// of the recipients cannot pass 100%. A campaign without a full ledger counts as before.
+func TestStatsCountsOnlyRecipientsWhenLedgerCovers(t *testing.T) {
+	e := newReactionEnv(t)
+	e.db.MustExec(`DELETE FROM campaigns WHERE id = $1`, e.campID)
+	id := e.statsCampaign("Covered", 3, e.aList)
+	// 3 recipients in the ledger: make sent match it (the fixture says 100).
+	e.db.MustExec(`UPDATE campaigns SET sent = 3, to_send = 3 WHERE id = $1`, id)
+	outsider := e.addSub("enabled", "confirmed")
+	e.db.MustExec(`INSERT INTO campaign_views(campaign_id,subscriber_id) VALUES ($1,$2)`, id, outsider)
+	var link int
+	e.get(&link, `SELECT MIN(link_id) FROM link_clicks WHERE campaign_id = $1`, id)
+	e.db.MustExec(`INSERT INTO link_clicks(campaign_id,link_id,subscriber_id) VALUES ($1,$2,$3)`, id, link, outsider)
+	_, out, _ := e.statsFor(e.member)
+	for _, c := range out.Campaigns {
+		if c.ID == id {
+			// Recipients who viewed: 2 (the fixture's NULL view and the outsider stay out). Clicked: 1.
+			if c.Sent != 3 || c.Viewers != 2 || c.Clickers != 1 || c.Viewers > c.Sent {
+				t.Errorf("covered campaign: %+v", c)
+			}
+			return
+		}
+	}
+	t.Fatal("campaign not returned")
+}

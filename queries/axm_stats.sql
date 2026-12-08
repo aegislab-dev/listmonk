@@ -1,7 +1,10 @@
 -- name: axm-stats-campaigns
 -- Statistics dashboard (LST-64): one row per campaign that started in [$1, $2), read-only.
 -- $3 and $4 are the team and source tag prefixes. Unique viewers and clickers are counted as the campaign
--- analytics count them (a view or click without a subscriber counts as one person).
+-- analytics count them (a view or click without a subscriber counts as one person) - except that a
+-- campaign whose send ledger covers it (at least 95% of sent) counts only the people it was sent to:
+-- views and clicks of test sends, forwarded mail and deleted subscribers then stay out, so a rate
+-- out of the recipients cannot pass 100%. Older campaigns, sent before the ledger, count as before.
 SELECT c.id, c.name, c.subject, c.status::TEXT AS status, c.started_at, c.sent, c.to_send,
     COALESCE((SELECT ARRAY_AGG(cl.list_id ORDER BY cl.list_id) FROM campaign_lists cl
         WHERE cl.campaign_id = c.id AND cl.list_id IS NOT NULL), '{}')::INT[] AS list_ids,
@@ -16,14 +19,26 @@ SELECT c.id, c.name, c.subject, c.status::TEXT AS status, c.started_at, c.sent, 
     COALESCE((SELECT ARRAY_AGG(DISTINCT t ORDER BY t) FROM campaign_lists cl
         JOIN lists l ON l.id = cl.list_id CROSS JOIN LATERAL UNNEST(l.tags) AS t
         WHERE cl.campaign_id = c.id AND STARTS_WITH(t, $3)), '{}')::TEXT[] AS team_tags,
-    (SELECT COUNT(DISTINCT v.subscriber_id) + (CASE WHEN BOOL_OR(v.subscriber_id IS NULL) THEN 1 ELSE 0 END)
-        FROM campaign_views v WHERE v.campaign_id = c.id)::INT AS viewers,
-    (SELECT COUNT(DISTINCT k.subscriber_id) + (CASE WHEN BOOL_OR(k.subscriber_id IS NULL) THEN 1 ELSE 0 END)
-        FROM link_clicks k WHERE k.campaign_id = c.id)::INT AS clickers,
+    (CASE WHEN led.covered THEN
+        (SELECT COUNT(DISTINCT v.subscriber_id) FROM campaign_views v
+         JOIN axm_campaign_sends s ON s.campaign_id = c.id AND s.subscriber_id = v.subscriber_id
+         WHERE v.campaign_id = c.id)
+     ELSE
+        (SELECT COUNT(DISTINCT v.subscriber_id) + (CASE WHEN BOOL_OR(v.subscriber_id IS NULL) THEN 1 ELSE 0 END)
+         FROM campaign_views v WHERE v.campaign_id = c.id)
+     END)::INT AS viewers,
+    (CASE WHEN led.covered THEN
+        (SELECT COUNT(DISTINCT k.subscriber_id) FROM link_clicks k
+         JOIN axm_campaign_sends s ON s.campaign_id = c.id AND s.subscriber_id = k.subscriber_id
+         WHERE k.campaign_id = c.id)
+     ELSE
+        (SELECT COUNT(DISTINCT k.subscriber_id) + (CASE WHEN BOOL_OR(k.subscriber_id IS NULL) THEN 1 ELSE 0 END)
+         FROM link_clicks k WHERE k.campaign_id = c.id)
+     END)::INT AS clickers,
     (SELECT COUNT(*) FROM bounces b WHERE b.campaign_id = c.id AND b.type = 'hard')::INT AS hard,
     (SELECT COUNT(*) FROM bounces b WHERE b.campaign_id = c.id AND b.type = 'soft')::INT AS soft,
     (SELECT COUNT(*) FROM bounces b WHERE b.campaign_id = c.id AND b.type = 'complaint')::INT AS complaint,
-    (SELECT COUNT(*) FROM axm_campaign_sends s WHERE s.campaign_id = c.id)::INT AS ledger_rows,
+    led.n::INT AS ledger_rows,
     EXISTS (SELECT 1 FROM axm_tracking_off o WHERE o.started_at <= COALESCE(c.started_at, c.created_at)
         AND (o.ended_at IS NULL OR o.ended_at > COALESCE(c.started_at, c.created_at))) AS tracking_off,
     f.parent_campaign_id AS followup_of,
@@ -40,6 +55,8 @@ SELECT c.id, c.name, c.subject, c.status::TEXT AS status, c.started_at, c.sent, 
          FROM link_clicks k WHERE k.campaign_id IN (c.id, parent.id))::INT
     END AS combined_clickers
 FROM campaigns c
+CROSS JOIN LATERAL (SELECT COUNT(*) AS n, COUNT(*) > 0 AND COUNT(*) >= 0.95 * c.sent AS covered
+    FROM axm_campaign_sends s WHERE s.campaign_id = c.id) led
 LEFT JOIN axm_campaign_followups f ON f.campaign_id = c.id
 LEFT JOIN campaigns parent ON parent.id = f.parent_campaign_id
 WHERE c.type = 'regular' AND (c.messenger = 'email' OR STARTS_WITH(c.messenger, 'email-')) AND c.status IN ('finished', 'running', 'paused', 'cancelled')
