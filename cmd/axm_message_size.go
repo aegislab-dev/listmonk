@@ -303,5 +303,17 @@ func (a *App) saveSizeCheck(id, userID int, o models.Campaign, mediaIDs []int, t
 	if err != nil {
 		return a.sizeFailed(id, err)
 	}
-	return &core.SizeCheck{Version: core.SizeVersion{Template: tplVersion}, Err: a.sizeRefusal(size)}
+	// Under the lock the files and the tags as saved are compared with the ones counted here: another
+	// save may have changed the stored ones this save keeps. Then the mail is checked again with them.
+	recheck := func(media []int64, tags []string) error {
+		c := camp
+		c.MediaIDs, c.Tags = media, tags
+		size, err := a.manager.CampaignMessageSize(&c, dummySubscriber)
+		if err != nil {
+			return a.sizeFailed(id, err).Err
+		}
+		return a.sizeRefusal(size)
+	}
+	return &core.SizeCheck{Version: core.SizeVersion{Template: tplVersion}, Err: a.sizeRefusal(size),
+		Media: camp.MediaIDs, Tags: camp.Tags, Recheck: recheck}
 }

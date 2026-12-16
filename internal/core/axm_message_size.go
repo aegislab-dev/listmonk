@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -34,6 +35,14 @@ type SizeCheck struct {
 	// Unchecked: the size could not be checked (a file that cannot be read); Err is the refusal,
 	// whatever the version under the lock.
 	Unchecked bool
+
+	// For a save: the files (media IDs, sorted) and the tags the check counted. A save that leaves
+	// out "media" or "tags" keeps the stored ones, which another save may have changed after the
+	// check read them. Under the lock, after the save is written, they are read again; when they are
+	// not the ones counted, Recheck checks the mail again with them (nil: refused as changed).
+	Media   []int64
+	Tags    []string
+	Recheck func(media []int64, tags []string) error
 }
 
 const sizeVersionSQL = `SELECT c.updated_at::TEXT AS campaign,
@@ -75,7 +84,39 @@ func (c *Core) confirmSize(ctx context.Context, tx *sqlx.Tx, id int, sc *SizeChe
 	if v.Template != sc.Version.Template || (campaign && v.Campaign != sc.Version.Campaign) {
 		return echo.NewHTTPError(http.StatusConflict, c.i18n.T("campaigns.sendConfirm.changed"))
 	}
-	return sc.Err
+	if campaign {
+		return sc.Err
+	}
+	// A save: the files and the tags as written now, under the lock.
+	var saved struct {
+		Media pq.Int64Array  `db:"media"`
+		Tags  pq.StringArray `db:"tags"`
+	}
+	if err := tx.GetContext(ctx, &saved, `SELECT
+		COALESCE((SELECT ARRAY_AGG(media_id ORDER BY media_id) FROM campaign_media WHERE campaign_id = $1 AND media_id IS NOT NULL), '{}') AS media,
+		COALESCE(tags, '{}') AS tags FROM campaigns WHERE id = $1`, id); err != nil {
+		return err
+	}
+	if slices.Equal([]int64(saved.Media), sortedMedia(sc.Media)) && slices.Equal([]string(saved.Tags), nonNil(sc.Tags)) {
+		return sc.Err
+	}
+	if sc.Recheck == nil {
+		return echo.NewHTTPError(http.StatusConflict, c.i18n.T("campaigns.sendConfirm.changed"))
+	}
+	return sc.Recheck(saved.Media, saved.Tags)
+}
+
+func sortedMedia(ids []int64) []int64 {
+	out := append([]int64{}, ids...)
+	slices.Sort(out)
+	return out
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 // SavedMediaIDs is the files a save that sets mediaIDs stores (update-campaign): each once, only

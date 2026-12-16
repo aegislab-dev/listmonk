@@ -292,3 +292,78 @@ func TestMessageSizeNoFileNotRefused(t *testing.T) {
 		return n == 3
 	})
 }
+
+// raceSaves holds campaign id's row, sends save a and then save b (each waits for the lock, in that
+// order), lets them go and returns their HTTP codes.
+func (e *sizeEnv) raceSaves(user auth.User, id int, a, b map[string]any) (int, int) {
+	e.t.Helper()
+	tx := e.db.MustBegin()
+	defer tx.Rollback()
+	tx.MustExec(`SELECT id FROM campaigns WHERE id=$1 FOR UPDATE`, id)
+	waiting := func(n int) {
+		waitFor(e.t, fmt.Sprintf("%d saves wait for the lock", n), func() bool {
+			var c int
+			e.get(&c, `SELECT COUNT(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`)
+			return c >= n
+		})
+	}
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i, more := range []map[string]any{a, b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i], _, _ = e.saveSized(user, id, more)
+		}()
+		waiting(i + 1)
+	}
+	if err := tx.Commit(); err != nil {
+		e.t.Fatal(err)
+	}
+	wg.Wait()
+	return codes[0], codes[1]
+}
+
+// Two saves of a scheduled campaign at once: one adds a file, the other leaves "media" out and makes
+// the alt body long. Each is under the limit on its own; together they are over. What is stored
+// while scheduled is never over the limit (the second is checked again with the file the first
+// stored).
+func TestMessageSizeConcurrentSaveKeptFiles(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id, sendAt := e.scheduledSized(ua, 4)
+	var extra int
+	e.get(&extra, `INSERT INTO media(uuid,provider,filename,content_type,thumb,meta) VALUES(gen_random_uuid(),'filesystem','fifth.pdf','application/pdf','','{}') RETURNING id`)
+	five := append(e.mediaOf(id), extra)
+	ca, cb := e.raceSaves(ua, id,
+		map[string]any{"send_at": sendAt, "media": five},
+		map[string]any{"send_at": sendAt, "media": sizeOmit{}, "altbody": strings.Repeat("가", 510_000)})
+	pf := e.preflight(ua, id)
+	t.Logf("A %d, B %d, files %d, status %s, size %+v", ca, cb, len(e.mediaOf(id)), e.status(id), pf.CurrentSize)
+	if e.status(id) == "scheduled" && pf.level("size.exceeded") == "block" {
+		t.Fatalf("stored over the limit while scheduled: A %d, B %d, %+v", ca, cb, pf.CurrentSize)
+	}
+	if ca != http.StatusOK || cb != http.StatusBadRequest {
+		t.Fatalf("A %d, B %d: want 200 and 400", ca, cb)
+	}
+}
+
+// The same with the tags: one save adds a tag, the other leaves "tags" out and saves a body that
+// prints much more for a tag.
+func TestMessageSizeConcurrentSaveKeptTags(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id, sendAt := e.scheduledSized(ua, 5)
+	body := `<p>Hi <a href="{{ UnsubscribeURL }}">x</a></p>{{ if gt (len .Campaign.Tags) 0 }}<p>` + strings.Repeat("가", 510_000) + `</p>{{ end }}`
+	ca, cb := e.raceSaves(ua, id,
+		map[string]any{"send_at": sendAt, "tags": []string{"large"}},
+		map[string]any{"send_at": sendAt, "tags": sizeOmit{}, "body": body})
+	pf := e.preflight(ua, id)
+	t.Logf("A %d, B %d, status %s, size %+v", ca, cb, e.status(id), pf.CurrentSize)
+	if e.status(id) == "scheduled" && pf.level("size.exceeded") == "block" {
+		t.Fatalf("stored over the limit while scheduled: A %d, B %d, %+v", ca, cb, pf.CurrentSize)
+	}
+	if ca != http.StatusOK || cb != http.StatusBadRequest {
+		t.Fatalf("A %d, B %d: want 200 and 400", ca, cb)
+	}
+}
