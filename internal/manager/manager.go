@@ -201,6 +201,10 @@ type Config struct {
 	SenderPolicyEnabled   bool
 	UnsubHeader           bool
 
+	// MaxMessageBytes is the largest mail (AXM, LST-126), in bytes as the SMTP server gets it
+	// (attachments base64 encoded, headers included). A value below 1 is DefaultMaxMessageBytes.
+	MaxMessageBytes int64
+
 	// Pre-rendered business footer. Empty bodies disable insertion.
 	BusinessFooterHTML   []byte
 	BusinessFooterText   []byte
@@ -229,6 +233,9 @@ func New(cfg Config, store Store, i *i18n.I18n, l *log.Logger) *Manager {
 	}
 	if cfg.MessageRate < 1 {
 		cfg.MessageRate = 1
+	}
+	if cfg.MaxMessageBytes < 1 {
+		cfg.MaxMessageBytes = DefaultMaxMessageBytes
 	}
 
 	m := &Manager{
@@ -694,44 +701,7 @@ func (m *Manager) worker() {
 			}
 
 			// Outgoing message.
-			out := models.Message{
-				From:        msg.from,
-				To:          []string{msg.to},
-				Subject:     msg.subject,
-				ContentType: msg.Campaign.ContentType,
-				Body:        msg.body,
-				AltBody:     msg.altBody,
-				Subscriber:  msg.Subscriber,
-				Campaign:    msg.Campaign,
-				Attachments: msg.Campaign.Attachments,
-			}
-
-			h := textproto.MIMEHeader{}
-			h.Set(models.EmailHeaderCampaignUUID, msg.Campaign.UUID)
-			h.Set(models.EmailHeaderSubscriberUUID, msg.Subscriber.UUID)
-
-			// Attach List-Unsubscribe headers?
-			if m.cfg.UnsubHeader {
-				h.Set("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
-				h.Set("List-Unsubscribe", `<`+msg.unsubURL+`>`)
-			}
-
-			// Attach any custom headers.
-			for _, set := range msg.headers {
-				for hdr, val := range set {
-					h.Add(hdr, val)
-				}
-			}
-
-			if m.cfg.SenderPolicyEnabled && msg.Campaign.ReplyTo != "" && (msg.Campaign.Messenger == "email" || strings.HasPrefix(msg.Campaign.Messenger, "email-")) {
-				replyTo := msg.Campaign.ReplyTo
-				if address, err := mail.ParseAddress(replyTo); err == nil && address.Name != "" {
-					replyTo = address.String()
-				}
-				h.Set("Reply-To", replyTo)
-			}
-			// Set the headers.
-			out.Headers = h
+			out := m.outMessage(&msg)
 
 			// AXM (LST-108): the tenant goes with the message if the switch is on now, at the moment
 			// it is handed to the messenger. This line stays right before Push.
@@ -793,6 +763,51 @@ func (m *Manager) worker() {
 	}
 }
 
+// outMessage is the message a worker hands to the messenger for a campaign message, but for the
+// SES tenant, which is decided at the moment it is handed over. AXM (LST-126): the size check
+// measures the message made here.
+func (m *Manager) outMessage(msg *CampaignMessage) models.Message {
+	out := models.Message{
+		From:        msg.from,
+		To:          []string{msg.to},
+		Subject:     msg.subject,
+		ContentType: msg.Campaign.ContentType,
+		Body:        msg.body,
+		AltBody:     msg.altBody,
+		Subscriber:  msg.Subscriber,
+		Campaign:    msg.Campaign,
+		Attachments: msg.Campaign.Attachments,
+	}
+
+	h := textproto.MIMEHeader{}
+	h.Set(models.EmailHeaderCampaignUUID, msg.Campaign.UUID)
+	h.Set(models.EmailHeaderSubscriberUUID, msg.Subscriber.UUID)
+
+	// Attach List-Unsubscribe headers?
+	if m.cfg.UnsubHeader {
+		h.Set("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
+		h.Set("List-Unsubscribe", `<`+msg.unsubURL+`>`)
+	}
+
+	// Attach any custom headers.
+	for _, set := range msg.headers {
+		for hdr, val := range set {
+			h.Add(hdr, val)
+		}
+	}
+
+	if m.cfg.SenderPolicyEnabled && msg.Campaign.ReplyTo != "" && (msg.Campaign.Messenger == "email" || strings.HasPrefix(msg.Campaign.Messenger, "email-")) {
+		replyTo := msg.Campaign.ReplyTo
+		if address, err := mail.ParseAddress(replyTo); err == nil && address.Name != "" {
+			replyTo = address.String()
+		}
+		h.Set("Reply-To", replyTo)
+	}
+	// Set the headers.
+	out.Headers = h
+	return out
+}
+
 // nextCampaigns discovers campaigns without taking any sent counts. The periodic
 // progress saver, cleanup and Close own those counts, so even a query that commits
 // and then fails while reading rows cannot lose or replay a sent increment.
@@ -804,7 +819,27 @@ func (m *Manager) nextCampaigns() ([]*models.Campaign, error) {
 		ids = append(ids, int64(p.camp.ID))
 	}
 	m.pipesMut.RUnlock()
-	return m.store.NextCampaigns(ids)
+
+	// AXM (LST-126): the size of the mail of each campaign that is due is checked before it is
+	// started, and only the versions that were checked are started.
+	cs, ok := m.store.(CandidateStore)
+	if !ok {
+		return m.store.NextCampaigns(ids)
+	}
+	cands, err := cs.NextCampaignCandidates(ids)
+	if err != nil {
+		return nil, err
+	}
+	versions := make([]string, 0, len(cands))
+	for _, c := range cands {
+		if m.checkCandidate(c) {
+			versions = append(versions, fmt.Sprintf("%d:%s", c.ID, c.AxmRowVersion))
+		}
+	}
+	if len(versions) == 0 {
+		return nil, nil
+	}
+	return cs.NextCampaignsChecked(ids, versions)
 }
 
 // trackLink register a URL and return its UUID to be used in message templates
@@ -897,6 +932,12 @@ func (m *Manager) AttachMedia(c *models.Campaign) error {
 // the byte blobs to the campaign. Inline attachments are skipped as they're
 // loaded earlier by LoadInlineImages().
 func (m *Manager) attachMedia(c *models.Campaign) error {
+	return m.attachMediaWith(c, m.store.GetAttachment)
+}
+
+// attachMediaWith is attachMedia with the function that reads a media file (AXM, LST-126: the
+// size check reads only the sizes).
+func (m *Manager) attachMediaWith(c *models.Campaign, get func(mediaID int) (models.Attachment, error)) error {
 	// Already loaded if any non-inline attachment is present.
 	for _, a := range c.Attachments {
 		if !a.IsInline {
@@ -905,7 +946,7 @@ func (m *Manager) attachMedia(c *models.Campaign) error {
 	}
 
 	for _, mid := range []int64(c.MediaIDs) {
-		a, err := m.store.GetAttachment(int(mid))
+		a, err := get(int(mid))
 		if err != nil {
 			return fmt.Errorf("error fetching attachment %d on campaign %s: %v", mid, c.Name, err)
 		}
@@ -918,12 +959,18 @@ func (m *Manager) attachMedia(c *models.Campaign) error {
 // LoadInlineImages resolves any <img ... data-embed ...> tags in the campaign
 // body and template body one time before CompileTemplate.
 func (m *Manager) LoadInlineImages(c *models.Campaign) error {
+	return m.loadInlineImagesWith(c, m.store.GetInlineAttachmentByFilename)
+}
+
+// loadInlineImagesWith is LoadInlineImages with the function that reads an image (AXM, LST-126:
+// the size check reads only the sizes).
+func (m *Manager) loadInlineImagesWith(c *models.Campaign, get func(filename string) (models.Attachment, string, error)) error {
 	if c.ContentType == models.CampaignContentTypePlain {
 		return nil
 	}
 
 	cidCache := make(map[string]string)
-	body, atts := m.applyInlineImages(c.Body, cidCache)
+	body, atts := m.applyInlineImagesWith(c.Body, cidCache, get)
 	c.Body = body
 
 	// AXM (LST-44): a visual campaign does not use the template (CompileTemplate), so its
@@ -931,7 +978,7 @@ func (m *Manager) LoadInlineImages(c *models.Campaign) error {
 	// campaign without one and attached its unseen images, unlike a test send; the
 	// attachments are visible to templates (.Campaign.Attachments).
 	if c.ContentType != models.CampaignContentTypeVisual {
-		tplBody, tplAtts := m.applyInlineImages(c.TemplateBody, cidCache)
+		tplBody, tplAtts := m.applyInlineImagesWith(c.TemplateBody, cidCache, get)
 		c.TemplateBody = tplBody
 		atts = append(atts, tplAtts...)
 	}
@@ -948,6 +995,10 @@ func (m *Manager) ApplyInlineImages(body string) (string, []models.Attachment) {
 }
 
 func (m *Manager) applyInlineImages(body string, cache map[string]string) (string, []models.Attachment) {
+	return m.applyInlineImagesWith(body, cache, m.store.GetInlineAttachmentByFilename)
+}
+
+func (m *Manager) applyInlineImagesWith(body string, cache map[string]string, get func(filename string) (models.Attachment, string, error)) (string, []models.Attachment) {
 	if !strings.Contains(body, attribInlineEmbed) {
 		return body, nil
 	}
@@ -966,7 +1017,7 @@ func (m *Manager) applyInlineImages(body string, cache map[string]string) (strin
 
 		cid, ok := cache[src]
 		if !ok {
-			if a, c, err := m.store.GetInlineAttachmentByFilename(fname); err == nil {
+			if a, c, err := get(fname); err == nil {
 				atts = append(atts, a)
 				cid = c
 			} else {

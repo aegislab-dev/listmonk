@@ -67,7 +67,28 @@ func (a *App) CheckCampaignTracking(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return err
 	}
+	camp, err := a.checkedCampaign(c, id, req)
+	if err != nil {
+		return err
+	}
 
+	rep, err := a.manager.CheckTracking(&camp, dummySubscriber)
+	if err != nil {
+		key := "templates.errorRendering"
+		var checkErr *manager.TrackingCheckError
+		if errors.As(err, &checkErr) && checkErr.Compile {
+			key = "templates.errorCompiling"
+		}
+		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts(key, "error", err.Error()))
+	}
+
+	return c.JSON(http.StatusOK, okResp{rep})
+}
+
+// checkedCampaign is the campaign as the send (or, in mode "test", the test send) will read it,
+// with the unsaved editor state of req applied. The tracking check and the size check of the
+// editor (LST-126) check this campaign.
+func (a *App) checkedCampaign(c echo.Context, id int, req trackingCheckReq) (models.Campaign, error) {
 	contentType := ""
 	if req.ContentType != nil {
 		contentType = *req.ContentType
@@ -75,7 +96,7 @@ func (a *App) CheckCampaignTracking(c echo.Context) error {
 		case models.CampaignContentTypeRichtext, models.CampaignContentTypeHTML, models.CampaignContentTypeMarkdown,
 			models.CampaignContentTypePlain, models.CampaignContentTypeVisual:
 		default:
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "content_type"))
+			return models.Campaign{}, echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "content_type"))
 		}
 	}
 
@@ -96,7 +117,7 @@ func (a *App) CheckCampaignTracking(c echo.Context) error {
 		camp, err = a.core.GetCampaignForSendCheck(id, tplID)
 	}
 	if err != nil {
-		return err
+		return models.Campaign{}, err
 	}
 
 	// The query above read the body of the requested template; the campaign that the
@@ -123,7 +144,7 @@ func (a *App) CheckCampaignTracking(c echo.Context) error {
 		camp.Subject = *req.Subject
 	}
 	if err := a.trackingSender(c, &camp, req); err != nil {
-		return err
+		return models.Campaign{}, err
 	}
 	if req.AltBody != nil {
 		camp.AltBody = null.StringFrom(*req.AltBody)
@@ -137,7 +158,7 @@ func (a *App) CheckCampaignTracking(c echo.Context) error {
 		// the check sees the headers that will really be sent.
 		camp.Headers = nil
 		if err := json.Unmarshal(req.Headers, &camp.Headers); err != nil {
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "headers"))
+			return models.Campaign{}, echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "headers"))
 		}
 	}
 	if req.Tags != nil {
@@ -165,7 +186,7 @@ func (a *App) CheckCampaignTracking(c echo.Context) error {
 		}{{req.ArchiveSlug, &camp.ArchiveSlug}, {req.ArchiveTemplateID, &camp.ArchiveTemplateID}, {req.BodySource, &camp.BodySource}} {
 			if len(f.raw) > 0 {
 				if err := json.Unmarshal(f.raw, f.to); err != nil {
-					return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "archive"))
+					return models.Campaign{}, echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "archive"))
 				}
 			}
 		}
@@ -179,21 +200,10 @@ func (a *App) CheckCampaignTracking(c echo.Context) error {
 	// after the status change. Render it that way here too.
 	if req.Mode != "test" {
 		if err := a.trackingSendState(c, &camp, req); err != nil {
-			return err
+			return models.Campaign{}, err
 		}
 	}
-
-	rep, err := a.manager.CheckTracking(&camp, dummySubscriber)
-	if err != nil {
-		key := "templates.errorRendering"
-		var checkErr *manager.TrackingCheckError
-		if errors.As(err, &checkErr) && checkErr.Compile {
-			key = "templates.errorCompiling"
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts(key, "error", err.Error()))
-	}
-
-	return c.JSON(http.StatusOK, okResp{rep})
+	return camp, nil
 }
 
 // trackingSendState sets what a real send of the campaign will see and a test send does

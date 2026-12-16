@@ -434,6 +434,13 @@ func (c *Core) updateCampaignSave(ctx context.Context, id int, o models.Campaign
 			return models.Campaign{}, err
 		}
 	}
+	// AXM (LST-126): a scheduled campaign that keeps its schedule goes out without another check:
+	// the size of the mail it saves is judged now, and a save over the limit is refused whole.
+	if before.Status == models.CampaignStatusScheduled && o.SendAt.Valid {
+		if err := c.confirmSize(ctx, tx, id, sizeCheckFrom(ctx), false); err != nil {
+			return models.Campaign{}, err
+		}
+	}
 
 	// Read the response while the row is still locked. The editor uses this version
 	// to tell whether the preflight belongs to its save or to a later edit.

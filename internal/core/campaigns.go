@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"time"
@@ -290,6 +291,15 @@ func (c *Core) UpdateCampaignStatus(id int, status string, from string, seenAt s
 // change starts or schedules the campaign it records the user's team and the SES tenant that goes
 // with it, in the same transaction. With starterID 0 (the server itself) nothing is recorded.
 func (c *Core) UpdateCampaignStatusBy(id int, status string, from string, seenAt string, pastShown bool, starterID int) (models.Campaign, error) {
+	return c.UpdateCampaignStatusSized(id, status, from, seenAt, pastShown, starterID, nil)
+}
+
+// UpdateCampaignStatusSized is UpdateCampaignStatusBy with the size check of the campaign's mail
+// (AXM, LST-126), made before the lock. It is applied after the checks that come first (409 for a
+// campaign changed since the confirmation, the status rules, 412 for a send time not shown, the
+// recipients): a campaign over the limit is refused with the check's reason (400), and one that
+// changed since the check as changed (409).
+func (c *Core) UpdateCampaignStatusSized(id int, status string, from string, seenAt string, pastShown bool, starterID int, size *SizeCheck) (models.Campaign, error) {
 	// AXM (LST-48): the campaign is locked and compared with what the confirmation showed
 	// before anything else is judged, so a campaign changed in the meantime is a 409 and not
 	// whatever its new state would be refused with. Everything until the commit reads on the
@@ -352,6 +362,11 @@ func (c *Core) UpdateCampaignStatusBy(id int, status string, from string, seenAt
 	}
 	if err := c.checkStatusAudience(tx, cm, status); err != nil {
 		return models.Campaign{}, err
+	}
+	if status == models.CampaignStatusRunning || status == models.CampaignStatusScheduled {
+		if err := c.confirmSize(context.Background(), tx, id, size, true); err != nil {
+			return models.Campaign{}, err
+		}
 	}
 
 	// AXM (LST-108): the team and the tenant that the mail goes out with are settled here, under the

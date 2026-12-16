@@ -70,8 +70,41 @@ func newManagerStore(q *models.Queries, c *core.Core, m media.Store, db *sqlx.DB
 // campaigns that are also being processed. Progress saves own sent counts;
 // discovery must not update them, as Select can fail after the SQL commits.
 func (s *store) NextCampaigns(currentIDs []int64) ([]*models.Campaign, error) {
+	return s.NextCampaignsChecked(currentIDs, nil)
+}
+
+// NextCampaignCandidates reads the campaigns NextCampaigns would pick up, without changing them,
+// for the sender to check the size of their mail first (AXM, LST-126).
+func (s *store) NextCampaignCandidates(currentIDs []int64) ([]*models.Campaign, error) {
 	var out []*models.Campaign
-	err := s.queries.NextCampaigns.Select(&out, pq.Int64Array(currentIDs))
+	if err := s.queries.AxmNextCampaignCandidates.Select(&out, pq.Int64Array(currentIDs)); err != nil {
+		return nil, err
+	}
+	if len(out) > 0 {
+		ids := make([]int, len(out))
+		for i, c := range out {
+			ids[i] = c.ID
+		}
+		tenants, err := s.core.NextSESTenants(ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range out {
+			c.AxmSESTenant = tenants[c.ID]
+		}
+	}
+	return out, nil
+}
+
+// NextCampaignsChecked is NextCampaigns for only the given versions ("<id>:<xmin>") of the
+// campaigns, the ones whose size the sender checked (nil: all, as before LST-126).
+func (s *store) NextCampaignsChecked(currentIDs []int64, versions []string) ([]*models.Campaign, error) {
+	var out []*models.Campaign
+	var vs any
+	if versions != nil {
+		vs = pq.StringArray(versions)
+	}
+	err := s.queries.NextCampaigns.Select(&out, pq.Int64Array(currentIDs), vs)
 	if err != nil {
 		return out, err
 	}
@@ -325,6 +358,89 @@ func (s *store) GetInlineAttachmentByFilename(filename string) (models.Attachmen
 		Header:   manager.MakeInlineAttachmentHeader(m.Filename, "", m.ContentType, cid),
 		IsInline: true,
 	}, cid, nil
+}
+
+// AttachmentSize is GetAttachment with the size of the file and without its content (AXM,
+// LST-126). The size of a media file is read once: a media row's file never changes.
+func (s *store) AttachmentSize(mediaID int) (models.Attachment, error) {
+	m, err := s.core.GetMedia(mediaID, "", "", s.media)
+	if err != nil {
+		return models.Attachment{}, err
+	}
+	n, err := s.mediaSize(m)
+	if err != nil {
+		return models.Attachment{}, err
+	}
+	return models.Attachment{
+		Name:   m.Filename,
+		Size:   n,
+		Header: manager.MakeAttachmentHeader(m.Filename, "base64", m.ContentType),
+	}, nil
+}
+
+// InlineAttachmentSize is GetInlineAttachmentByFilename with the size and without the content.
+func (s *store) InlineAttachmentSize(filename string) (models.Attachment, string, error) {
+	m, err := s.core.GetMedia(0, "", filename, s.media)
+	if err != nil {
+		return models.Attachment{}, "", err
+	}
+	n, err := s.mediaSize(m)
+	if err != nil {
+		return models.Attachment{}, "", err
+	}
+	cid := manager.MakeContentID(m.Filename)
+	return models.Attachment{
+		Name:     m.Filename,
+		Size:     n,
+		Header:   manager.MakeInlineAttachmentHeader(m.Filename, "", m.ContentType, cid),
+		IsInline: true,
+	}, cid, nil
+}
+
+// mediaSize is the size of a media file. The store has no way to ask for it, so the file is read
+// once and its size kept by the media's UUID.
+func (s *store) mediaSize(m media.Media) (int64, error) {
+	if v, ok := mediaSizes.Load(m.UUID); ok {
+		return v.(int64), nil
+	}
+	b, err := s.media.GetBlob(m.URL)
+	if err != nil {
+		return 0, err
+	}
+	n := int64(len(b))
+	mediaSizes.Store(m.UUID, n)
+	return n, nil
+}
+
+// mediaSizes holds the sizes of the media files read so far (UUID: size).
+var mediaSizes sync.Map
+
+// SizeSample is the example subscriber of the size checks: the one of the pre-send checks.
+func (s *store) SizeSample(*models.Campaign) (models.Subscriber, bool) {
+	return dummySubscriber, true
+}
+
+// BlockCampaignForSize sets a campaign back for the size of its mail and records why, as the
+// system, in one statement (AXM, LST-126). When the record cannot be written the campaign is set
+// back all the same.
+func (s *store) BlockCampaignForSize(b manager.MessageSizeBlock) (bool, error) {
+	action := auditCampaignPause
+	if b.Status == models.CampaignStatusDraft {
+		action = auditCampaignUnschedule
+	}
+	var changed bool
+	err := s.queries.AxmSizeBlock.Get(&changed, b.CampaignID, b.Status, pq.StringArray(b.From), b.Version,
+		action, cutName(scrubAuditText(b.Name)), b.Phase, b.BlockedAt, b.Estimated, b.Limit)
+	if err == nil {
+		return changed, nil
+	}
+	lo.Printf("error recording the size block of campaign %d, setting its status without the record: %v", b.CampaignID, err)
+	res, err2 := s.queries.AxmSizeBlockStatus.Exec(b.CampaignID, b.Status, pq.StringArray(b.From), b.Version)
+	if err2 != nil {
+		return false, errors.Join(err, err2)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // CreateLink registers a URL with a UUID for tracking clicks and returns the UUID.

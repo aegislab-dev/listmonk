@@ -63,6 +63,13 @@ func (m *Manager) RenderedEnvelope(c *models.Campaign, sub models.Subscriber, st
 	}
 	// The body cannot be rendered for this subscriber: the subject and each header apart, so
 	// that one that does not need the body is still shown.
+	return envelopeParts(msg), nil
+}
+
+// envelopeParts renders the subject and each custom header of msg on its own, for a message whose
+// whole render failed: a part that cannot be rendered is as written (Unrendered). It leaves the
+// rendered subject in msg, as render does for the headers that read it.
+func envelopeParts(msg *CampaignMessage) Envelope {
 	msg.subject = msg.Campaign.Subject
 	out := Envelope{Subject: msg.Campaign.Subject, Headers: msg.Campaign.Headers}
 	var b bytes.Buffer
@@ -92,7 +99,7 @@ func (m *Manager) RenderedEnvelope(c *models.Campaign, sub models.Subscriber, st
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // checkRender compiles a copy of the campaign, with tracking functions that touch nothing,
@@ -114,6 +121,23 @@ func (m *Manager) checkRender(c *models.Campaign, sub models.Subscriber, status 
 // clock, when not nil, is the time the Date and now template functions give.
 // attach: load the inline images and the media, as a real send does before it renders.
 func (m *Manager) prepareCheck(c *models.Campaign, sub models.Subscriber, status string, clock *time.Time, attach bool) (*CampaignMessage, error) {
+	var ld *loader
+	if attach {
+		ld = &loader{media: m.store.GetAttachment, inline: m.store.GetInlineAttachmentByFilename}
+	}
+	return m.prepareWith(c, sub, status, clock, ld, false)
+}
+
+// loader reads the media files and the inline images of a check.
+type loader struct {
+	media  func(mediaID int) (models.Attachment, error)
+	inline func(filename string) (models.Attachment, string, error)
+}
+
+// prepareWith is prepareCheck with the loader of the files (nil: none are loaded). sized: the
+// tracking functions write the URLs the send writes (a link's URL with a stand-in for its ID,
+// the view pixel), so that the message has the size of the mail that goes out (AXM, LST-126).
+func (m *Manager) prepareWith(c *models.Campaign, sub models.Subscriber, status string, clock *time.Time, ld *loader, sized bool) (*CampaignMessage, error) {
 	// Compile on a copy, with the tracking functions that do not touch the database.
 	// The campaign's own UUID: a subject, header or body can print it. The tracking functions
 	// below do not use it to register anything.
@@ -124,14 +148,20 @@ func (m *Manager) prepareCheck(c *models.Campaign, sub models.Subscriber, status
 	// The attachments as a real send fills them before rendering (newPipe: inline images,
 	// then the media), as LST-44's CheckTracking: templates can read them.
 	camp.Attachments = append([]models.Attachment(nil), c.Attachments...)
-	if attach {
-		if err := m.LoadInlineImages(&camp); err != nil {
+	if ld != nil {
+		if err := m.loadInlineImagesWith(&camp, ld.inline); err != nil {
 			return nil, err
 		}
 	}
 	funcs := m.TemplateFuncs(&camp)
 	funcs["TrackLink"] = func(u string, _ *CampaignMessage) string { return u }
 	funcs["TrackView"] = func(_ *CampaignMessage) template.HTML { return "" }
+	if sized {
+		funcs["TrackLink"] = func(u string, msg *CampaignMessage) string {
+			return m.sizeTrackLink(strings.ReplaceAll(u, "&amp;", "&"), msg.Campaign.UUID, m.trackingSubscriber(msg))
+		}
+		funcs["TrackView"] = m.trackMessageView
+	}
 	if clock != nil {
 		at := *clock
 		funcs["Date"] = func(layout string) string {
@@ -147,8 +177,8 @@ func (m *Manager) prepareCheck(c *models.Campaign, sub models.Subscriber, status
 	if err := camp.CompileTemplate(funcs); err != nil {
 		return nil, err
 	}
-	if attach {
-		if err := m.attachMedia(&camp); err != nil {
+	if ld != nil {
+		if err := m.attachMediaWith(&camp, ld.media); err != nil {
 			return nil, err
 		}
 	}

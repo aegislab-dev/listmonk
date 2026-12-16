@@ -86,3 +86,56 @@ d AS (
     RETURNING 1
 )
 SELECT (SELECT COUNT(*) FROM due) AS selected, (SELECT COUNT(*) FROM d) AS deleted;
+
+-- name: axm-next-campaign-candidates
+-- AXM (LST-126): the campaigns next-campaigns would pick up ($1: the ones being sent), read
+-- without changing anything, with the template body the sender uses and their media, so that the
+-- size of their mail is checked before they start. axm_row_version is the version that was read:
+-- next-campaigns then starts only that version.
+SELECT campaigns.*, campaigns.xmin::TEXT AS axm_row_version,
+    COALESCE(templates.body, (SELECT body FROM templates WHERE is_default = true LIMIT 1), '') AS template_body,
+    (SELECT ARRAY_AGG(cm.media_id)::INT[] FROM campaign_media cm
+        WHERE cm.campaign_id = campaigns.id AND cm.media_id IS NOT NULL) AS media_id
+FROM campaigns
+LEFT JOIN templates ON (templates.id = campaigns.template_id)
+WHERE (campaigns.status = 'running' OR (campaigns.status = 'scheduled' AND NOW() >= campaigns.send_at))
+    AND NOT(campaigns.id = ANY($1::INT[]))
+    AND ('발송:cairn' = ANY(campaigns.tags)) IS NOT TRUE
+ORDER BY campaigns.id;
+
+-- name: axm-size-block
+-- AXM (LST-126): the sender stops campaign $1, whose mail is over the size limit. In one statement
+-- the campaign goes to $2 (draft: it never started, and its start time is cleared; paused) if it is
+-- still in one of the statuses $3 and, with $4 not empty, at the row version $4 that was checked;
+-- and one system audit row ($5: campaign.unschedule or campaign.pause, $6 the name as the audit
+-- log keeps it) records why: the campaign's UUID, the phase $7, when ($8), the size $9 and the
+-- limit $10. Nothing about a recipient, a file or the content. A campaign that was cancelled,
+-- paused or changed meanwhile is left as it is and nothing is recorded (false).
+WITH c AS (
+    SELECT id FROM campaigns
+    WHERE id = $1 AND status::TEXT = ANY($3::TEXT[]) AND ($4::TEXT = '' OR xmin::TEXT = $4)
+    FOR NO KEY UPDATE
+),
+u AS (
+    UPDATE campaigns ca SET status = $2::campaign_status,
+        started_at = CASE WHEN $2::TEXT = 'draft' THEN NULL ELSE ca.started_at END,
+        updated_at = NOW()
+    FROM c WHERE ca.id = c.id
+    RETURNING ca.id, ca.uuid
+),
+a AS (
+    INSERT INTO axm_audit_log (user_id, username, user_name, user_type, action, target_type, target_id, target_name, count, detail)
+    SELECT NULL, 'system', 'system', 'system', $5, 'campaign', u.id, $6, NULL,
+        JSONB_BUILD_OBJECT('uuid', u.uuid::TEXT, 'reason', 'message_size_exceeded', 'phase', $7::TEXT,
+            'blocked_at', $8::TIMESTAMPTZ, 'estimated_bytes', $9::BIGINT, 'limit_bytes', $10::BIGINT)
+    FROM u
+)
+SELECT EXISTS (SELECT 1 FROM u);
+
+-- name: axm-size-block-status
+-- AXM (LST-126): axm-size-block without its audit row, for when that row cannot be written: the
+-- campaign is stopped all the same.
+UPDATE campaigns SET status = $2::campaign_status,
+    started_at = CASE WHEN $2::TEXT = 'draft' THEN NULL ELSE started_at END,
+    updated_at = NOW()
+WHERE id = $1 AND status::TEXT = ANY($3::TEXT[]) AND ($4::TEXT = '' OR xmin::TEXT = $4);

@@ -62,6 +62,7 @@ type Queries struct {
 	AxmScheduledSenders         *sqlx.Stmt `query:"axm-scheduled-senders"`
 	AxmPreflightSample          *sqlx.Stmt `query:"axm-preflight-sample"`
 	AxmCampaignForSendCheck     *sqlx.Stmt `query:"axm-campaign-for-send-check"`
+	AxmLastSizeBlock            *sqlx.Stmt `query:"axm-last-size-block"`
 
 	AxmDrawLock                    *sqlx.Stmt `query:"axm-draw-lock"`
 	AxmDrawSource                  *sqlx.Stmt `query:"axm-draw-source"`
@@ -158,6 +159,9 @@ type Queries struct {
 	AxmGetCampaignSentIDs          *sqlx.Stmt `query:"axm-get-campaign-sent-ids"`
 	AxmDeleteCampaignSends         *sqlx.Stmt `query:"axm-delete-campaign-sends"`
 	AxmSenderCampaignStatus        *sqlx.Stmt `query:"axm-sender-campaign-status"`
+	AxmNextCampaignCandidates      *sqlx.Stmt `query:"axm-next-campaign-candidates"`
+	AxmSizeBlock                   *sqlx.Stmt `query:"axm-size-block"`
+	AxmSizeBlockStatus             *sqlx.Stmt `query:"axm-size-block-status"`
 
 	AxmInsertAudit *sqlx.Stmt `query:"axm-insert-audit"`
 	AxmAuditUsers  *sqlx.Stmt `query:"axm-audit-users"`

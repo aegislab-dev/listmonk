@@ -85,8 +85,33 @@ func (a *App) SendTxMessage(c echo.Context) error {
 		isEmails = false
 	}
 
+	// AXM (LST-126): every message of the request is rendered and its size checked before any is
+	// sent: one over the limit refuses the request and nothing goes out. Each recipient's message is
+	// rendered from the request as it came (Render writes its results into the message). The
+	// attachments are the same for every message and kept once.
+	var atts []models.Attachment
+	for _, a := range m.Attachments {
+		atts = append(atts, models.Attachment{Name: a.Name, Header: a.Header, Content: a.Content, IsInline: a.IsInline})
+	}
+	atts = append(atts, tpl.Attachments...)
+	var (
+		ready []models.Message
+		spool *txSpool
+	)
+	if num > 1 && len(atts) > 0 {
+		var err error
+		if spool, err = newTxSpool(); err != nil {
+			a.log.Printf("error creating the spool of a transactional request: %v", err)
+			return echo.NewHTTPError(http.StatusInternalServerError, a.i18n.T("globals.messages.internalError"))
+		}
+		defer spool.close()
+	}
+	orig := m
+
 	notFound := []string{}
 	for n := range num {
+		m := orig
+		m.Data = cloneTxData(orig.Data)
 		var sub models.Subscriber
 
 		if m.SubscriberMode == models.TxSubModeExternal {
@@ -144,15 +169,7 @@ func (a *App) SendTxMessage(c echo.Context) error {
 		msg.Messenger = m.Messenger
 		msg.Body = m.Body
 		msg.AltBody = []byte(m.AltBody)
-		for _, a := range m.Attachments {
-			msg.Attachments = append(msg.Attachments, models.Attachment{
-				Name:     a.Name,
-				Header:   a.Header,
-				Content:  a.Content,
-				IsInline: a.IsInline,
-			})
-		}
-		msg.Attachments = append(msg.Attachments, tpl.Attachments...)
+		msg.Attachments = atts
 
 		// Optional headers.
 		if len(m.Headers) != 0 {
@@ -164,8 +181,38 @@ func (a *App) SendTxMessage(c echo.Context) error {
 			}
 		}
 
+		size, err := a.manager.SizeMessage(msg)
+		if err != nil {
+			a.log.Printf("error measuring message (%s): %v", msg.Subject, err)
+			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("campaigns.size.failed", "error", err.Error()))
+		}
+		if size.Exceeded {
+			return a.sizeRefusal(size)
+		}
+		if spool != nil {
+			if err := spool.add(msg); err != nil {
+				a.log.Printf("error writing the spool of a transactional request: %v", err)
+				return echo.NewHTTPError(http.StatusInternalServerError, a.i18n.T("globals.messages.internalError"))
+			}
+			continue
+		}
+		ready = append(ready, msg)
+	}
+
+	push := func(msg models.Message) error {
 		if err := a.manager.PushMessage(msg); err != nil {
 			a.log.Printf("error sending message (%s): %v", msg.Subject, err)
+			return err
+		}
+		return nil
+	}
+	if spool != nil {
+		if err := spool.each(atts, push); err != nil {
+			return err
+		}
+	}
+	for _, msg := range ready {
+		if err := push(msg); err != nil {
 			return err
 		}
 	}
@@ -175,6 +222,19 @@ func (a *App) SendTxMessage(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, okResp{true})
+}
+
+// cloneTxData copies the data of a transactional request one level deep, for the message of one
+// recipient (Render writes into it: numbers printed as digits).
+func cloneTxData(d map[string]any) map[string]any {
+	if d == nil {
+		return nil
+	}
+	out := make(map[string]any, len(d))
+	for k, v := range d {
+		out[k] = v
+	}
+	return out
 }
 
 // validateTxMessage validates the tx message fields.

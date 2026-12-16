@@ -40,6 +40,10 @@ type Attachment struct {
 	Header  textproto.MIMEHeader
 	Content []byte
 
+	// Size is the length of the file when Content was not read: a size check (AXM, LST-126)
+	// reads the size of the media without its content.
+	Size int64
+
 	// IsInline marks the attachment as an inline (CID) part
 	// to be wrapped in multipart/related.
 	IsInline bool

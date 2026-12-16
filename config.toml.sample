@@ -5,6 +5,13 @@
 # port, use port 80 (this will require running with elevated permissions).
 address = "localhost:9000"
 
+# The largest e-mail a campaign, a test send or a transactional send may be, in
+# bytes as the SMTP server gets it (attachments base64 encoded, headers and body
+# included). A larger one is refused before it is sent. Not set: 38000000 (the
+# SES limit of 40 MB less 5%). Read when the app starts. Also settable with the
+# environment variable LISTMONK_app__axm_max_message_bytes.
+# axm_max_message_bytes = 38000000
+
 # Database.
 [db]
 host = "localhost"

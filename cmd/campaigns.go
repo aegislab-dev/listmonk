@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/knadh/listmonk/internal/auth"
+	"github.com/knadh/listmonk/internal/core"
+	"github.com/knadh/listmonk/internal/manager"
 	"github.com/knadh/listmonk/internal/notifs"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v4"
@@ -154,7 +156,13 @@ func (a *App) GetCampaign(c echo.Context) error {
 	if err := a.campaignReplyVerified(&out); err != nil {
 		return err
 	}
-	return c.JSON(http.StatusOK, okResp{out})
+	// AXM (LST-126): the last time the sender stopped the campaign for the size of its mail, with
+	// the size and the limit of that moment (null when there is none). The permission above is the
+	// one that reads it.
+	return c.JSON(http.StatusOK, okResp{struct {
+		models.Campaign
+		LastSizeBlock *sizeBlockView `json:"last_size_block"`
+	}{out, a.lastSizeBlock(id, out.UUID)}})
 }
 
 // PreviewCampaign renders the HTML preview of a campaign body.
@@ -471,18 +479,26 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 			return err
 		}
 	}
+	// AXM (LST-126): a scheduled campaign that keeps its schedule is saved only with a mail under the
+	// size limit (the core applies the check under the campaign's lock).
+	ctx := c.Request().Context()
+	if cm.Status == models.CampaignStatusScheduled && o.SendAt.Valid {
+		if sc := a.saveSizeCheck(id, o.Campaign, o.MediaIDs); sc != nil {
+			ctx = core.WithSizeCheck(ctx, sc)
+		}
+	}
 	var out models.Campaign
 	if o.RecentRule != nil {
 		// The status read above is not the update's serialization point. If another editor has
 		// locked and scheduled this campaign meanwhile, the core rechecks that live status under
 		// the row lock and saves the rule with the schedule check in the same transaction.
-		out, err = a.core.UpdateCampaignWithRecentRule(c.Request().Context(), id, o.Campaign, o.ListIDs, o.MediaIDs,
+		out, err = a.core.UpdateCampaignWithRecentRule(ctx, id, o.Campaign, o.ListIDs, o.MediaIDs,
 			*o.RecentRule, user.ID, a.scheduledSaveCheck, tagsIn)
 	} else if cm.Status == models.CampaignStatusScheduled {
 		// AXM (LST-67): a scheduled campaign goes out at its time with nothing between, so what
 		// it would reach is judged again when it is saved, and a save that leaves nobody to send
 		// to is refused (the schedule stays as it was).
-		out, err = a.core.UpdateScheduledCampaignBy(c.Request().Context(), id, o.Campaign, o.ListIDs, o.MediaIDs, user.ID, a.scheduledSaveCheck, tagsIn)
+		out, err = a.core.UpdateScheduledCampaignBy(ctx, id, o.Campaign, o.ListIDs, o.MediaIDs, user.ID, a.scheduledSaveCheck, tagsIn)
 	} else {
 		// AXM (LST-71): a draft or paused campaign is saved under the campaign row lock, for the
 		// status it was read with. Another request may have scheduled it, or the sender started it,
@@ -576,8 +592,14 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 			}
 		}
 	}
+	// AXM (LST-126): the size of the mail, checked before the campaign is locked; the change applies
+	// the verdict under the lock, after its other checks.
+	var size *core.SizeCheck
+	if starting {
+		size = a.statusSizeCheck(id, from)
+	}
 	// Update the campaign status in the DB.
-	out, err := a.core.UpdateCampaignStatusBy(id, req.Status, from, req.UpdatedAt, req.SendAtPassed, auth.GetUser(c).ID)
+	out, err := a.core.UpdateCampaignStatusSized(id, req.Status, from, req.UpdatedAt, req.SendAtPassed, auth.GetUser(c).ID, size)
 	if err != nil {
 		return err
 	}
@@ -831,8 +853,11 @@ func (a *App) TestCampaign(c echo.Context) error {
 		}
 	}
 
-	// Send the test messages.
-	for i, r := range recips {
+	// AXM (LST-126): every message of the request is rendered and its size checked before any goes
+	// out. One over the limit refuses the whole request: nothing is sent, nothing counts towards the
+	// limit of test sends and nothing is on the audit log.
+	msgs := make([]manager.CampaignMessage, 0, len(recips))
+	for _, r := range recips {
 		sub := r.Sub
 
 		// AXM (LST-41): a sample subscriber's message carries the dummy campaign UUID.
@@ -840,7 +865,26 @@ func (a *App) TestCampaign(c echo.Context) error {
 		if sub.UUID == dummyUUID {
 			msgCamp = sampleCampaign(camp)
 		}
-		if err := a.sendTestMessage(sub, msgCamp); err != nil {
+		msg, err := a.prepareTestMessage(sub, msgCamp)
+		if err == nil {
+			var size manager.MessageSize
+			if size, err = a.manager.MessageSizeOf(msg); err == nil && size.Exceeded {
+				a.testLimiter.giveBack(auth.GetUser(c).ID, slot, len(recips))
+				return a.sizeRefusal(size)
+			}
+		}
+		if err != nil {
+			a.log.Printf("error sending test message: %v", err)
+			a.testLimiter.giveBack(auth.GetUser(c).ID, slot, len(recips))
+			return echo.NewHTTPError(http.StatusInternalServerError,
+				a.i18n.Ts("campaigns.errorSendTest", "error", err.Error()))
+		}
+		msgs = append(msgs, msg)
+	}
+
+	// Send the test messages.
+	for i, msg := range msgs {
+		if err := a.manager.PushCampaignMessage(msg); err != nil {
 			a.log.Printf("error sending test message: %v", err)
 			// AXM (LST-41): the messages that did go out are on the audit log, and the
 			// ones that did not do not count towards the limit.
@@ -907,14 +951,24 @@ func (a *App) GetCampaignViewAnalytics(c echo.Context) error {
 
 // sendTestMessage takes a campaign and a subscriber and sends out a sample campaign message.
 func (a *App) sendTestMessage(sub models.Subscriber, camp *models.Campaign) error {
+	msg, err := a.prepareTestMessage(sub, camp)
+	if err != nil {
+		return err
+	}
+	return a.manager.PushCampaignMessage(msg)
+}
+
+// prepareTestMessage renders the sample campaign message of a test send to sub, without sending
+// it (AXM, LST-126: the size of every message of a request is checked before any is sent).
+func (a *App) prepareTestMessage(sub models.Subscriber, camp *models.Campaign) (manager.CampaignMessage, error) {
 	if err := a.manager.LoadInlineImages(camp); err != nil {
 		a.log.Printf("error loading inline images: %v", err)
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return manager.CampaignMessage{}, echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 
 	if err := camp.CompileTemplate(a.manager.TemplateFuncs(camp)); err != nil {
 		a.log.Printf("error compiling template: %v", err)
-		return echo.NewHTTPError(http.StatusInternalServerError,
+		return manager.CampaignMessage{}, echo.NewHTTPError(http.StatusInternalServerError,
 			a.i18n.Ts("templates.errorCompiling", "error", err.Error()))
 	}
 
@@ -922,21 +976,21 @@ func (a *App) sendTestMessage(sub models.Subscriber, camp *models.Campaign) erro
 	// the first test message renders without them and the next ones with them.
 	if err := a.manager.AttachMedia(camp); err != nil {
 		a.log.Printf("error attaching media: %v", err)
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return manager.CampaignMessage{}, echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 
 	// Create a sample campaign message.
 	msg, err := a.manager.NewCampaignMessage(camp, sub)
 	if err != nil {
 		a.log.Printf("error rendering message: %v", err)
-		return echo.NewHTTPError(http.StatusNotFound, a.i18n.Ts("templates.errorRendering", "error", err.Error()))
+		return manager.CampaignMessage{}, echo.NewHTTPError(http.StatusNotFound, a.i18n.Ts("templates.errorRendering", "error", err.Error()))
 	}
 	// AXM (LST-41): the "view in browser" link of a sample subscriber's message.
 	if sub.UUID == dummyUUID && camp.UUID == dummyUUID {
 		a.sampleBrowserLink(&msg, camp.ContentType == models.CampaignContentTypePlain)
 	}
 
-	return a.manager.PushCampaignMessage(msg)
+	return msg, nil
 }
 
 // checkFromAllowed checks a trimmed, non-empty-or-default From value against
