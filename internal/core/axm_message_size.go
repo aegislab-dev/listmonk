@@ -88,16 +88,19 @@ func (c *Core) confirmSize(ctx context.Context, tx *sqlx.Tx, id int, sc *SizeChe
 		return sc.Err
 	}
 	// A save: the files and the tags as written now, under the lock.
+	// Read as the sender reads them (next-campaigns, axm-campaign-for-send-check): no file and no
+	// tag are nil (NULL), not empty, and a template may tell the two apart.
 	var saved struct {
 		Media pq.Int64Array  `db:"media"`
 		Tags  pq.StringArray `db:"tags"`
 	}
 	if err := tx.GetContext(ctx, &saved, `SELECT
-		COALESCE((SELECT ARRAY_AGG(media_id ORDER BY media_id) FROM campaign_media WHERE campaign_id = $1 AND media_id IS NOT NULL), '{}') AS media,
-		COALESCE(tags, '{}') AS tags FROM campaigns WHERE id = $1`, id); err != nil {
+		(SELECT ARRAY_AGG(media_id ORDER BY media_id) FROM campaign_media WHERE campaign_id = $1 AND media_id IS NOT NULL) AS media,
+		tags FROM campaigns WHERE id = $1`, id); err != nil {
 		return err
 	}
-	if slices.Equal([]int64(saved.Media), sortedMedia(sc.Media)) && slices.Equal([]string(saved.Tags), nonNil(sc.Tags)) {
+	if sameNil(saved.Media, sc.Media) && slices.Equal([]int64(saved.Media), sortedMedia(sc.Media)) &&
+		sameNil(saved.Tags, sc.Tags) && slices.Equal([]string(saved.Tags), []string(sc.Tags)) {
 		return sc.Err
 	}
 	if sc.Recheck == nil {
@@ -107,30 +110,40 @@ func (c *Core) confirmSize(ctx context.Context, tx *sqlx.Tx, id int, sc *SizeChe
 }
 
 func sortedMedia(ids []int64) []int64 {
+	if ids == nil {
+		return nil
+	}
 	out := append([]int64{}, ids...)
 	slices.Sort(out)
 	return out
 }
 
-func nonNil(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
-}
+// sameNil tells whether a and b are both nil or both not nil.
+func sameNil[S ~[]E, T ~[]F, E, F any](a S, b T) bool { return (a == nil) == (b == nil) }
 
 // SavedMediaIDs is the files a save that sets mediaIDs stores (update-campaign): each once, only
 // those that exist. A size check of the save counts these.
+// None is nil, as the sender reads a campaign with no file (ARRAY_AGG of no row is NULL).
 func (c *Core) SavedMediaIDs(mediaIDs []int) (pq.Int64Array, error) {
-	out := pq.Int64Array{}
+	var out pq.Int64Array
 	if err := c.db.Select(&out, `SELECT id FROM media WHERE id = ANY($1::INT[]) ORDER BY id`, pq.Array(mediaIDs)); err != nil {
 		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, nil
 	}
 	return out, nil
 }
 
-// SavedTags is the tags a save that sets tags stores.
-func SavedTags(tags []string) []string { return normalizeTags(tags) }
+// SavedTags is the tags a save that sets tags stores. None is nil: the column is stored NULL and the
+// sender reads nil.
+func SavedTags(tags []string) []string {
+	out := normalizeTags(tags)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
 
 type sizeCheckKey struct{}
 

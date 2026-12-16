@@ -367,3 +367,53 @@ func TestMessageSizeConcurrentSaveKeptTags(t *testing.T) {
 		t.Fatalf("A %d, B %d: want 200 and 400", ca, cb)
 	}
 }
+
+// The last file taken off by one save while another keeps the files (no "media") and saves a body
+// that prints much more when the campaign has no file: the sender reads no file as nil, and so
+// does the check under the lock.
+func TestMessageSizeConcurrentSaveLastFileRemoved(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id, sendAt := e.scheduledSized(ua, 1)
+	var img strings.Builder
+	for i := range 4 {
+		var mid int
+		name := fmt.Sprintf("c%d-inline-%d.png", id, i)
+		e.get(&mid, `INSERT INTO media(uuid,provider,filename,content_type,thumb,meta) VALUES(gen_random_uuid(),'filesystem',$1,'image/png','','{}') RETURNING id`, name)
+		fmt.Fprintf(&img, `<img data-embed src="/uploads/%s">`, name)
+	}
+	body := `<p>Hi <a href="{{ UnsubscribeURL }}">x</a></p>` + img.String() +
+		`{{ if eq .Campaign.MediaIDs nil }}<p>` + strings.Repeat("x", 12_000_000) + `</p>{{ end }}`
+	ca, cb := e.raceSaves(ua, id,
+		map[string]any{"send_at": sendAt, "media": []int{}},
+		map[string]any{"send_at": sendAt, "media": sizeOmit{}, "body": body})
+	pf := e.preflight(ua, id)
+	t.Logf("A %d, B %d, files %d, status %s, size %+v", ca, cb, len(e.mediaOf(id)), e.status(id), pf.CurrentSize)
+	if e.status(id) == "scheduled" && pf.level("size.exceeded") == "block" {
+		t.Fatalf("stored over the limit while scheduled: A %d, B %d, %+v", ca, cb, pf.CurrentSize)
+	}
+	if ca != http.StatusOK || cb != http.StatusBadRequest {
+		t.Fatalf("A %d, B %d: want 200 and 400", ca, cb)
+	}
+}
+
+// The last tag taken off by one save while another keeps the tags (no "tags") and saves a body that
+// prints much more when the campaign has no tag (nil, as the sender reads it).
+func TestMessageSizeConcurrentSaveLastTagRemoved(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id, sendAt := e.scheduledSized(ua, 5)
+	e.db.MustExec(`UPDATE campaigns SET tags='{large}' WHERE id=$1`, id)
+	body := `<p>Hi <a href="{{ UnsubscribeURL }}">x</a></p>{{ if eq .Campaign.Tags nil }}<p>` + strings.Repeat("x", 5_000_000) + `</p>{{ end }}`
+	ca, cb := e.raceSaves(ua, id,
+		map[string]any{"send_at": sendAt, "tags": []string{}},
+		map[string]any{"send_at": sendAt, "tags": sizeOmit{}, "body": body})
+	pf := e.preflight(ua, id)
+	t.Logf("A %d, B %d, status %s, size %+v", ca, cb, e.status(id), pf.CurrentSize)
+	if e.status(id) == "scheduled" && pf.level("size.exceeded") == "block" {
+		t.Fatalf("stored over the limit while scheduled: A %d, B %d, %+v", ca, cb, pf.CurrentSize)
+	}
+	if ca != http.StatusOK || cb != http.StatusBadRequest {
+		t.Fatalf("A %d, B %d: want 200 and 400", ca, cb)
+	}
+}
