@@ -33,6 +33,29 @@ func (s *scanErrorStore) HoldCampaignLock() (bool, error) {
 	return s.store.HoldCampaignLock()
 }
 
+// LST-126: the sender reads the candidates first (a row that cannot be decoded fails here) and then
+// starts the ones it checked, the statement that commits (its answer can be lost).
+func (s *scanErrorStore) NextCampaignCandidates(ids []int64) ([]*models.Campaign, error) {
+	s.calls.Add(1)
+	camps, err := s.store.NextCampaignCandidates(ids)
+	if err != nil {
+		s.scanErrs <- err
+	}
+	return camps, err
+}
+
+func (s *scanErrorStore) NextCampaignsChecked(ids []int64, versions []string) ([]*models.Campaign, error) {
+	camps, err := s.store.NextCampaignsChecked(ids, versions)
+	if err == nil && s.calls.Load() > 1 && s.dropResult {
+		// The real SQL has committed, but its successful response is lost.
+		camps, err = nil, errors.New("test: result lost after commit")
+	}
+	if err != nil {
+		s.scanErrs <- err
+	}
+	return camps, err
+}
+
 func (s *scanErrorStore) NextCampaigns(ids []int64) ([]*models.Campaign, error) {
 	n := s.calls.Add(1)
 	camps, err := s.store.NextCampaigns(ids)

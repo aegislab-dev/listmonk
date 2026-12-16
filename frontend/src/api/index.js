@@ -474,6 +474,13 @@ export const checkCampaignTracking = (id, data) => http.post(
   { disableToast: true, timeout: 15000 },
 );
 
+// The size of the campaign's mail with its files (LST-126). The component shows the error itself.
+export const checkCampaignMessageSize = (id, data) => http.post(
+  `/api/campaigns/${id}/message-size`,
+  data,
+  { disableToast: true, timeout: 15000 },
+);
+
 export const testCampaign = async (data) => http.post(
   `/api/campaigns/${data.id}/test`,
   data,

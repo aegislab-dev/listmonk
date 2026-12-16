@@ -75,6 +75,8 @@
 
     <campaign-followup-banner v-if="isEditing && data.id" :key="followupKey" :campaign-id="data.id" :status="data.status"
       :updated-at="data.updatedAt" @loaded="onFollowupLoaded" />
+    <message-size-notice v-if="canCheckTracking" ref="size" :campaign-id="data.id" :payload="trackingPayload"
+      :last-block="data.lastSizeBlock || null" :show-ok="form.media.length > 0" @result="(r) => { sizeReport = r; }" />
     <b-modal has-modal-card scroll="keep" :aria-modal="true" :active.sync="isSendVisible" :width="600" trap-focus
       :can-cancel="sendAsk && sendAsk.busy ? false : ['escape', 'x', 'outside']"
       @close="onSendClosed">
@@ -277,6 +279,10 @@
               <b-taginput v-model="form.media" name="media" ellipsis icon="tag-outline" ref="media" field="filename"
                 @focus="onOpenAttach" :disabled="!canEdit" />
             </b-field>
+            <!-- LST-126: beside the files, the reason the mail is too large (the notice under the title says it too). -->
+            <p v-if="sizeReport && sizeReport.exceeded" class="help is-danger" role="alert" data-cy="size-attach-note">
+              {{ sizeReport.message }}
+            </p>
           </div>
           <div class="column has-text-right">
             <a href="https://listmonk.app/docs/templating/#template-expressions" target="_blank"
@@ -420,6 +426,7 @@ import TimezonePicker from '../components/TimezonePicker.vue';
 import Media from './Media.vue';
 import SenderAddressInput from '../components/SenderAddressInput.vue';
 import TrackingCheck from '../components/TrackingCheck.vue';
+import MessageSizeNotice from '../components/MessageSizeNotice.vue';
 import CampaignSendConfirm from '../components/CampaignSendConfirm.vue';
 import { isSenderDomain } from '../senders';
 import { sendConfirmModel } from '../send-confirm';
@@ -451,6 +458,7 @@ export default Vue.extend({
     TimezonePicker,
     TrackingCheck,
     CampaignSendConfirm,
+    MessageSizeNotice,
   },
 
   data() {
@@ -472,6 +480,8 @@ export default Vue.extend({
       isHeadersVisible: false,
       isAttachFieldVisible: false,
       isAttachModalOpen: false,
+      // The last answer of the size check (LST-126), null while there is none.
+      sizeReport: null,
       isPreviewingArchive: false,
       activeTab: 'campaign',
       replyError: '',

@@ -1074,21 +1074,25 @@ func TestTestSendFailedMessagesDoNotUseTheLimit(t *testing.T) {
 			t.Fatalf("request %d with a body that cannot be rendered: %d", i, code)
 		}
 	}
-	// It renders for a subscriber with such a value and fails for the sample after it: the
-	// one message that went out counts, and is on the audit log.
+	// It renders for a subscriber with such a value and fails for the sample after it. LST-126:
+	// every message of a request is rendered (and its size checked) before any goes out, so
+	// nothing is sent, nothing counts and nothing is on the audit log.
 	e.db.MustExec(`UPDATE subscribers SET attribs='{"tags":["a"]}' WHERE id=$1`, e.mine)
 	if code, _ := e.send(member, []string{e.mineEmail, many[0], many[1]}, ""); code != http.StatusInternalServerError {
 		t.Fatalf("a request that fails at the second recipient: %d", code)
 	}
-	e.waitSent(1)
-	if n := e.count(`SELECT COALESCE(SUM(count), 0) FROM axm_audit_log WHERE action='campaign.test'`); n != 1 {
-		t.Errorf("audit count %d, want 1", n)
+	time.Sleep(50 * time.Millisecond)
+	if n := len(e.msgr.all()); n != 0 {
+		t.Fatalf("%d messages sent by a request that failed", n)
 	}
-	// 29 more fit, the 30th after them does not.
+	if n := e.count(`SELECT COALESCE(SUM(count), 0) FROM axm_audit_log WHERE action='campaign.test'`); n != 0 {
+		t.Errorf("audit count %d, want 0", n)
+	}
+	// 30 fit, the 31st after them does not.
 	e.body = testSendBody
-	for i := 0; i < 29; i++ {
+	for i := 0; i < 30; i++ {
 		if code, _ := e.send(member, many[:1], ""); code != 200 {
-			t.Fatalf("message %d after the failures: %d", i+2, code)
+			t.Fatalf("message %d after the failures: %d", i+1, code)
 		}
 	}
 	if code, _ := e.send(member, many[:1], ""); code != http.StatusTooManyRequests {

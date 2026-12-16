@@ -91,6 +91,7 @@ describe('Saving a scheduled campaign', () => {
       create('history', {});
       create('paused', {});
       create('tail', {});
+      create('size', {});
     });
   });
 
@@ -468,5 +469,19 @@ describe('Saving a scheduled campaign', () => {
     cy.get('.toast').should('contain', 'updated');
     cy.get(win).should('not.exist');
     cy.get('@recheck.all').should('have.length', 0);
+  });
+
+  // LST-126: a save that keeps the schedule writes nothing when the mail it sets is over the size
+  // limit, and says why. The test image cannot store uploads: the server's answer is changed to one.
+  it('keeps the schedule and the saved content when a save is refused for the mail size', () => {
+    const sizeText = 'The estimated mail size with attachments is 40,231,596 bytes, over the limit of 38,000,000 bytes. Use fewer or smaller attachments.';
+    cy.visit(`/admin/campaigns/${camp.size}`);
+    cy.get('[data-cy=size-notice][data-state=ok]').should('exist');
+    cy.intercept('PUT', `/api/campaigns/${camp.size}`, { statusCode: 400, body: { message: sizeText } }).as('save');
+    cy.get('[data-cy=btn-save]').click();
+    cy.wait('@save');
+    cy.get('.toast').should('contain', sizeText);
+    cy.get(win).should('not.exist');
+    status('size').its('status').should('equal', 'scheduled');
   });
 });

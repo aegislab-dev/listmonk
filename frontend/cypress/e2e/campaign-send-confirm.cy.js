@@ -1334,3 +1334,124 @@ describe('Campaigns that the Cairn sender sends', () => {
     cy.request(`/api/campaigns/${camp['cairn-refused']}`).its('body.data.status').should('eq', 'draft');
   });
 });
+
+// LST-126: the size of the mail with its files. The test image cannot store uploads (POST /api/media
+// answers 500 there), so a mail over the limit is the server's answer changed to one; the Go tests
+// check the sizes and the refusals themselves.
+describe('The size of the mail with its files', () => {
+  const sizeText = 'The estimated mail size with attachments is 40,231,596 bytes, over the limit of 38,000,000 bytes. Use fewer or smaller attachments.';
+  const over = {
+    applies: true, estimated_bytes: 40231596, limit_bytes: 38000000, exceeded: true, message: sizeText,
+  };
+  let sizeCamp;
+
+  before(() => {
+    cy.loginAndVisit('/admin/campaigns');
+    cy.request('POST', '/api/lists', {
+      name: `Size ${stamp}`, type: 'private', optin: 'single', no_team: true,
+    }).then(({ body }) => {
+      cy.request('POST', '/api/subscribers', {
+        email: `size-${stamp}@example.invalid.example.net`, name: 'Size', status: 'enabled', lists: [body.data.id], preconfirm_subscriptions: true,
+      });
+      cy.request('POST', '/api/campaigns', {
+        name: `Size check ${stamp}`, subject: 'Size', type: 'regular', messenger: 'email', content_type: 'richtext',
+        lists: [body.data.id], body: '<p>Hi <a href="{{ UnsubscribeURL }}">leave</a></p>',
+      }).then(({ body: c }) => { sizeCamp = c.data.id; });
+    });
+  });
+
+  it('checks the page as it is and says nothing while the mail is within the limit', () => {
+    cy.intercept('POST', '/api/campaigns/*/message-size').as('size');
+    cy.visit(`/admin/campaigns/${sizeCamp}`);
+    cy.wait('@size').then(({ request, response }) => {
+      // The page's files go with the check; the sizes are the server's.
+      expect(request.body.media).to.deep.equal([]);
+      expect(response.statusCode).to.equal(200);
+      expect(response.body.data).to.include({ applies: true, exceeded: false, limit_bytes: 38000000 });
+    });
+    cy.get('[data-cy=size-notice][data-state=ok]').should('exist');
+    cy.get('[data-cy=size-exceeded]').should('not.exist');
+    cy.get('[data-cy=size-last-block]').should('not.exist');
+    // No files: nothing to say.
+    cy.get('[data-cy=size-ok]').should('not.exist');
+  });
+
+  it('says under the title and beside the files when the mail is too large, and the window refuses it', () => {
+    cy.intercept('POST', '/api/campaigns/*/message-size', { body: { data: over } }).as('size');
+    cy.intercept('GET', preflight, (req) => {
+      req.continue((res) => {
+        const d = res.body.data;
+        d.checks.push({ key: 'size.exceeded', level: 'block', params: { size: '40,231,596', limit: '38,000,000' } });
+        d.current_size = over;
+      });
+    }).as('pf');
+    cy.visit(`/admin/campaigns/${sizeCamp}`);
+    cy.wait('@size');
+    cy.get('[data-cy=size-notice][data-state=exceeded]').within(() => {
+      cy.get('[data-cy=size-value]').should('have.text', '40,231,596 bytes / limit 38,000,000 bytes');
+      cy.get('[data-cy=size-message]').should('have.text', sizeText);
+    });
+    cy.get('[data-cy=size-attach-note]').should('contain.text', sizeText);
+
+    cy.intercept('PUT', statusPath).as('status');
+    cy.get('[data-cy=btn-start]').click();
+    cy.wait('@pf');
+    ready();
+    cy.get('[data-cy=send-title]').should('contain', 'The mail is too large to send');
+    cy.get('[data-cy=send-check-size\\.exceeded]').should('have.attr', 'data-level', 'block').and('contain', sizeText);
+    cy.get('[data-cy=send-ok]').should('be.disabled');
+    cy.get('[data-cy=send-cancel]').click();
+    cy.get('@status.all').should('have.length', 0);
+    cy.request(`/api/campaigns/${sizeCamp}`).its('body.data.status').should('eq', 'draft');
+  });
+
+  it('does not show a failed check as passed, and checks again on request', () => {
+    cy.intercept('POST', '/api/campaigns/*/message-size', { statusCode: 400, body: { message: 'Could not check the mail size: no file' } }).as('size');
+    cy.visit(`/admin/campaigns/${sizeCamp}`);
+    cy.wait('@size');
+    cy.get('[data-cy=size-notice][data-state=failed] [data-cy=size-error]').should('contain', 'no file');
+    cy.intercept('POST', '/api/campaigns/*/message-size', { body: { data: over } }).as('again');
+    cy.get('[data-cy=size-retry]').click();
+    cy.wait('@again');
+    cy.get('[data-cy=size-notice][data-state=exceeded]').should('exist');
+  });
+
+  it('shows the last size block apart from the size now, on the page and in the resume window of the list', () => {
+    const last = {
+      blocked_at: '2026-12-16T01:02:00Z', phase: 'after_personalization', estimated_bytes: 40231596, limit_bytes: 38000000, message: sizeText,
+    };
+    const now = {
+      applies: true, estimated_bytes: 33526330, limit_bytes: 38000000, exceeded: false,
+    };
+    cy.intercept('GET', `/api/campaigns/${sizeCamp}`, (req) => {
+      req.continue((res) => { res.body.data.last_size_block = last; });
+    });
+    cy.visit(`/admin/campaigns/${sizeCamp}`);
+    cy.get('[data-cy=size-last-block]').within(() => {
+      cy.get('[data-cy=size-last-block-message]').should('have.text', sizeText);
+      cy.get('[data-cy=size-last-block-when]').should('contain', 'stopped during the send');
+    });
+    cy.get('[data-cy=size-notice][data-state=ok] [data-cy=size-ok]').should('exist');
+    cy.get('[data-cy=size-exceeded]').should('not.exist');
+
+    cy.intercept('GET', preflight, (req) => {
+      req.continue((res) => {
+        Object.assign(res.body.data, {
+          mode: 'resume', status: 'paused', remaining: 1, sent: 0, to_send: 1, last_size_block: last, current_size: now,
+        });
+      });
+    }).as('pf');
+    cy.visit('/admin/campaigns');
+    cy.contains('tbody tr', `Size check ${stamp}`).find('[data-cy=btn-start]').click();
+    cy.wait('@pf');
+    ready();
+    cy.get('[data-cy=send-size][data-now=ok]').within(() => {
+      cy.get('[data-cy=send-size-last-message]').should('have.text', sizeText);
+      cy.get('[data-cy=send-size-value]').should('have.text', '33,526,330 bytes / limit 38,000,000 bytes');
+    });
+    // The past does not block: the checks of now decide.
+    cy.get('[data-cy=send-check-size\\.exceeded]').should('not.exist');
+    cy.get('[data-cy=send-ok]').should('not.be.disabled');
+    cy.get('[data-cy=send-cancel]').click();
+  });
+});

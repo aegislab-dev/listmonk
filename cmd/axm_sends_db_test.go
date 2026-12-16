@@ -912,6 +912,28 @@ func (d *deadStore) NextCampaigns(ids []int64) ([]*models.Campaign, error) {
 	return d.store.NextCampaigns(ids)
 }
 
+// LST-126: the sender reads the candidates and starts the checked ones through these.
+func (d *deadStore) NextCampaignCandidates(ids []int64) ([]*models.Campaign, error) {
+	if d.dead.Load() {
+		return nil, errDead
+	}
+	return d.store.NextCampaignCandidates(ids)
+}
+
+func (d *deadStore) NextCampaignsChecked(ids []int64, versions []string) ([]*models.Campaign, error) {
+	if d.dead.Load() {
+		return nil, errDead
+	}
+	return d.store.NextCampaignsChecked(ids, versions)
+}
+
+func (d *deadStore) BlockCampaignForSize(b manager.MessageSizeBlock) (bool, error) {
+	if d.dead.Load() {
+		return false, errDead
+	}
+	return d.store.BlockCampaignForSize(b)
+}
+
 func (d *deadStore) NextSubscribers(campID, lastSubID, limit int) ([]models.Subscriber, error) {
 	if d.dead.Load() {
 		return nil, errDead
