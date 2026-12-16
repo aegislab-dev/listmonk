@@ -251,7 +251,8 @@ func TestAxmAttachmentFileNamesOverSMTP(t *testing.T) {
 				t.Errorf("inline=%v: unknown attachment part: Content-Disposition %q, Content-Type %q", inline, cd, p.header.Get("Content-Type"))
 				continue
 			}
-			t.Run(c.name, func(t *testing.T) {
+			t.Run(disp+"/"+c.name, func(t *testing.T) {
+				t.Logf("Content-Type: %s\nContent-Disposition: %s", p.header.Get("Content-Type"), cd)
 				axmCheckAttachmentHeader(t, p.header, disp, typ, c.file, c.raw)
 				b, err := base64.StdEncoding.DecodeString(strings.NewReplacer("\r", "", "\n", "").Replace(string(p.body)))
 				if err != nil || string(b) != string(want[c.file]) {

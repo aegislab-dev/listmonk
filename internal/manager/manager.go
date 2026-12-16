@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"log"
+	"mime"
 	"net/mail"
 	"net/textproto"
 	"net/url"
@@ -1016,18 +1017,49 @@ func makeAttachmentHeader(disposition, filename, encoding, contentType, contentI
 	if encoding == "" {
 		encoding = "base64"
 	}
-	if contentType == "" {
-		contentType = "application/octet-stream"
+
+	// AXM (LST-124): the file name goes in as a MIME parameter value, never pasted into the
+	// header. mime.FormatMediaType quotes names with tspecials or spaces (RFC 2045/2183) and
+	// sends non-ASCII names as RFC 2231 UTF-8 (name*=utf-8''...). A bare "filename=[...]" made SES
+	// refuse every mail of campaigns #134/#136 (2026-12-16).
+	typ, params := axmAttachmentMediaType(contentType)
+	params["name"] = filename
+	ct := mime.FormatMediaType(typ, params)
+	if ct == "" {
+		ct = mime.FormatMediaType("application/octet-stream", map[string]string{"name": filename})
 	}
 
 	h := textproto.MIMEHeader{}
-	h.Set("Content-Disposition", disposition+"; filename="+filename)
-	h.Set("Content-Type", fmt.Sprintf("%s; name=\""+filename+"\"", contentType))
+	h.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": filename}))
+	h.Set("Content-Type", ct)
 	h.Set("Content-Transfer-Encoding", encoding)
 	if contentID != "" {
 		h.Set("Content-ID", "<"+contentID+">")
 	}
 	return h
+}
+
+// axmAttachmentMediaType splits the given attachment content type into its media type and its
+// parameters, without any name parameter (the caller sets it). A content type that cannot be
+// read falls back to application/octet-stream; one with unreadable parameters keeps its type.
+func axmAttachmentMediaType(contentType string) (string, map[string]string) {
+	params := map[string]string{}
+	typ, p, err := mime.ParseMediaType(contentType)
+	switch {
+	case err == nil:
+		for k, v := range p {
+			if k != "name" {
+				params[k] = v
+			}
+		}
+	case errors.Is(err, mime.ErrInvalidMediaParameter) && typ != "":
+	default:
+		typ = ""
+	}
+	if typ == "" || !strings.Contains(typ, "/") {
+		typ = "application/octet-stream"
+	}
+	return typ, params
 }
 
 func extractSrc(tag string) string {
