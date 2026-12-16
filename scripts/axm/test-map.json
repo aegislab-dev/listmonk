@@ -623,6 +623,15 @@
   },
   {
    "paths": [
+    "frontend/src/cairn-tag.js"
+   ],
+   "specs": [
+    "campaign-send-confirm.cy.js",
+    "campaign-recent-exclude.cy.js"
+   ]
+  },
+  {
+   "paths": [
     "frontend/src/components/CampaignSendConfirm.vue",
     "frontend/src/send-confirm.js",
     "cmd/axm_preflight*.go",

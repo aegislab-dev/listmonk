@@ -402,3 +402,40 @@ test('an unscheduled started campaign uses only remaining recipients for an imme
   assert.equal(m.recent.excluded, 11);
   assert.equal(m.zero, false, 'the summary remains visible when the recent rule accounts for the zero');
 });
+
+
+// LST-123: a campaign that the Cairn sender sends is not started here. The window says why with its
+// own title and the one line; no count, no warnings, no "nobody to send to".
+test('Cairn: its own title and line, the button off, no zero or warnings', () => {
+  for (const mode of ['start', 'resume', 'schedule']) {
+    const m = model({
+      mode,
+      sendAt: mode === 'schedule' ? '2026-11-20T00:00:00Z' : null,
+      recipients: 0,
+      remaining: 0,
+      checks: [{ key: 'cairn.sending', level: 'block' }],
+      tracking: { ...trackingOk, view: 'missing' },
+    });
+    assert.equal(m.title.key, 'campaigns.sendConfirm.title.cairn', mode);
+    assert.equal(m.sub.key, 'campaigns.sendConfirm.sub.blocked', mode);
+    assert.equal(m.confirm.key, 'campaigns.sendConfirm.confirm.blocked', mode);
+    assert.equal(m.disabled, true, mode);
+    assert.equal(m.cairn, true, mode);
+    assert.equal(m.zero, false, mode);
+    assert.equal(m.warnings, 0, mode);
+    assert.deepEqual(m.checks.map((c) => c.key), ['campaigns.sendConfirm.check.cairn.sending.block'], mode);
+  }
+  // Every key the window uses is in both languages.
+  for (const lang of ['ko', 'en']) {
+    const dict = JSON.parse(fs.readFileSync(new URL(`../../i18n/${lang}.json`, import.meta.url), 'utf8'));
+    for (const k of ['campaigns.sendConfirm.title.cairn', 'campaigns.sendConfirm.check.cairn.sending.block', 'campaigns.cairn.blocked']) {
+      assert.ok(dict[k], `${lang} ${k}`);
+    }
+  }
+});
+
+test('Cairn: a campaign without the tag reads as before', () => {
+  const m = model({ checks: [{ key: 'from.placeholder', level: 'ok' }] });
+  assert.equal(m.cairn, false);
+  assert.equal(m.title.key, 'campaigns.sendConfirm.title.start');
+});

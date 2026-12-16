@@ -188,6 +188,8 @@ WITH camps AS (
     LEFT JOIN templates ON (templates.id = campaigns.template_id)
     WHERE (status='running' OR (status='scheduled' AND NOW() >= campaigns.send_at))
     AND NOT(campaigns.id = ANY($1::INT[]))
+    -- AXM (LST-123): a campaign that the Cairn sender sends is never picked up here.
+    AND ('발송:cairn' = ANY(campaigns.tags)) IS NOT TRUE
 ),
 campLists AS (
     -- Get the list_ids and their optin statuses for the campaigns found in the previous step.
@@ -363,6 +365,8 @@ WITH running AS MATERIALIZED (
         axm_recent_rule_on(c.id) AS has_recent_rule
     FROM campaigns c
     WHERE c.id = $1 AND c.status = 'running'
+    -- AXM (LST-123): a pipe that already holds a Cairn campaign stops at its next batch.
+    AND ('발송:cairn' = ANY(c.tags)) IS NOT TRUE
 )
 SELECT running.*, COALESCE(lists.id, 0) AS list_id, (lists.axm_filter IS NOT NULL) AS is_dynamic
 FROM running
@@ -447,7 +451,16 @@ WITH camp AS (
         ),
         headers=$9,
         attribs=$10,
-        tags=$11::VARCHAR(100)[],
+        -- AXM (LST-123): $22 false (the request left the tags out) keeps the stored tags. The
+        -- Cairn send tag is only taken off when the save confirmed it under the row lock ($23):
+        -- otherwise it is kept, so a page or a call that did not see the tag cannot drop it.
+        tags=(CASE
+            WHEN NOT $22::BOOLEAN THEN tags
+            WHEN '발송:cairn' = ANY(tags) AND NOT $23::BOOLEAN
+                AND NOT COALESCE('발송:cairn' = ANY($11::VARCHAR(100)[]), FALSE)
+                THEN ARRAY_APPEND(COALESCE($11::VARCHAR(100)[], '{}'::VARCHAR(100)[]), '발송:cairn'::VARCHAR(100))
+            ELSE $11::VARCHAR(100)[]
+        END),
         messenger=$12,
         -- template_id shouldn't be saved for visual campaigns.
         template_id=(CASE WHEN $7::content_type = 'visual' THEN NULL ELSE $13::INT END),
@@ -494,7 +507,9 @@ UPDATE campaigns SET
         END
     ),
     updated_at=NOW()
-WHERE id = $1;
+WHERE id = $1
+    -- AXM (LST-123): a campaign that the Cairn sender sends is not started or scheduled here.
+    AND NOT ($2 IN ('running', 'scheduled') AND COALESCE('발송:cairn' = ANY(tags), FALSE));
 
 -- name: update-campaign-archive
 UPDATE campaigns SET

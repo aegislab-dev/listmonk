@@ -1538,3 +1538,217 @@ func TestCampaignPreflightUnsubscribeTemplateResume(t *testing.T) {
 		t.Fatalf("resume, the one left gets no link: %q", got)
 	}
 }
+
+
+// LST-123: a campaign that the Cairn sender sends ("발송:cairn") is not started, resumed or
+// scheduled here by any way in: the status API, the core's own status change, the sender's scan of
+// due and running campaigns. Pausing, cancelling and unscheduling it stay allowed.
+
+// cairnRow is everything a refused status change must leave as it was.
+func (e *teamsEnv) cairnRow(id int) string {
+	e.t.Helper()
+	var s string
+	e.get(&s, `SELECT concat_ws('|', status, updated_at, from_email, started_at, sent, to_send, last_subscriber_id, send_at,
+		(SELECT COUNT(*) FROM axm_audit_log WHERE target_type = 'campaign' AND target_id = $1),
+		(SELECT COUNT(*) FROM axm_campaign_ses_tenants WHERE campaign_id = $1)) FROM campaigns WHERE id = $1`, id)
+	return s
+}
+
+func TestCairnCampaignIsNotStartedHere(t *testing.T) {
+	e := newPreflightAppScan(t, false)
+	t.Cleanup(e.a.manager.Close)
+	e.koCore()
+	e.pfSub("enabled", "", map[int]string{e.aList: "confirmed"})
+	blocked := e.a.i18n.T("campaigns.cairn.blocked")
+	sa := e.as(e.superAdmin)
+
+	sendAts := map[string]string{"no send time": "", "future": "1 day", "past": "-1 minute"}
+	for _, from := range []string{"draft", "paused"} {
+		for when, interval := range sendAts {
+			for _, to := range []string{"running", "scheduled"} {
+				t.Run(from+" "+when+" to "+to, func(t *testing.T) {
+					id := e.pfCampaign("regular", from, e.aList)
+					// The exact tag among others.
+					e.db.MustExec(`UPDATE campaigns SET tags = '{팀:가,발송:cairn,다른}', updated_at = NOW() WHERE id = $1`, id)
+					if interval != "" {
+						e.db.MustExec(`UPDATE campaigns SET send_at = NOW() + $2::INTERVAL WHERE id = $1`, id, interval)
+					}
+					before := e.cairnRow(id)
+
+					// The API, without the confirmation's version.
+					code, msg := e.statusErr(id, fmt.Sprintf(`{"status":%q}`, to))
+					if code != http.StatusBadRequest || msg != blocked {
+						t.Fatalf("API: HTTP %d %q", code, msg)
+					}
+					// With it, after the confirmation read the checks (which say the same, alone).
+					pf := pfRead(t, e, sa, "/", strconv.Itoa(id))
+					var read struct {
+						UpdatedAt string                  `json:"updated_at"`
+						Checks    []models.PreflightCheck `json:"checks"`
+					}
+					if err := json.Unmarshal(pf, &read); err != nil {
+						t.Fatal(err)
+					}
+					if len(read.Checks) != 1 || read.Checks[0].Key != "cairn.sending" || read.Checks[0].Level != models.PreflightBlock {
+						t.Fatalf("preflight checks: %+v", read.Checks)
+					}
+					code, msg = e.statusErr(id, fmt.Sprintf(`{"status":%q,"updated_at":%q,"send_at_passed":true}`, to, read.UpdatedAt))
+					if code != http.StatusBadRequest || msg != blocked {
+						t.Fatalf("API with the version: HTTP %d %q", code, msg)
+					}
+					// The core's own status change, as the server itself would make it.
+					_, err := e.core.UpdateCampaignStatus(id, to, "", "", true)
+					if he, ok := err.(*echo.HTTPError); !ok || he.Code != http.StatusBadRequest || he.Message != blocked {
+						t.Fatalf("core: %v", err)
+					}
+					if after := e.cairnRow(id); after != before {
+						t.Fatalf("a refused change changed the campaign:\n%s\n%s", before, after)
+					}
+				})
+			}
+		}
+	}
+
+	// A person without the right to the campaign learns that first, not why it is not sent.
+	other := e.pfCampaign("regular", "paused", e.aList)
+	e.db.MustExec(`UPDATE campaigns SET tags = '{발송:cairn}' WHERE id = $1`, other)
+	if code, _ := e.call(e.a.UpdateCampaignStatus, e.as(e.ub), http.MethodPut, "/", strconv.Itoa(other), `{"status":"running"}`); code != http.StatusForbidden {
+		t.Fatalf("no right: HTTP %d, want 403", code)
+	}
+
+	// Pause, cancel and unschedule are as before.
+	for _, c := range []struct{ from, to string }{{"running", "paused"}, {"paused", "cancelled"}, {"running", "cancelled"}, {"scheduled", "draft"}} {
+		id := e.pfCampaign("regular", c.from, e.aList)
+		e.db.MustExec(`UPDATE campaigns SET tags = '{발송:cairn}', send_at = NOW() + INTERVAL '1 day' WHERE id = $1`, id)
+		if code, msg := e.statusErr(id, fmt.Sprintf(`{"status":%q}`, c.to)); code != http.StatusOK || e.statusOf(id) != c.to {
+			t.Fatalf("%s to %s: HTTP %d %q, status %s", c.from, c.to, code, msg, e.statusOf(id))
+		}
+	}
+
+	// Without the exact tag a campaign starts, resumes and is scheduled as before.
+	for name, tags := range map[string]any{"NULL": nil, "empty": "{}", "other": "{팀:가}", "capital": "{발송:Cairn}",
+		"longer": "{발송:cairn2}", "space": "{\"발송 cairn\"}", "cairn alone": "{cairn}"} {
+		t.Run("untagged "+name, func(t *testing.T) {
+			for _, c := range []struct{ from, to, sendAt string }{{"draft", "running", ""}, {"paused", "running", ""}, {"draft", "scheduled", "1 day"}} {
+				id := e.pfCampaign("regular", c.from, e.aList)
+				e.db.MustExec(`UPDATE campaigns SET tags = $2::VARCHAR(100)[] WHERE id = $1`, id, tags)
+				if c.sendAt != "" {
+					e.db.MustExec(`UPDATE campaigns SET send_at = NOW() + $2::INTERVAL WHERE id = $1`, id, c.sendAt)
+				}
+				pf := pfRead(t, e, sa, "/", strconv.Itoa(id))
+				if strings.Contains(string(pf), "cairn.sending") {
+					t.Fatalf("%s: the confirmation says Cairn: %s", c.from, pf)
+				}
+				if code, msg := e.statusErr(id, fmt.Sprintf(`{"status":%q}`, c.to)); code != http.StatusOK || e.statusOf(id) != c.to {
+					t.Fatalf("%s to %s: HTTP %d %q, status %s", c.from, c.to, code, msg, e.statusOf(id))
+				}
+			}
+		})
+	}
+}
+
+// The sender, read by hand (no scan): due scheduled and running campaigns with the tag are neither
+// taken up nor changed; the others in the same scan are; a pipe that already holds a running
+// Cairn campaign is told that it is not running at its next batch.
+func TestCairnCampaignIsNotPickedUpBySender(t *testing.T) {
+	t.Parallel()
+	e := newFollowupEnv(t)
+	plainList, cairnList := e.pfList("single", ""), e.pfList("single", "")
+	p1 := e.pfSub("enabled", "", map[int]string{plainList: "confirmed"})
+	p2 := e.pfSub("enabled", "", map[int]string{plainList: "confirmed"})
+	e.pfSub("enabled", "", map[int]string{cairnList: "confirmed"})
+	e.pfSub("enabled", "", map[int]string{cairnList: "confirmed"})
+
+	due := func(id int) {
+		e.db.MustExec(`UPDATE campaigns SET status = 'scheduled', send_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, id)
+	}
+	plainDue, plainRun := e.pfCampaign("regular", "draft", plainList), e.pfCampaign("regular", "running", plainList)
+	due(plainDue)
+	e.db.MustExec(`UPDATE campaigns SET tags = '{발송:Cairn}' WHERE id = $1`, plainRun) // not the exact tag
+	cairnDue, cairnRun := e.pfCampaign("regular", "draft", cairnList), e.pfCampaign("regular", "running", cairnList)
+	due(cairnDue)
+	e.db.MustExec(`UPDATE campaigns SET tags = '{팀:가,발송:cairn}' WHERE id = ANY($1)`, pq.Array([]int{cairnDue, cairnRun}))
+	row := func(id int) string {
+		var s string
+		e.get(&s, `SELECT concat_ws('|', status, started_at, to_send, max_subscriber_id, last_subscriber_id, updated_at) FROM campaigns WHERE id = $1`, id)
+		return s
+	}
+	cairnBefore := map[int]string{cairnDue: row(cairnDue), cairnRun: row(cairnRun)}
+
+	for i := 0; i < 2; i++ {
+		got, err := e.store.NextCampaigns([]int64{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []int{}
+		for _, c := range got {
+			if c.ID == plainDue || c.ID == plainRun || c.ID == cairnDue || c.ID == cairnRun {
+				ids = append(ids, c.ID)
+			}
+		}
+		slices.Sort(ids)
+		wantSame(t, fmt.Sprintf("scan %d", i+1), ids, []int{min(plainDue, plainRun), max(plainDue, plainRun)})
+	}
+	for id, was := range cairnBefore {
+		if now := row(id); now != was {
+			t.Fatalf("campaign %d was changed by the scan:\n%s\n%s", id, was, now)
+		}
+	}
+	if s := e.statusOf(plainDue); s != "running" {
+		t.Fatalf("the plain due campaign is %s", s)
+	}
+
+	subs, err := e.store.NextSubscribers(plainRun, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSame(t, "plain batch", subIDs(subs), []int{p1, p2})
+	if _, err := e.store.NextSubscribers(cairnRun, 0, 100); !errors.Is(err, manager.ErrCampaignNotRunning) {
+		t.Fatalf("the Cairn campaign's batch: %v, want ErrCampaignNotRunning", err)
+	}
+}
+
+// The sender scanning on its own: the plain campaigns made due in the same transaction as the
+// Cairn ones are sent, each person once, with their send records; the Cairn ones are not touched.
+func TestCairnCampaignIsNotSentByTheScanningSender(t *testing.T) {
+	t.Parallel()
+	e := newScanningFollowupEnv(t, true)
+	plainList, runList, cairnList := e.pfList("single", ""), e.pfList("single", ""), e.pfList("single", "")
+	p1 := e.pfSub("enabled", "", map[int]string{plainList: "confirmed"})
+	p2 := e.pfSub("enabled", "", map[int]string{plainList: "confirmed"})
+	r1 := e.pfSub("enabled", "", map[int]string{runList: "confirmed"})
+	e.pfSub("enabled", "", map[int]string{cairnList: "confirmed"})
+	e.pfSub("enabled", "", map[int]string{cairnList: "confirmed"})
+	plain, plainRun := e.pfCampaign("regular", "draft", plainList), e.pfCampaign("regular", "draft", runList)
+	cairnDue, cairnRun := e.pfCampaign("regular", "draft", cairnList), e.pfCampaign("regular", "draft", cairnList)
+
+	tx := e.db.MustBegin()
+	tx.MustExec(`UPDATE campaigns SET tags = '{발송:cairn}' WHERE id = ANY($1)`, pq.Array([]int{cairnDue, cairnRun}))
+	tx.MustExec(`UPDATE campaigns SET status = 'scheduled', send_at = NOW() - INTERVAL '1 second' WHERE id = ANY($1)`, pq.Array([]int{plain, cairnDue}))
+	tx.MustExec(`UPDATE campaigns SET status = 'running' WHERE id = ANY($1)`, pq.Array([]int{plainRun, cairnRun}))
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []int{plain, plainRun} {
+		waitFor(t, fmt.Sprintf("campaign %d to finish", id), func() bool { return e.statusOf(id) == "finished" })
+	}
+	waitFor(t, "the send records", func() bool {
+		return e.count(`SELECT COUNT(*) FROM axm_campaign_sends WHERE campaign_id = ANY($1)`, pq.Array([]int{plain, plainRun})) == 3
+	})
+	wantSame(t, "sent to", e.gate.sentIDs(), []int{p1, p2, r1})
+	wantSame(t, "send records", e.sendsEnv.ids(`SELECT subscriber_id FROM axm_campaign_sends WHERE campaign_id = ANY($1) ORDER BY subscriber_id`, pq.Array([]int{plain, plainRun})), []int{p1, p2, r1})
+	for id, want := range map[int]string{cairnDue: "scheduled", cairnRun: "running"} {
+		if s := e.statusOf(id); s != want {
+			t.Fatalf("Cairn campaign %d is %s, want %s", id, s, want)
+		}
+		var started bool
+		e.get(&started, `SELECT started_at IS NOT NULL FROM campaigns WHERE id = $1`, id)
+		if want == "scheduled" && started {
+			t.Fatalf("the due Cairn campaign was started")
+		}
+		if n := e.count(`SELECT COUNT(*) FROM axm_campaign_sends WHERE campaign_id = $1`, id); n != 0 {
+			t.Fatalf("Cairn campaign %d has %d send records", id, n)
+		}
+	}
+}

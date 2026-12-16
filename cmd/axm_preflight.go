@@ -144,6 +144,9 @@ type preflightFacts struct {
 	// not on the team's From list, or a From header while there is a list), with the reason.
 	FromRefused string
 
+	// Cairn: the Cairn sender sends the campaign (LST-123). Nothing is started here.
+	Cairn bool
+
 	RecentEnabled        bool
 	RecentLocked         bool
 	RecentDays           int
@@ -210,6 +213,13 @@ func preflightChecks(f preflightFacts) []models.PreflightCheck {
 	var out []models.PreflightCheck
 	add := func(key, level string, params map[string]any) {
 		out = append(out, models.PreflightCheck{Key: key, Level: level, Params: params})
+	}
+
+	// AXM (LST-123): the status change refuses a campaign that the Cairn sender sends, whatever else
+	// holds. That is the only line: the people and the mail do not matter when it is not sent here.
+	if f.Cairn {
+		add("cairn.sending", models.PreflightBlock, nil)
+		return out
 	}
 
 	// A scheduled or resumed send reaches only the people still left after the checkpoint.
@@ -495,6 +505,7 @@ func (a *App) GetCampaignPreflight(c echo.Context) error {
 	}
 	facts.CopiesPerSubscriber = perSubscriber
 	facts.FromRefused = fromRefused
+	facts.Cairn = models.HasCairnSendTag(camp.Tags)
 	// Whether the e-mail that is rendered has the link to leave, as every recipient gets it:
 	// in every status, for the example subscriber, for one with no attributes at all, and for
 	// a few of the real recipients (a link that depends on the subscriber's fields).

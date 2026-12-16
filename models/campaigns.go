@@ -307,3 +307,33 @@ func (c *Campaign) ConvertContent(from, to string) (string, error) {
 
 	return out, nil
 }
+
+
+// CairnSendTag marks a campaign that the Cairn sender sends (LST-123). Cairn keeps such a
+// campaign "paused" here while it sends, so listmonk must not start, resume or schedule it:
+// two engines would send the same campaign. Only this exact tag counts.
+const CairnSendTag = "발송:cairn"
+
+// HasCairnSendTag reports whether tags hold the Cairn send tag exactly.
+func HasCairnSendTag(tags []string) bool {
+	for _, t := range tags {
+		if t == CairnSendTag {
+			return true
+		}
+	}
+	return false
+}
+
+// TagsInput is what a campaign save says about the tags (LST-123). The editor leaves the tags
+// out unless the person changed them, so a page opened before Cairn tagged the campaign does
+// not write its old tags back over the tag.
+type TagsInput struct {
+	// Given: the request had a "tags" key (an array or null); the save writes Campaign.Tags.
+	// Without it the stored tags stay as they are.
+	Given bool
+	// Null: that key was null.
+	Null bool
+	// SeenAt is the campaign's updated_at that the request carried, as written; "" when none.
+	// Only a save that carries the stored version may take the Cairn send tag off.
+	SeenAt string
+}
