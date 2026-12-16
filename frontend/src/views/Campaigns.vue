@@ -281,7 +281,8 @@
           </a>
         </div>
         <p v-if="$can('campaigns:send') && cairnHeld(props.row)" class="cairn-list-note" data-cy="cairn-note">
-          {{ $t('campaigns.cairn.listNote') }}
+          <!-- Who sends it, then what is off: one line each, so neither breaks in the narrow cell. -->
+          <span v-for="(part, i) in $t('campaigns.cairn.listNote').split(' · ')" :key="i" class="is-block">{{ part }}</span>
         </p>
         <b-button v-if="canReact(props.row) && reactionPreset(props.row) === 'followup'" size="is-small" type="is-primary is-light"
           icon-left="format-list-bulleted-square" class="campaign-followup-button" data-cy="btn-campaign-reaction"
@@ -651,7 +652,7 @@ export default Vue.extend({
 .campaign-reaction-action { background: #e8f0fe; border-radius: 4px; }
 .campaign-followup-button { display: flex; width: 100%; height: auto; margin-top: 6px; white-space: normal; }
 .cairn-list-note {
-  margin-top: 6px; padding: 2px 6px; background: #feecf0; border-radius: 4px; color: #7a0c25;
-  font-size: .75rem; line-height: 1.4; text-align: left; white-space: normal;
+  margin-top: 6px; padding: 2px 6px; background: #eff5fb; border-radius: 4px; color: #1d4f7a;
+  font-size: .75rem; line-height: 1.4; text-align: left; white-space: normal; word-break: keep-all;
 }
 </style>

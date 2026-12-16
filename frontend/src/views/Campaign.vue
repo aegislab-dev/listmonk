@@ -1603,8 +1603,8 @@ export default Vue.extend({
 }
 .sender-readonly + .help { line-height: 1.7; }
 .cairn-note {
-  margin-top: .5rem; padding: .5rem .75rem; background: #feecf0; border: 1px solid #f5b5c3; border-radius: 6px;
-  font-size: .8125rem; color: #7a0c25; line-height: 1.5;
+  margin-top: .5rem; padding: .5rem .75rem; background: #eff5fb; border: 1px solid #c6dcf0; border-radius: 6px;
+  font-size: .8125rem; color: #1d4f7a; line-height: 1.5; word-break: keep-all;
 }
 .cairn-note.is-warn { background: #fff8e1; border-color: #f1dc9a; color: #614600; margin: -.25rem 0 .75rem; }
 </style>

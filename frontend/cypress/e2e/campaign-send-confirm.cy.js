@@ -1295,7 +1295,7 @@ describe('Campaigns that the Cairn sender sends', () => {
     saveElsewhere('cairn-refused', { tags: [T] });
     cy.get('[data-cy=send-ok]').click();
     cy.wait('@status').its('response.statusCode').should('eq', 400);
-    cy.get('[data-cy=send-refused]').should('be.visible').and('contain', 'cannot be started, resumed or scheduled here');
+    cy.get('[data-cy=send-refused]').should('be.visible').and('contain', 'Not sent: Cairn took this campaign up');
     // The checks read again say the same, alone, and nothing can be confirmed.
     ready();
     cy.get('[data-cy=send-title]').should('contain', 'Cairn sends this campaign');

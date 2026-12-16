@@ -616,7 +616,8 @@ export default Vue.extend({
         // the checks again (they say the same); the page reads the campaign again.
         const msg = (err.response && err.response.data && err.response.data.message) || '';
         if (err.response && err.response.status === 400 && msg === this.$t('campaigns.cairn.blocked')) {
-          this.refusal = msg;
+          // Short: the checks read again below say why, once.
+          this.refusal = this.$t('campaigns.cairn.refused');
           this.stale = false;
           this.prev = null;
           this.busy = false;

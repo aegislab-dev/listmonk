@@ -483,6 +483,7 @@
     "campaigns.cairn.listNote": "Sent by Cairn · cannot start, resume or schedule here",
     "campaigns.cairn.tagKept": "Not saved: the save would remove the \"발송:cairn\" tag. Cairn may have started sending after this page was opened. Reload, check the latest state and save again.",
     "campaigns.cairn.removePending": "Removing the \"발송:cairn\" tag lets listmonk send this campaign again. Make sure Cairn has finished or stopped sending, then save with \"{save}\". Other automatic saves do not include this removal.",
+    "campaigns.cairn.refused": "Not sent: Cairn took this campaign up after the window was opened.",
     "campaigns.cairn.startStopped": "Saved. Cairn started sending this campaign meanwhile, so it was not started here.",
     "campaigns.sendConfirm.title.cairn": "Cairn sends this campaign",
     "campaigns.sendConfirm.check.cairn.sending.block": "**It cannot be started, resumed or scheduled here.** While Cairn sends it, listmonk shows it as \"Paused\". This prevents a duplicate send. Check the send in Cairn.",
