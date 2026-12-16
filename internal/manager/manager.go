@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1019,19 +1020,16 @@ func makeAttachmentHeader(disposition, filename, encoding, contentType, contentI
 	}
 
 	// AXM (LST-124): the file name goes in as a MIME parameter value, never pasted into the
-	// header. mime.FormatMediaType quotes names with tspecials or spaces (RFC 2045/2183) and
-	// sends non-ASCII names as RFC 2231 UTF-8 (name*=utf-8''...). A bare "filename=[...]" made SES
-	// refuse every mail of campaigns #134/#136 (2026-12-16).
+	// header. Names with tspecials or spaces are quoted (RFC 2045/2183), non-ASCII names are sent
+	// as RFC 2231 UTF-8 (name*=utf-8''...), and a name too long for one SMTP line is split into
+	// RFC 2231 continuations. A bare "filename=[...]" made SES refuse every mail of campaigns
+	// #134/#136 (2026-12-16).
 	typ, params := axmAttachmentMediaType(contentType)
 	params["name"] = filename
-	ct := mime.FormatMediaType(typ, params)
-	if ct == "" {
-		ct = mime.FormatMediaType("application/octet-stream", map[string]string{"name": filename})
-	}
 
 	h := textproto.MIMEHeader{}
-	h.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": filename}))
-	h.Set("Content-Type", ct)
+	h.Set("Content-Disposition", axmFormatHeaderValue("Content-Disposition", disposition, map[string]string{"filename": filename}))
+	h.Set("Content-Type", axmFormatHeaderValue("Content-Type", typ, params))
 	h.Set("Content-Transfer-Encoding", encoding)
 	if contentID != "" {
 		h.Set("Content-ID", "<"+contentID+">")
@@ -1056,10 +1054,116 @@ func axmAttachmentMediaType(contentType string) (string, map[string]string) {
 	default:
 		typ = ""
 	}
-	if typ == "" || !strings.Contains(typ, "/") {
+	// A media type is at most 127+1+127 characters (RFC 6838 4.2); parameter names are kept short
+	// enough that every parameter fits on a line of its own.
+	if typ == "" || !strings.Contains(typ, "/") || len(typ) > 255 {
 		typ = "application/octet-stream"
 	}
+	for k := range params {
+		if len(k) > 127 {
+			delete(params, k)
+		}
+	}
 	return typ, params
+}
+
+const (
+	// axmHeaderLineMax is the longest line SMTP and RFC 5322 allow, without CRLF
+	// (RFC 5321 4.5.3.1.6, RFC 5322 2.1.1).
+	axmHeaderLineMax = 998
+	// axmHeaderLineFold is the line length RFC 5322 2.1.1 asks for: parameters are folded onto
+	// their own lines beyond it.
+	axmHeaderLineFold = 78
+)
+
+// axmFormatHeaderValue writes the value of the header key: typ (a media type or a disposition)
+// and its parameters, sorted by name like mime.FormatMediaType. A parameter that does not fit on
+// the current line starts a folded line (CRLF + space), so every physical line of "key: value"
+// stays within axmHeaderLineMax.
+func axmFormatHeaderValue(key, typ string, params map[string]string) string {
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	b.WriteString(typ)
+	line := len(key) + 2 + len(typ)
+	for _, k := range keys {
+		for _, s := range axmParamSegments(k, params[k]) {
+			// "; " + s, and room for the ";" that a following parameter puts at the line end.
+			if line+2+len(s)+1 <= axmHeaderLineFold {
+				b.WriteString("; ")
+				line += 2 + len(s)
+			} else {
+				b.WriteString(";\r\n ")
+				line = 1 + len(s)
+			}
+			b.WriteString(s)
+		}
+	}
+	return b.String()
+}
+
+// axmParamSegments returns the parameter k=v as written by mime.FormatMediaType: a token, a
+// quoted string or the RFC 2231 extended form (k*= with charset utf-8 and percent-encoded octets).
+// When that does not fit on one folded line within axmHeaderLineMax, it is split into RFC 2231
+// continuations (k*0*=, k*1*=, ... for the extended form, k*0="...", k*1="...", ... for a quoted
+// string), each short enough for a line of axmHeaderLineFold. mime.ParseMediaType and other
+// RFC 2231 readers join them back into the same value.
+func axmParamSegments(k, v string) []string {
+	one := mime.FormatMediaType("x/x", map[string]string{k: v})
+	if one == "" {
+		return nil
+	}
+	one = strings.TrimPrefix(one, "x/x; ")
+	if 1+len(one)+1 <= axmHeaderLineMax {
+		return []string{one}
+	}
+	k = strings.ToLower(k)
+
+	// The value as atoms that a split must not cut: a percent-encoded octet or a quoted-string
+	// escape pair stays whole.
+	encoded := strings.IndexFunc(v, func(r rune) bool { return (r < ' ' && r != '\t') || r > '~' }) >= 0
+	var atoms []string
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case encoded && (c <= ' ' || c >= 0x7f || strings.IndexByte("*'%()<>@,;:\\\"/[]?=", c) >= 0):
+			atoms = append(atoms, fmt.Sprintf("%%%02X", c))
+		case !encoded && (c == '"' || c == '\\'):
+			atoms = append(atoms, "\\"+string(c))
+		default:
+			atoms = append(atoms, string(c))
+		}
+	}
+
+	var (
+		out   []string
+		chunk strings.Builder
+	)
+	prefix := func(n int) (string, string) {
+		switch {
+		case encoded && n == 0:
+			return k + "*0*=utf-8''", ""
+		case encoded:
+			return fmt.Sprintf("%s*%d*=", k, n), ""
+		default:
+			return fmt.Sprintf("%s*%d=\"", k, n), "\""
+		}
+	}
+	pre, post := prefix(0)
+	for _, a := range atoms {
+		// " " + pre + chunk + post + ";" on a line of its own.
+		if chunk.Len() > 0 && 1+len(pre)+chunk.Len()+len(a)+len(post)+1 > axmHeaderLineFold {
+			out = append(out, pre+chunk.String()+post)
+			chunk.Reset()
+			pre, post = prefix(len(out))
+		}
+		chunk.WriteString(a)
+	}
+	return append(out, pre+chunk.String()+post)
 }
 
 func extractSrc(tag string) string {

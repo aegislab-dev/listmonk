@@ -36,10 +36,18 @@ var axmMimeNames = []struct {
 	{"tspecials", `x()<>@,;:/?=[]y.pdf`, `="x()<>@,;:/?=[]y.pdf"`},
 	{"percent", "100%.pdf", ""},
 	{"plain", "plain.pdf", ""},
+	// Long names (review of LST-124): one parameter line would pass the 998 octet limit of an
+	// SMTP line, so the name goes out in RFC 2231 continuations. 110 x "가" is the reviewer's case.
+	{"long korean", strings.Repeat("가", 110) + ".pdf", "*0*=utf-8''"},
+	{"long ascii", "[" + strings.Repeat(`a"b\c d;`, 150) + "].pdf", `*0="[a\"b\\c d;`},
+	// Just under the limit: one parameter, on its own folded line.
+	{"korean 100", strings.Repeat("가", 100) + ".pdf", "*=utf-8''"},
 }
 
 // axmCheckAttachmentHeader parses both headers of an attachment part and checks the names.
-func axmCheckAttachmentHeader(t *testing.T, h textproto.MIMEHeader, wantDisp, wantType, file, raw string) {
+// sent is false for a header read back from a received mail: the reader has unfolded it, so its
+// line lengths are checked on the raw DATA instead.
+func axmCheckAttachmentHeader(t *testing.T, h textproto.MIMEHeader, wantDisp, wantType, file, raw string, sent bool) {
 	t.Helper()
 	ct, cd := h.Get("Content-Type"), h.Get("Content-Disposition")
 
@@ -75,8 +83,29 @@ func axmCheckAttachmentHeader(t *testing.T, h textproto.MIMEHeader, wantDisp, wa
 			t.Errorf("Content-Disposition %q: want filename%s", cd, raw)
 		}
 	}
-	if strings.ContainsAny(ct+cd, "\r\n") {
-		t.Errorf("header has a line break: %q / %q", ct, cd)
+	if sent {
+		axmCheckHeaderLines(t, "Content-Type", ct)
+		axmCheckHeaderLines(t, "Content-Disposition", cd)
+	}
+}
+
+// axmSMTPLineMax is the longest line SMTP takes, without CRLF (RFC 5321 4.5.3.1.6, RFC 5322 2.1.1).
+const axmSMTPLineMax = 998
+
+// axmCheckHeaderLines checks that a header value only breaks as a fold (CRLF then a space) and
+// that every line of "Key: value" stays within the SMTP line limit.
+func axmCheckHeaderLines(t *testing.T, key, value string) {
+	t.Helper()
+	for i, l := range strings.Split(key+": "+value, "\r\n") {
+		if strings.ContainsAny(l, "\r\n") {
+			t.Errorf("%s: bare CR or LF in line %d: %q", key, i, l)
+		}
+		if i > 0 && !strings.HasPrefix(l, " ") {
+			t.Errorf("%s: line %d is not a folded line: %q", key, i, l)
+		}
+		if len(l) > axmSMTPLineMax {
+			t.Errorf("%s: line %d is %d octets, limit %d", key, i, len(l), axmSMTPLineMax)
+		}
 	}
 }
 
@@ -84,7 +113,10 @@ func TestAxmAttachmentHeaderFileNames(t *testing.T) {
 	for _, c := range axmMimeNames {
 		t.Run(c.name, func(t *testing.T) {
 			h := MakeAttachmentHeader(c.file, "", "")
-			axmCheckAttachmentHeader(t, h, "attachment", "application/octet-stream", c.file, c.raw)
+			if cd := h.Get("Content-Disposition"); strings.Contains(cd, "\r\n") {
+				t.Logf("folded:\nContent-Disposition: %s", cd)
+			}
+			axmCheckAttachmentHeader(t, h, "attachment", "application/octet-stream", c.file, c.raw, true)
 			if got := h.Get("Content-Transfer-Encoding"); got != "base64" {
 				t.Errorf("Content-Transfer-Encoding %q, want base64", got)
 			}
@@ -93,7 +125,7 @@ func TestAxmAttachmentHeaderFileNames(t *testing.T) {
 			}
 
 			h = MakeInlineAttachmentHeader(c.file, "", "image/png", "cid-1@listmonk")
-			axmCheckAttachmentHeader(t, h, "inline", "image/png", c.file, c.raw)
+			axmCheckAttachmentHeader(t, h, "inline", "image/png", c.file, c.raw, true)
 			if got := h.Get("Content-ID"); got != "<cid-1@listmonk>" {
 				t.Errorf("Content-ID %q", got)
 			}
@@ -224,6 +256,16 @@ func TestAxmAttachmentFileNamesOverSMTP(t *testing.T) {
 			t.Fatal("no mail received")
 		}
 
+		// Every line that went over SMTP stays within the line limit.
+		longest := 0
+		for i, l := range strings.Split(raw, "\r\n") {
+			longest = max(longest, len(l))
+			if len(l) > axmSMTPLineMax {
+				t.Errorf("inline=%v: DATA line %d is %d octets: %.80q...", inline, i, len(l), l)
+			}
+		}
+		t.Logf("inline=%v: longest DATA line %d octets", inline, longest)
+
 		msg, err := mail.ReadMessage(strings.NewReader(raw))
 		if err != nil {
 			t.Fatal(err)
@@ -253,7 +295,7 @@ func TestAxmAttachmentFileNamesOverSMTP(t *testing.T) {
 			}
 			t.Run(disp+"/"+c.name, func(t *testing.T) {
 				t.Logf("Content-Type: %s\nContent-Disposition: %s", p.header.Get("Content-Type"), cd)
-				axmCheckAttachmentHeader(t, p.header, disp, typ, c.file, c.raw)
+				axmCheckAttachmentHeader(t, p.header, disp, typ, c.file, c.raw, false)
 				b, err := base64.StdEncoding.DecodeString(strings.NewReplacer("\r", "", "\n", "").Replace(string(p.body)))
 				if err != nil || string(b) != string(want[c.file]) {
 					t.Errorf("content %q (%v), want %q", b, err, want[c.file])
