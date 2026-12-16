@@ -384,12 +384,25 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 	// would keep keys the request left out (a removed From header).
 	// An explicit "headers": null clears them, as before; leaving the key out
 	// keeps them.
+	//
+	// AXM (LST-123): the tags the same way. Left out, the stored tags stay (the save does not write
+	// them, also not the ones read above); null and an array are told apart. updated_at counts
+	// only as the request wrote it: o.UpdatedAt starts as the stored value read above.
 	var probe struct {
-		Headers json.RawMessage `json:"headers"`
+		Headers   json.RawMessage `json:"headers"`
+		Tags      json.RawMessage `json:"tags"`
+		UpdatedAt json.RawMessage `json:"updated_at"`
 	}
 	if body, err := io.ReadAll(c.Request().Body); err == nil {
 		c.Request().Body = io.NopCloser(bytes.NewReader(body))
 		_ = json.Unmarshal(body, &probe)
+	}
+	tagsIn := models.TagsInput{Given: len(probe.Tags) > 0, Null: string(bytes.TrimSpace(probe.Tags)) == "null"}
+	if len(probe.UpdatedAt) > 0 {
+		var seen string
+		if err := json.Unmarshal(probe.UpdatedAt, &seen); err == nil {
+			tagsIn.SeenAt = seen
+		}
 	}
 	o := campReq{Campaign: cm}
 	o.Headers = nil
@@ -464,17 +477,17 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 		// locked and scheduled this campaign meanwhile, the core rechecks that live status under
 		// the row lock and saves the rule with the schedule check in the same transaction.
 		out, err = a.core.UpdateCampaignWithRecentRule(c.Request().Context(), id, o.Campaign, o.ListIDs, o.MediaIDs,
-			*o.RecentRule, user.ID, a.scheduledSaveCheck)
+			*o.RecentRule, user.ID, a.scheduledSaveCheck, tagsIn)
 	} else if cm.Status == models.CampaignStatusScheduled {
 		// AXM (LST-67): a scheduled campaign goes out at its time with nothing between, so what
 		// it would reach is judged again when it is saved, and a save that leaves nobody to send
 		// to is refused (the schedule stays as it was).
-		out, err = a.core.UpdateScheduledCampaignBy(c.Request().Context(), id, o.Campaign, o.ListIDs, o.MediaIDs, user.ID, a.scheduledSaveCheck)
+		out, err = a.core.UpdateScheduledCampaignBy(c.Request().Context(), id, o.Campaign, o.ListIDs, o.MediaIDs, user.ID, a.scheduledSaveCheck, tagsIn)
 	} else {
 		// AXM (LST-71): a draft or paused campaign is saved under the campaign row lock, for the
 		// status it was read with. Another request may have scheduled it, or the sender started it,
 		// since that read.
-		out, err = a.core.UpdateDraftCampaign(c.Request().Context(), id, o.Campaign, o.ListIDs, o.MediaIDs, cm.Status)
+		out, err = a.core.UpdateDraftCampaign(c.Request().Context(), id, o.Campaign, o.ListIDs, o.MediaIDs, cm.Status, tagsIn)
 	}
 	if err != nil {
 		return err
@@ -512,12 +525,22 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return err
 	}
-	from := ""
-	if len(a.cfg.SenderDomains) > 0 && (req.Status == models.CampaignStatusRunning || req.Status == models.CampaignStatusScheduled) {
-		camp, err := a.core.GetCampaign(id, "", "")
-		if err != nil {
+	// A start, resume or schedule reads the campaign once for the checks below.
+	starting := req.Status == models.CampaignStatusRunning || req.Status == models.CampaignStatusScheduled
+	var camp models.Campaign
+	if starting {
+		var err error
+		if camp, err = a.core.GetCampaign(id, "", ""); err != nil {
 			return err
 		}
+		// AXM (LST-123): the Cairn sender sends this campaign: say so before anything about its
+		// sender. The status change refuses it again under the campaign lock.
+		if models.HasCairnSendTag(camp.Tags) {
+			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("campaigns.cairn.blocked"))
+		}
+	}
+	from := ""
+	if len(a.cfg.SenderDomains) > 0 && starting {
 		if err := a.requireVerifiedReply(&camp); err != nil {
 			return err
 		}
@@ -530,11 +553,7 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 	// button on the campaigns list, which sends without opening the campaign.
 	// A From that matches the list in another spelling is stored in the
 	// list's spelling as the campaign starts.
-	if len(a.cfg.SenderDomains) == 0 && (req.Status == models.CampaignStatusRunning || req.Status == models.CampaignStatusScheduled) {
-		camp, err := a.core.GetCampaign(id, "", "")
-		if err != nil {
-			return err
-		}
+	if len(a.cfg.SenderDomains) == 0 && starting {
 		if camp.Status == models.CampaignStatusDraft {
 			if len(a.cfg.FromAddresses) > 0 && hasFromHeader(camp.Headers) {
 				return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("campaigns.fromHeaderNotAllowed"))
@@ -550,11 +569,7 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 	}
 	// AXM (LST-108): a stored header that the tenant feature owns (written before it, or not through
 	// the API) stops a start or a schedule, as it stops a save.
-	if req.Status == models.CampaignStatusRunning || req.Status == models.CampaignStatusScheduled {
-		camp, err := a.core.GetCampaign(id, "", "")
-		if err != nil {
-			return err
-		}
+	if starting {
 		if camp.Status == models.CampaignStatusDraft || camp.Status == models.CampaignStatusPaused {
 			if name := badCampaignHeader(camp.Headers); name != "" {
 				return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("campaigns.headerNotAllowed", "name", name))

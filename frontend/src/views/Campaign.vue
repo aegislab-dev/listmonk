@@ -33,13 +33,13 @@
             </b-field>
             <b-field expanded v-if="canSend && canStart">
               <b-button expanded @click="startCampaign" :loading="loading.campaigns || savingCampaign" type="is-primary"
-                icon-left="rocket-launch-outline" data-cy="btn-start">
+                :disabled="cairnBlocked" icon-left="rocket-launch-outline" data-cy="btn-start">
                 {{ $t('campaigns.start') }}
               </b-button>
             </b-field>
             <b-field expanded v-if="canSend && canSchedule">
               <b-button expanded @click="startCampaign" :loading="loading.campaigns || savingCampaign" type="is-primary"
-                icon-left="clock-start" data-cy="btn-schedule">
+                :disabled="cairnBlocked" icon-left="clock-start" data-cy="btn-schedule">
                 {{ $t('campaigns.schedule') }}
               </b-button>
             </b-field>
@@ -51,6 +51,11 @@
             </b-field>
           </b-field>
         </div>
+        <!-- LST-123: the Cairn sender sends this campaign. Start, resume and schedule stay off, and why
+             is written out, not only on hover. Pause, cancel and unschedule stay as they are. -->
+        <p v-if="cairnBlocked" class="cairn-note" data-cy="cairn-blocked" role="note">
+          {{ data.status === 'scheduled' ? $t('campaigns.cairn.scheduled') : $t('campaigns.cairn.blocked') }}
+        </p>
         <!-- A finished campaign has no other button here: the follow-up entry goes in its place (LST-62). -->
         <div v-if="canFollowup" class="buttons is-right">
           <b-button type="is-primary is-light" icon-left="format-list-bulleted-square" data-cy="btn-campaign-followup"
@@ -76,7 +81,7 @@
       <campaign-send-confirm v-if="sendAsk" :campaign-id="sendAsk.id" :status="sendAsk.status"
         :campaign-name="sendAsk.name" :review="!!sendAsk.review" :review-version="sendAsk.reviewVersion || ''" :initial="sendAsk.initial || null"
         @busy="(b) => { if (sendAsk) sendAsk.busy = b; }" @done="onSendDone" @failed="onSendFailed"
-        @unscheduled="onUnscheduled" @gone="onSendRefresh" @kept="onSendRefresh" />
+        @unscheduled="onUnscheduled" @gone="onSendRefresh" @kept="onSendRefresh" @refused="onSendRefresh" />
     </b-modal>
 
     <b-tabs type="is-boxed" :animated="false" v-model="activeTab" @input="onTab">
@@ -85,6 +90,9 @@
         <section class="wrap">
           <b-notification v-if="replyError" type="is-danger is-light" :closable="false" role="alert">
             {{ replyError }}
+          </b-notification>
+          <b-notification v-if="tagConflict" type="is-danger is-light" :closable="false" role="alert" data-cy="cairn-tag-conflict">
+            {{ tagConflict }}
           </b-notification>
           <div class="columns">
             <div class="column is-7">
@@ -178,6 +186,10 @@
                   <b-taginput v-model="form.tags" name="tags" :disabled="!canEdit" ellipsis icon="tag-outline"
                     :placeholder="$t('globals.terms.tags')" />
                 </b-field>
+                <!-- LST-123: taking the Cairn tag off is saved only with the save button. -->
+                <p v-if="cairnRemovePending" class="cairn-note is-warn" data-cy="cairn-remove-pending" role="note">
+                  {{ $t('campaigns.cairn.removePending', { save: $t('globals.buttons.saveChanges') }) }}
+                </p>
                 <hr />
 
                 <div class="columns">
@@ -412,6 +424,7 @@ import CampaignSendConfirm from '../components/CampaignSendConfirm.vue';
 import { isSenderDomain } from '../senders';
 import { sendConfirmModel } from '../send-confirm';
 import { defaultRecentRule, recentRulePayload } from '../recent-send-exclude';
+import { hasCairnTag, tagFields, tagsAfterSave } from '../cairn-tag';
 import {
   browserDiffers, browserZoneName, instantToWall, KST, mergeAttribs, otherZoneLines, splitAttribs, TZ_ATTRIB, wallToInstant,
 } from '../schedule-time';
@@ -471,6 +484,12 @@ export default Vue.extend({
       recentRuleLoaded: false,
       recentRuleError: '',
       createdDraftId: 0,
+      // LST-123: the tags and the updated_at (as the server wrote it) of the last answer of the
+      // server. A save sends the tags only when the page changed them.
+      savedTags: [],
+      savedVersion: '',
+      // A save refused because it would take the Cairn send tag off (409).
+      tagConflict: '',
       // The list IDs the created draft was saved with (the page stays new while its rule fails).
       createdLists: [],
       savingCampaign: false,
@@ -659,7 +678,8 @@ export default Vue.extend({
           this.sendTest();
           break;
         default:
-          this.updateCampaign().catch(() => {});
+          // The save button: the only save that may take the Cairn send tag off (LST-123).
+          this.updateCampaign(undefined, { explicit: true }).catch(() => {});
           break;
       }
     },
@@ -728,6 +748,21 @@ export default Vue.extend({
       };
       this.form.fromChoice = this.fromChoiceOf(data);
       this.isAttachFieldVisible = this.form.media.length > 0;
+      // The page's tags and the tags the server has are kept apart (LST-123).
+      this.form.tags = [...(data.tags || [])];
+      this.savedTags = [...(data.tags || [])];
+      this.savedVersion = data.updatedAt || '';
+      this.tagConflict = '';
+    },
+
+    // After an answer of the server that may carry other tags than the page has (LST-123).
+    // sentFrom: the page's tags when the request left.
+    syncTags(d, sentFrom) {
+      this.form.tags = tagsAfterSave({
+        before: this.savedTags, answer: d.tags, sentFrom, now: this.form.tags,
+      });
+      this.savedTags = [...(d.tags || [])];
+      this.savedVersion = d.updatedAt || '';
     },
 
     getCampaign(id) {
@@ -825,6 +860,8 @@ export default Vue.extend({
     },
 
     async createCampaign() {
+      // The page's tags when the request leaves (a copy: the tag input changes the array in place).
+      const sentFrom = [...(this.form.tags || [])];
       const data = {
         archiveSlug: this.form.subject,
         name: this.form.name,
@@ -834,7 +871,7 @@ export default Vue.extend({
         content_type: this.form.content.contentType,
         messenger: this.form.messenger,
         type: 'regular',
-        tags: this.form.tags,
+        tags: sentFrom,
         send_at: this.form.sendLater ? this.form.sendAtDate : null,
         headers: this.form.headers,
         attribs: this.form.attribs,
@@ -843,9 +880,22 @@ export default Vue.extend({
 
       this.savingCampaign = true;
       try {
-        // If the draft was created but saving the rule failed, retry on the same draft.
-        const d = this.createdDraftId ? await this.$api.updateCampaign(this.createdDraftId, data)
-          : await this.$api.createCampaign(data);
+        // If the draft was created but saving the rule failed, retry on the same draft. The retry
+        // sends the tags only when they changed since, and never takes the Cairn send tag off: only
+        // the save button of the campaign page does (LST-123 review: a second retry dropped a tag
+        // that Cairn put on after the first one, which the page had not shown).
+        let d;
+        if (this.createdDraftId) {
+          const { tags, ...rest } = data;
+          const { fields } = tagFields({
+            saved: this.savedTags, form: tags, version: this.savedVersion, explicit: false,
+          });
+          d = await this.$api.updateCampaign(this.createdDraftId, { ...rest, ...fields });
+        } else {
+          d = await this.$api.createCampaign(data);
+        }
+        // The page shows the tags the server has now, keeping edits made while waiting.
+        this.syncTags(d, sentFrom);
         this.createdDraftId = d.id;
         this.createdLists = data.lists;
         await this.saveRecentRule(d.id);
@@ -904,8 +954,9 @@ export default Vue.extend({
       }
     },
 
-    // quiet: no notice (the start shows it after its questions).
-    async updateCampaign(typ, { quiet = false } = {}) {
+    // quiet: no notice (the start shows it after its questions). explicit: the save button
+    // (LST-123: only it may take the Cairn send tag off).
+    async updateCampaign(typ, { quiet = false, explicit = false } = {}) {
       if (this.savingCampaign) return undefined;
       if (this.campaignNeedsRefresh) {
         if (!this.loading.campaigns) await this.refreshCampaign(this.data.id);
@@ -922,7 +973,6 @@ export default Vue.extend({
         ...this.senderFields(),
         messenger: this.form.messenger,
         type: 'regular',
-        tags: this.form.tags,
         send_at: this.form.sendLater ? this.form.sendAtDate : null,
         headers: this.form.headers,
         attribs: this.form.attribs,
@@ -950,6 +1000,13 @@ export default Vue.extend({
       const recentRuleWasDirty = this.recentRuleDirty;
       if (recentRuleWasDirty) data.recent_rule = recentRulePayload(this.recentRule);
 
+      // LST-123: the tags go only when the page changed them. The server keeps what it has
+      // otherwise, also a Cairn send tag put on after this page was read.
+      const tagsSent = [...(this.form.tags || [])];
+      Object.assign(data, tagFields({
+        saved: this.savedTags, form: tagsSent, version: this.savedVersion, explicit,
+      }).fields);
+
       let typMsg = 'globals.messages.updated';
       if (typ === 'start') {
         typMsg = 'campaigns.started';
@@ -964,9 +1021,15 @@ export default Vue.extend({
       try {
         const d = await this.$api.updateCampaign(this.data.id, data).catch((err) => {
           if (this.senderPolicyEnabled) this.replyError = err.response?.data?.message || '';
+          // The save would have taken the Cairn send tag off a campaign changed since this page
+          // read it: nothing was saved, the page keeps its edits and says to check again.
+          const msg = err.response?.data?.message || '';
+          if (err.response?.status === 409 && msg === this.$t('campaigns.cairn.tagKept')) this.tagConflict = msg;
           throw err;
         });
         this.data = d;
+        this.syncTags(d, tagsSent);
+        this.tagConflict = '';
         this.form.fromEmail = d.fromEmail;
         this.form.fromChoice = this.fromChoiceOf(d);
         this.form.replyTo = d.replyTo;
@@ -1039,7 +1102,7 @@ export default Vue.extend({
     // server refuses the change when the campaign was edited after the window read it.
     // Cancelling the window leaves the edits saved (approved LST-48 design, A1 note).
     async startCampaign() {
-      if (this.savingCampaign || (!this.canStart && !this.canSchedule)) {
+      if (this.savingCampaign || (!this.canStart && !this.canSchedule) || this.cairnBlocked) {
         return;
       }
 
@@ -1054,6 +1117,11 @@ export default Vue.extend({
         return;
       }
       if (!saved) return;
+      // LST-123: the Cairn sender took the campaign up while the page was saving it.
+      if (hasCairnTag(saved.tags)) {
+        this.$utils.toast(this.$t('campaigns.cairn.startStopped'), 'is-danger');
+        return;
+      }
 
       // The window shows the campaign as saved and, when confirmed, only changes its status.
       this.sendAsk = {
@@ -1141,6 +1209,9 @@ export default Vue.extend({
     unscheduleCampaign() {
       this.$api.changeCampaignStatus(this.data.id, 'draft').then((d) => {
         this.data = d;
+        // A status change sends no tags: tags edited on the page and not saved yet stay as edited
+        // (LST-123 review), and a Cairn tag the server has and the page had not seen is added.
+        this.syncTags(d, this.savedTags);
       });
     },
   },
@@ -1340,6 +1411,18 @@ export default Vue.extend({
       return (this.data.status === 'draft' || this.data.status === 'paused') && !this.form.sendLater;
     },
 
+    // LST-123: the Cairn sender sends the campaign (the saved tags), or the page is about to say so
+    // (the tags being edited). Start, resume and schedule are off for both.
+    cairnBlocked() {
+      return this.isEditing && ['draft', 'paused', 'scheduled'].includes(this.data.status)
+        && (hasCairnTag(this.data.tags) || hasCairnTag(this.form.tags));
+    },
+
+    // The Cairn send tag was taken off on the page and is not saved yet.
+    cairnRemovePending() {
+      return this.isEditing && this.canEdit && hasCairnTag(this.savedTags) && !hasCairnTag(this.form.tags);
+    },
+
     canArchive() {
       return this.data.status !== 'cancelled' && this.data.type !== 'optin';
     },
@@ -1525,4 +1608,9 @@ export default Vue.extend({
   display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; overflow-wrap: anywhere;
 }
 .sender-readonly + .help { line-height: 1.7; }
+.cairn-note {
+  margin-top: .5rem; padding: .5rem .75rem; background: #eff5fb; border: 1px solid #c6dcf0; border-radius: 6px;
+  font-size: .8125rem; color: #1d4f7a; line-height: 1.5; word-break: keep-all;
+}
+.cairn-note.is-warn { background: #fff8e1; border-color: #f1dc9a; color: #614600; margin: -.25rem 0 .75rem; }
 </style>

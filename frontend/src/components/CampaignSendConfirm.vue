@@ -8,6 +8,11 @@
     </header>
 
     <section class="modal-card-body">
+      <!-- LST-123: the server refused the start because the Cairn sender sends the campaign (it was
+           tagged after the window read it, or the window could not read it). Said here, not only in a toast. -->
+      <b-notification v-if="refusal" type="is-danger is-light" :closable="false" role="alert" data-cy="send-refused">
+        {{ refusal }}
+      </b-notification>
       <!-- Loading -->
       <div v-if="state === 'loading'" data-cy="send-loading">
         <div v-if="campaignName" class="send-row" data-cy="send-campaign">
@@ -56,80 +61,84 @@
             <div class="send-k">{{ $t('campaigns.sendConfirm.row.campaign') }}</div>
             <div class="send-v">{{ pf.name }}</div>
           </div>
-          <!-- Read again after a change (approved design A7): the campaign and its recipients,
-               and of the other rows only those that changed, with what they were. -->
-          <div v-if="shows('subject')" class="send-row" data-cy="send-subject">
-            <div class="send-k">{{ $t('campaigns.sendConfirm.row.subject') }}</div>
-            <div class="send-v">
-              <span data-cy="send-subject-text">{{ pf.subject }}</span>
-              <div v-if="subjectNoteKey" class="help" data-cy="send-subject-rendered" :data-note="pf.subjectNote">{{ $t(subjectNoteKey) }}</div>
-              <div v-if="stale" class="send-was" data-cy="send-subject-was">{{ $t('campaigns.sendConfirm.wasText', { text: prev.subject }) }}</div>
+          <!-- LST-123: a campaign that the Cairn sender sends is not sent from here: only its name and
+               the reason are shown, no count or schedule that would read as a send. -->
+          <template v-if="!model.cairn">
+            <!-- Read again after a change (approved design A7): the campaign and its recipients,
+                 and of the other rows only those that changed, with what they were. -->
+            <div v-if="shows('subject')" class="send-row" data-cy="send-subject">
+              <div class="send-k">{{ $t('campaigns.sendConfirm.row.subject') }}</div>
+              <div class="send-v">
+                <span data-cy="send-subject-text">{{ pf.subject }}</span>
+                <div v-if="subjectNoteKey" class="help" data-cy="send-subject-rendered" :data-note="pf.subjectNote">{{ $t(subjectNoteKey) }}</div>
+                <div v-if="stale" class="send-was" data-cy="send-subject-was">{{ $t('campaigns.sendConfirm.wasText', { text: prev.subject }) }}</div>
+              </div>
             </div>
-          </div>
-          <div v-if="shows('from')" class="send-row" data-cy="send-from">
-            <div class="send-k">{{ $t('campaigns.sendConfirm.row.from') }}</div>
-            <div class="send-v">
-              {{ pf.fromEmail }}
-              <span class="has-text-grey">
-                · {{ pf.replyTo ? $t('campaigns.sendConfirm.replyTo', { email: pf.replyTo }) : $t('campaigns.sendConfirm.replyOwn') }}
-              </span>
-              <div v-if="pf.senderPerSubscriber" class="help" data-cy="send-from-per-subscriber">{{ $t('campaigns.sendConfirm.senderPerSubscriber') }}</div>
-              <div v-if="stale" class="send-was" data-cy="send-from-was">{{ $t('campaigns.sendConfirm.wasText', { text: prev.from }) }}</div>
-            </div>
-          </div>
-          <div class="send-row" data-cy="send-lists">
-            <div class="send-k">{{ $t('campaigns.sendConfirm.row.lists') }}</div>
-            <div class="send-v">
-              <div v-for="(l, i) in pf.lists" :key="`${l.id}-${i}`" class="send-list" :data-cy="`send-list-${l.id || 'deleted'}`">
-                <b-tag type="is-info is-light">{{ l.name }}</b-tag>
-                <b-tag v-if="l.dynamic" type="is-light">{{ $t('campaigns.sendConfirm.dynamic') }}</b-tag>
-                <b-tag v-if="l.deleted" type="is-danger is-light">{{ $t('campaigns.sendConfirm.deleted') }}</b-tag>
-                <strong v-if="!isResume" class="ml-1" data-cy="send-list-count">{{ $t('campaigns.sendConfirm.people', { n: l.count }) }}</strong>
-                <span v-if="wasCount(l) !== null" class="send-was" data-cy="send-list-was">
-                  {{ $t('campaigns.sendConfirm.was', { n: wasCount(l) }) }}
+            <div v-if="shows('from')" class="send-row" data-cy="send-from">
+              <div class="send-k">{{ $t('campaigns.sendConfirm.row.from') }}</div>
+              <div class="send-v">
+                {{ pf.fromEmail }}
+                <span class="has-text-grey">
+                  · {{ pf.replyTo ? $t('campaigns.sendConfirm.replyTo', { email: pf.replyTo }) : $t('campaigns.sendConfirm.replyOwn') }}
                 </span>
+                <div v-if="pf.senderPerSubscriber" class="help" data-cy="send-from-per-subscriber">{{ $t('campaigns.sendConfirm.senderPerSubscriber') }}</div>
+                <div v-if="stale" class="send-was" data-cy="send-from-was">{{ $t('campaigns.sendConfirm.wasText', { text: prev.from }) }}</div>
               </div>
-              <div v-if="!isResume && (sumParts.length || totalWas !== null)" class="send-sum" data-cy="send-recipients">
-                {{ sumParts.length ? sumParts.join(' · ') : $t('campaigns.sendConfirm.total', { n: pf.recipients }) }}
-                <span v-if="totalWas !== null" class="send-was" data-cy="send-recipients-was">{{ $t('campaigns.sendConfirm.was', { n: totalWas }) }}</span>
-              </div>
-              <div v-if="isResume" class="send-sum" data-cy="send-recipients">
-                {{ $t('campaigns.sendConfirm.remaining', { n: pf.remaining }) }}
-                <span v-if="totalWas !== null" class="send-was" data-cy="send-recipients-was">{{ $t('campaigns.sendConfirm.was', { n: totalWas }) }}</span>
-              </div>
-              <div v-if="model.zero" class="send-sum lv-block-text" data-cy="send-zero">{{ $t('campaigns.sendConfirm.zeroSummary') }}</div>
             </div>
-          </div>
+            <div class="send-row" data-cy="send-lists">
+              <div class="send-k">{{ $t('campaigns.sendConfirm.row.lists') }}</div>
+              <div class="send-v">
+                <div v-for="(l, i) in pf.lists" :key="`${l.id}-${i}`" class="send-list" :data-cy="`send-list-${l.id || 'deleted'}`">
+                  <b-tag type="is-info is-light">{{ l.name }}</b-tag>
+                  <b-tag v-if="l.dynamic" type="is-light">{{ $t('campaigns.sendConfirm.dynamic') }}</b-tag>
+                  <b-tag v-if="l.deleted" type="is-danger is-light">{{ $t('campaigns.sendConfirm.deleted') }}</b-tag>
+                  <strong v-if="!isResume" class="ml-1" data-cy="send-list-count">{{ $t('campaigns.sendConfirm.people', { n: l.count }) }}</strong>
+                  <span v-if="wasCount(l) !== null" class="send-was" data-cy="send-list-was">
+                    {{ $t('campaigns.sendConfirm.was', { n: wasCount(l) }) }}
+                  </span>
+                </div>
+                <div v-if="!isResume && (sumParts.length || totalWas !== null)" class="send-sum" data-cy="send-recipients">
+                  {{ sumParts.length ? sumParts.join(' · ') : $t('campaigns.sendConfirm.total', { n: pf.recipients }) }}
+                  <span v-if="totalWas !== null" class="send-was" data-cy="send-recipients-was">{{ $t('campaigns.sendConfirm.was', { n: totalWas }) }}</span>
+                </div>
+                <div v-if="isResume" class="send-sum" data-cy="send-recipients">
+                  {{ $t('campaigns.sendConfirm.remaining', { n: pf.remaining }) }}
+                  <span v-if="totalWas !== null" class="send-was" data-cy="send-recipients-was">{{ $t('campaigns.sendConfirm.was', { n: totalWas }) }}</span>
+                </div>
+                <div v-if="model.zero" class="send-sum lv-block-text" data-cy="send-zero">{{ $t('campaigns.sendConfirm.zeroSummary') }}</div>
+              </div>
+            </div>
 
-          <!-- When -->
-          <div v-if="model.mode === 'start' && shows('when')" class="send-row" data-cy="send-when">
-            <div class="send-k">{{ $t('campaigns.sendConfirm.row.when') }}</div>
-            <div class="send-v">
-              <strong>{{ $t('campaigns.sendConfirm.now') }}</strong>
-              <div v-if="stale" class="send-was" data-cy="send-when-was">{{ $t('campaigns.sendConfirm.wasText', { text: prev.when }) }}</div>
-            </div>
-          </div>
-          <div v-if="model.when && shows('when')" class="send-row" data-cy="send-schedule">
-            <div class="send-k">{{ $t('campaigns.sendConfirm.row.schedule') }}</div>
-            <div class="send-v">
-              <strong data-cy="send-schedule-time">{{ model.when.text }}</strong>
-              <div data-cy="send-schedule-zone">
-                {{ $t('campaigns.sendConfirm.zone', { zone: model.when.zone, offset: model.when.offset }) }}
+            <!-- When -->
+            <div v-if="model.mode === 'start' && shows('when')" class="send-row" data-cy="send-when">
+              <div class="send-k">{{ $t('campaigns.sendConfirm.row.when') }}</div>
+              <div class="send-v">
+                <strong>{{ $t('campaigns.sendConfirm.now') }}</strong>
+                <div v-if="stale" class="send-was" data-cy="send-when-was">{{ $t('campaigns.sendConfirm.wasText', { text: prev.when }) }}</div>
               </div>
-              <div v-if="until" class="has-text-grey" data-cy="send-schedule-until">{{ $t(until.key, until.params) }}</div>
-              <div v-if="model.other" class="send-tz-other" data-cy="send-schedule-other">
-                {{ $t('campaigns.sendConfirm.zoneOther', { kst: `${model.other.text} (${model.other.offset})` }) }}
+            </div>
+            <div v-if="model.when && shows('when')" class="send-row" data-cy="send-schedule">
+              <div class="send-k">{{ $t('campaigns.sendConfirm.row.schedule') }}</div>
+              <div class="send-v">
+                <strong data-cy="send-schedule-time">{{ model.when.text }}</strong>
+                <div data-cy="send-schedule-zone">
+                  {{ $t('campaigns.sendConfirm.zone', { zone: model.when.zone, offset: model.when.offset }) }}
+                </div>
+                <div v-if="until" class="has-text-grey" data-cy="send-schedule-until">{{ $t(until.key, until.params) }}</div>
+                <div v-if="model.other" class="send-tz-other" data-cy="send-schedule-other">
+                  {{ $t('campaigns.sendConfirm.zoneOther', { kst: `${model.other.text} (${model.other.offset})` }) }}
+                </div>
+                <div v-if="stale" class="send-was" data-cy="send-when-was">{{ $t('campaigns.sendConfirm.wasText', { text: prev.when }) }}</div>
               </div>
-              <div v-if="stale" class="send-was" data-cy="send-when-was">{{ $t('campaigns.sendConfirm.wasText', { text: prev.when }) }}</div>
             </div>
-          </div>
-          <div v-if="isResume && !(pf.recent && (pf.recent.enabled || pf.recent.held))" class="send-row" data-cy="send-progress">
-            <div class="send-k">{{ $t('campaigns.sendConfirm.row.progress') }}</div>
-            <div class="send-v">
-              <progress class="progress is-small is-info mb-1" :value="pf.sent" :max="Math.max(progress.total, 1)" />
-              <div class="has-text-grey" data-cy="send-progress-text">{{ progressText }}</div>
+            <div v-if="isResume && !(pf.recent && (pf.recent.enabled || pf.recent.held))" class="send-row" data-cy="send-progress">
+              <div class="send-k">{{ $t('campaigns.sendConfirm.row.progress') }}</div>
+              <div class="send-v">
+                <progress class="progress is-small is-info mb-1" :value="pf.sent" :max="Math.max(progress.total, 1)" />
+                <div class="has-text-grey" data-cy="send-progress-text">{{ progressText }}</div>
+              </div>
             </div>
-          </div>
+          </template>
         </div>
 
         <div class="send-checks" data-cy="send-checks">
@@ -149,7 +158,7 @@
           </ul>
         </div>
 
-        <p v-if="model.asOf" class="help" data-cy="send-asof">
+        <p v-if="model.asOf && !model.cairn" class="help" data-cy="send-asof">
           {{ $t(isResume ? 'campaigns.sendConfirm.asOfResume' : 'campaigns.sendConfirm.asOf', { time: asOfText }) }}
         </p>
       </template>
@@ -169,7 +178,7 @@
       </template>
       <template v-else>
         <b-button data-cy="send-cancel" :disabled="busy" @click="$parent.close()">{{ $t('globals.buttons.cancel') }}</b-button>
-        <b-button v-if="state === 'error'" type="is-warning" data-cy="send-ok" :loading="busy" @click="confirm(true)">
+        <b-button v-if="state === 'error'" type="is-warning" data-cy="send-ok" :disabled="!!refusal" :loading="busy" @click="confirm(true)">
           {{ $t('campaigns.sendConfirm.confirmBlind') }}
         </b-button>
         <b-button v-else type="is-primary" data-cy="send-ok" :class="{ 'send-ok-warn': model && model.warnings }"
@@ -261,6 +270,8 @@ export default Vue.extend({
       // time by the server, as the send does (a browser clock may be behind).
       skew: 0,
       now: new Date(),
+      // LST-123: the server's reason when it refused the start for the Cairn sender.
+      refusal: '',
       icons: {
         ok: '✓', warn: '!', block: '✕', info: 'i',
       },
@@ -601,7 +612,20 @@ export default Vue.extend({
           await this.load();
           return;
         }
-        this.$utils.toast((err.response && err.response.data && err.response.data.message) || err.message, 'is-danger');
+        // LST-123: the Cairn sender sends the campaign now. The window stays with the reason and reads
+        // the checks again (they say the same); the page reads the campaign again.
+        const msg = (err.response && err.response.data && err.response.data.message) || '';
+        if (err.response && err.response.status === 400 && msg === this.$t('campaigns.cairn.blocked')) {
+          // Short: the checks read again below say why, once.
+          this.refusal = this.$t('campaigns.cairn.refused');
+          this.stale = false;
+          this.prev = null;
+          this.busy = false;
+          this.$emit('refused');
+          await this.load();
+          return;
+        }
+        this.$utils.toast(msg || err.message, 'is-danger');
         this.$emit('failed', err);
         this.$parent.close();
       } finally {

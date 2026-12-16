@@ -165,11 +165,15 @@ export const sendConfirmModel = (pf, { tz, lang = 'ko', now = new Date() } = {})
     && (pf.recent.enabled || pf.recent.heldInAudience > 0) ? pf.recent : null;
   const all = checkLines(pf);
   const blocked = all.some((c) => c.level === 'block');
+  // LST-123: the Cairn sender sends this campaign. Nothing is started here: that is the only line
+  // (no count, no tracking), with its own title.
+  const cairn = all.some((c) => c.level === 'block' && c.name === 'cairn.sending');
   // Nobody to send to (approved design A5): the reason is the only line. Otherwise (a From the
   // send refuses) every line stays, the blocking one first: the rest is to be fixed too (A2).
   const nobody = all.some((c) => c.level === 'block' && (c.name === 'recipients.zero' || c.name === 'lists.none'));
-  const checks = nobody ? all.filter((c) => c.level === 'block') : all;
-  const warnings = all.filter((c) => c.level === 'warn').length;
+  let checks = nobody ? all.filter((c) => c.level === 'block') : all;
+  if (cairn) checks = all.filter((c) => c.name === 'cairn.sending');
+  const warnings = cairn ? 0 : all.filter((c) => c.level === 'warn').length;
   // A paused campaign with a send time is scheduled by the status change, not sent at once.
   const timed = (schedule || scheduled || resume) && pf.sendAt;
   const when = timed ? scheduleDisplay(pf.sendAt, { tz, lang }) : null;
@@ -178,7 +182,8 @@ export const sendConfirmModel = (pf, { tz, lang = 'ko', now = new Date() } = {})
   let title;
   if (blocked) {
     let why = 'zero';
-    if (checks.some((c) => c.name === 'lists.none')) why = 'noList';
+    if (cairn) why = 'cairn';
+    else if (checks.some((c) => c.name === 'lists.none')) why = 'noList';
     else if (checks.some((c) => c.name === 'from.refused')) why = 'fromRefused';
     title = { key: `${K}.title.${why}`, params: {} };
   } else if (resume && when && until) {
@@ -213,7 +218,7 @@ export const sendConfirmModel = (pf, { tz, lang = 'ko', now = new Date() } = {})
   let confirmKey = scheduled
     ? `${K}.review.keep`
     : `${K}.${warnings && !blocked ? 'confirmAnyway' : 'confirm'}.${pf.mode}`;
-  if (!scheduled && checks.some((c) => c.level === 'block' && c.name.startsWith('recent.'))) {
+  if (!scheduled && checks.some((c) => c.level === 'block' && (c.name.startsWith('recent.') || c.name === 'cairn.sending'))) {
     confirmKey = `${K}.confirm.blocked`;
   }
   const targetStatus = schedule ? 'scheduled' : 'running';
@@ -240,7 +245,8 @@ export const sendConfirmModel = (pf, { tz, lang = 'ko', now = new Date() } = {})
       : null,
     overlap: pf.overlap || 0,
     excluded: pf.excluded || 0,
-    zero: !resume && n === 0 && !recent,
+    zero: !cairn && !resume && n === 0 && !recent,
+    cairn,
     // The rule leaves out some of the recipients: the line that sums it up (null when none).
     recent,
     asOf,

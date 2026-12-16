@@ -133,13 +133,14 @@ func (c *Core) checkCampaignSeen(tx *sqlx.Tx, id int, seenAt string) error {
 
 // lockCampaignState reads, on the transaction and locked for it, what a status change of
 // campaign id is judged by (LST-48): its ID, status and send time, and whether the send time
-// has come by the database's clock, the one the sender goes by (next-campaigns).
+// has come by the database's clock, the one the sender goes by (next-campaigns). Its tags too
+// (LST-123: a campaign that the Cairn sender sends is not started here).
 func (c *Core) lockCampaignState(tx *sqlx.Tx, id int) (models.Campaign, bool, error) {
 	var (
 		cm  models.Campaign
 		due bool
 	)
-	err := tx.Get(&cm, `SELECT id, status, send_at, type, started_at, last_subscriber_id, sent, axm_legacy_send_history
+	err := tx.Get(&cm, `SELECT id, status, send_at, type, started_at, last_subscriber_id, sent, axm_legacy_send_history, tags
 		FROM campaigns WHERE id = $1 FOR UPDATE`, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return cm, false, echo.NewHTTPError(http.StatusBadRequest,
@@ -308,26 +309,31 @@ type ScheduledCheck func(hasLists, hasRecipients bool) error
 // that has already picked up the campaign wins the race. The sender skips locked rows and
 // discards counts from an older row version if a save commits while it is counting.
 func (c *Core) UpdateScheduledCampaign(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, check ScheduledCheck) (models.Campaign, error) {
-	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, nil, 0, check, true, "")
+	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, nil, 0, check, true, "", writeTags)
 }
 
+// writeTags is a save that writes the tags it has (LST-123), without the stored version: it can
+// not take the Cairn send tag off.
+var writeTags = models.TagsInput{Given: true}
+
 // UpdateScheduledCampaignBy is UpdateScheduledCampaign for a save by user userID (LST-108: a scheduled
-// campaign whose snapshot has no team takes the team of the user who saves it).
-func (c *Core) UpdateScheduledCampaignBy(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, userID int, check ScheduledCheck) (models.Campaign, error) {
-	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, nil, userID, check, true, "")
+// campaign whose snapshot has no team takes the team of the user who saves it). tags is what the
+// request said about the tags (LST-123).
+func (c *Core) UpdateScheduledCampaignBy(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, userID int, check ScheduledCheck, tags models.TagsInput) (models.Campaign, error) {
+	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, nil, userID, check, true, "", tags)
 }
 
 // UpdateScheduledCampaignWithRecentRule atomically saves a scheduled campaign, its replacement
 // recent-send rule, and the recipient check that decides whether the new schedule is viable.
 func (c *Core) UpdateScheduledCampaignWithRecentRule(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, rule models.RecentRule, userID int, check ScheduledCheck) (models.Campaign, error) {
-	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, &rule, userID, check, true, "")
+	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, &rule, userID, check, true, "", writeTags)
 }
 
 // UpdateCampaignWithRecentRule saves a campaign edit and its dirty rule after locking the live
 // campaign status. The status read in the HTTP handler is only a permission check: another editor
 // may schedule the draft while this request is in flight.
-func (c *Core) UpdateCampaignWithRecentRule(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, rule models.RecentRule, userID int, check ScheduledCheck) (models.Campaign, error) {
-	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, &rule, userID, check, false, "")
+func (c *Core) UpdateCampaignWithRecentRule(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, rule models.RecentRule, userID int, check ScheduledCheck, tags models.TagsInput) (models.Campaign, error) {
+	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, &rule, userID, check, false, "", tags)
 }
 
 // UpdateDraftCampaign saves an edit of a draft or paused campaign under the campaign row lock
@@ -337,11 +343,11 @@ func (c *Core) UpdateCampaignWithRecentRule(ctx context.Context, id int, o model
 // scheduled save's check, or rewrote the body and lists of one that was already sending. Under
 // the lock a status that is not the one the edit was judged for is refused: 409 when the
 // campaign can still be edited (the editor reads it again), 400 when it can not.
-func (c *Core) UpdateDraftCampaign(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, expect string) (models.Campaign, error) {
-	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, nil, 0, nil, false, expect)
+func (c *Core) UpdateDraftCampaign(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, expect string, tags models.TagsInput) (models.Campaign, error) {
+	return c.updateCampaignSave(ctx, id, o, listIDs, mediaIDs, nil, 0, nil, false, expect, tags)
 }
 
-func (c *Core) updateCampaignSave(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, rule *models.RecentRule, userID int, check ScheduledCheck, requireScheduled bool, expect string) (models.Campaign, error) {
+func (c *Core) updateCampaignSave(ctx context.Context, id int, o models.Campaign, listIDs, mediaIDs []int, rule *models.RecentRule, userID int, check ScheduledCheck, requireScheduled bool, expect string, tags models.TagsInput) (models.Campaign, error) {
 	tx, err := c.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return models.Campaign{}, err
@@ -355,8 +361,10 @@ func (c *Core) updateCampaignSave(ctx context.Context, id int, o models.Campaign
 		LastSubscriberID int    `db:"last_subscriber_id"`
 		Started          bool   `db:"started"`
 		Messenger        string `db:"messenger"`
+		Cairn            bool   `db:"cairn"`
 	}
-	if err := tx.GetContext(ctx, &before, `SELECT status, type, last_subscriber_id, started_at IS NOT NULL AS started, messenger FROM campaigns WHERE id = $1 FOR NO KEY UPDATE`, id); err != nil {
+	if err := tx.GetContext(ctx, &before, `SELECT status, type, last_subscriber_id, started_at IS NOT NULL AS started, messenger,
+		COALESCE($2 = ANY(tags), FALSE) AS cairn FROM campaigns WHERE id = $1 FOR NO KEY UPDATE`, id, models.CairnSendTag); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return models.Campaign{}, echo.NewHTTPError(http.StatusBadRequest,
 				c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.campaign}"))
@@ -379,8 +387,12 @@ func (c *Core) updateCampaignSave(ctx context.Context, id int, o models.Campaign
 	if rule != nil && !models.CanEditRecentRule(before.Status, before.Started) {
 		return models.Campaign{}, echo.NewHTTPError(http.StatusBadRequest, c.i18n.T("campaigns.cantUpdate"))
 	}
+	dropCairn, err := c.confirmCairnTagDrop(ctx, tx, id, before.Cairn, o.Tags, tags)
+	if err != nil {
+		return models.Campaign{}, err
+	}
 
-	if _, err := run(c.q.UpdateCampaign).ExecContext(ctx, updateCampaignArgs(id, o, listIDs, mediaIDs)...); err != nil {
+	if _, err := run(c.q.UpdateCampaign).ExecContext(ctx, updateCampaignArgs(id, o, listIDs, mediaIDs, tags.Given, dropCairn)...); err != nil {
 		return models.Campaign{}, c.updateCampaignErr(err)
 	}
 	// AXM (LST-108): the snapshot of a scheduled campaign was taken for the messenger it had then.
@@ -433,6 +445,34 @@ func (c *Core) updateCampaignSave(ctx context.Context, id int, o models.Campaign
 		return models.Campaign{}, err
 	}
 	return saved, nil
+}
+
+// confirmCairnTagDrop decides, under the campaign row lock, whether a save may take the Cairn send
+// tag off (LST-123). The stored row has it (stored) and the saved tags do not: that is allowed only
+// when the request gave its tags as an array together with the campaign's updated_at, and that
+// version is the one stored now. A page opened before Cairn tagged the campaign, an old client that
+// sends back the tags it read, or one that sends null is refused (409) and nothing is saved: saving
+// would let the campaign be started here while Cairn sends it.
+func (c *Core) confirmCairnTagDrop(ctx context.Context, tx *sqlx.Tx, id int, stored bool, next []string, tags models.TagsInput) (bool, error) {
+	if !tags.Given || !stored || models.HasCairnSendTag(normalizeTags(next)) {
+		return false, nil
+	}
+	refused := echo.NewHTTPError(http.StatusConflict, c.i18n.T("campaigns.cairn.tagKept"))
+	if tags.Null || tags.SeenAt == "" {
+		return false, refused
+	}
+	var same bool
+	if err := tx.GetContext(ctx, &same, `SELECT updated_at = $2::TIMESTAMPTZ FROM campaigns WHERE id = $1`, id, tags.SeenAt); err != nil {
+		var pe *pq.Error
+		if errors.As(err, &pe) && pe.Code.Class() == "22" {
+			return false, echo.NewHTTPError(http.StatusBadRequest, c.i18n.Ts("globals.messages.invalidFields", "name", "updated_at"))
+		}
+		return false, err
+	}
+	if !same {
+		return false, refused
+	}
+	return true, nil
 }
 
 // ReturnedCampaign is a scheduled campaign that RevertEmptyScheduled took out of the schedule.

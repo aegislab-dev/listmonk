@@ -212,7 +212,11 @@ describe('Recent-send exclusion settings', () => {
       expect(response.body.data.counts).to.deep.equal({ target: 1, excluded: 0, added: 1 });
       cy.wrap(response.body.data.list).as('made');
     });
-    cy.wait('@updateCampaign').its('request.body.lists').should('have.length', 1);
+    cy.wait('@updateCampaign').its('request.body').then((body) => {
+      expect(body.lists).to.have.length(1);
+      // LST-123: the automatic save leaves the tags it did not change out.
+      expect(body).not.to.have.property('tags');
+    });
     cy.get('[data-cy=recent-list-made]').should('contain', '✓').and('contain', 'saved').find('a').should('exist');
     cy.get('.toast').should('not.exist');
     cy.get('.list-selector .tags .tag').should('have.length', 1);
@@ -437,6 +441,25 @@ describe('Recent-send exclusion settings', () => {
         cy.request(`/api/campaigns/${id}`).its('body.data.lists').then((lists) => {
           expect(lists.map((l) => l.id)).to.deep.equal([list.id]);
         });
+        // LST-123: the retry on the same draft leaves the tags it did not change out. Cairn takes
+        // the draft up before the first retry: no retry takes its tag off, and the page shows it.
+        cy.request(`/api/campaigns/${id}`).then(({ body: { data: c } }) => cy.request('PUT', `/api/campaigns/${id}`, {
+          name: c.name, subject: c.subject, lists: c.lists.map((l) => l.id), type: c.type,
+          content_type: c.content_type, body: c.body, messenger: c.messenger, tags: ['발송:cairn'],
+        }));
+        cy.intercept('PUT', `/api/campaigns/${id}`).as('retrySave');
+        [1, 2].forEach((n) => {
+          cy.get('button[type=submit]').click();
+          cy.wait('@retrySave').then(({ request, response }) => {
+            expect(request.body.name, `retry ${n}`).to.contain('rule refused');
+            expect(request.body, `retry ${n}`).not.to.have.property('tags');
+            expect(request.body, `retry ${n}`).not.to.have.property('updated_at');
+            expect(response.body.data.tags, `retry ${n}`).to.deep.equal(['발송:cairn']);
+          });
+          cy.wait('@ruleRefused');
+          cy.get('.taginput .tag').should('contain', '발송:cairn');
+        });
+        cy.request(`/api/campaigns/${id}`).its('body.data.tags').should('deep.equal', ['발송:cairn']);
       });
     });
   });

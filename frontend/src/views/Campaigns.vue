@@ -217,8 +217,13 @@
               </b-tooltip>
             </a>
 
+            <!-- LST-123: the Cairn sender sends it. The start icon stays, dimmed, with the reason below. -->
+            <a v-if="cairnHeld(props.row)" href="#" @click.prevent data-disabled aria-disabled="true"
+              data-cy="btn-start-cairn" :aria-label="$t('campaigns.cairn.listNote')">
+              <b-icon icon="rocket-launch-outline" size="is-small" />
+            </a>
             <!-- placeholder for finished campaigns -->
-            <a v-if="!canCancel(props.row) && !canSchedule(props.row) && !canStart(props.row)" href="#" data-disabled
+            <a v-else-if="!canCancel(props.row) && !canSchedule(props.row) && !canStart(props.row)" href="#" data-disabled
               aria-label=" ">
               <b-icon icon="rocket-launch-outline" size="is-small" />
             </a>
@@ -275,6 +280,10 @@
             <b-icon icon="trash-can-outline" size="is-small" />
           </a>
         </div>
+        <p v-if="$can('campaigns:send') && cairnHeld(props.row)" class="cairn-list-note" data-cy="cairn-note">
+          <!-- Who sends it, then what is off: one line each, so neither breaks in the narrow cell. -->
+          <span v-for="(part, i) in $t('campaigns.cairn.listNote').split(' · ')" :key="i" class="is-block">{{ part }}</span>
+        </p>
         <b-button v-if="canReact(props.row) && reactionPreset(props.row) === 'followup'" size="is-small" type="is-primary is-light"
           icon-left="format-list-bulleted-square" class="campaign-followup-button" data-cy="btn-campaign-reaction"
           @click="openReaction(props.row)">
@@ -301,7 +310,7 @@
       @close="sendAsk = null">
       <campaign-send-confirm v-if="sendAsk" :campaign-id="sendAsk.id" :status="sendAsk.status"
         :campaign-name="sendAsk.name" @busy="(b) => { if (sendAsk) sendAsk.busy = b; }" @done="onSendDone"
-        @kept="getCampaigns()" @gone="getCampaigns()" />
+        @kept="getCampaigns()" @gone="getCampaigns()" @refused="getCampaigns()" />
     </b-modal>
   </section>
 </template>
@@ -310,6 +319,7 @@
 import Vue from 'vue';
 import { mapState } from 'vuex';
 import cloneCampaign from '../campaign-clone';
+import { hasCairnTag } from '../cairn-tag';
 import reactionStatuses, { isFollowupSourceCandidate, loadReactionPreset } from '../campaign-reaction-list';
 import {
   splitAttribs, zoneAbbr, zoneParts,
@@ -373,11 +383,16 @@ export default Vue.extend({
     },
 
     // Campaign statuses.
+    // LST-123: the Cairn sender sends a campaign with its tag and keeps it paused here: it is not
+    // started, resumed or scheduled from this list. Pause and cancel stay.
+    cairnHeld(c) {
+      return hasCairnTag(c.tags) && ['draft', 'paused', 'scheduled'].includes(c.status);
+    },
     canStart(c) {
-      return c.status === 'draft' && !c.sendAt;
+      return c.status === 'draft' && !c.sendAt && !hasCairnTag(c.tags);
     },
     canSchedule(c) {
-      return c.status === 'draft' && c.sendAt;
+      return c.status === 'draft' && c.sendAt && !hasCairnTag(c.tags);
     },
     canPause(c) {
       return c.status === 'running';
@@ -386,7 +401,7 @@ export default Vue.extend({
       return c.status === 'running' || c.status === 'paused';
     },
     canResume(c) {
-      return c.status === 'paused';
+      return c.status === 'paused' && !hasCairnTag(c.tags);
     },
     // The scheduled time in the campaign's own time zone (KST when none is stored), with its short name.
     sendAtLabel(c) {
@@ -636,4 +651,8 @@ export default Vue.extend({
 <style scoped>
 .campaign-reaction-action { background: #e8f0fe; border-radius: 4px; }
 .campaign-followup-button { display: flex; width: 100%; height: auto; margin-top: 6px; white-space: normal; }
+.cairn-list-note {
+  margin-top: 6px; padding: 2px 6px; background: #eff5fb; border-radius: 4px; color: #1d4f7a;
+  font-size: .75rem; line-height: 1.4; text-align: left; white-space: normal; word-break: keep-all;
+}
 </style>
