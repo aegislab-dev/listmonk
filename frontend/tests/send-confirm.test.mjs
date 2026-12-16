@@ -462,12 +462,14 @@ test('size: a mail over the limit blocks the window with the text the API refuse
     'campaigns.sendConfirm.title.fromRefused');
 });
 
-test('size: a size that could not be checked is a warning, not a pass', () => {
-  const m = model({ sizeError: 'no file' });
-  const line = m.checks.find((c) => c.name === 'size.unknown');
-  assert.equal(line.level, 'warn');
-  assert.equal(line.key, 'campaigns.size.unknown');
-  assert.equal(m.disabled, false);
+test('size: a size that could not be checked blocks, with the text the start refuses with', () => {
+  const m = model({ sizeError: 'x', checks: [{ key: 'size.failed', level: 'block', params: { error: 'no file' } }] });
+  const line = m.checks.find((c) => c.name === 'size.failed');
+  assert.equal(line.level, 'block');
+  assert.equal(line.key, 'campaigns.size.failed');
+  assert.deepEqual(line.params, { error: 'no file' });
+  assert.equal(m.disabled, true);
+  assert.equal(m.checks.some((c) => c.name === 'size.unknown'), false);
 });
 
 test('size: a past block is shown apart from the size now', () => {

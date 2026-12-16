@@ -116,6 +116,7 @@ type recentFacts struct {
 type preflightFacts struct {
 	// AXM (LST-126): the mail is over the size limit now (its size and the limit).
 	SizeExceeded           bool
+	SizeFailed             string
 	SizeEstimated, SizeMax int64
 
 	Mode           string
@@ -275,6 +276,9 @@ func preflightChecks(f preflightFacts) []models.PreflightCheck {
 		size, limit := sizeMB(f.SizeEstimated, f.SizeMax)
 		add("size.exceeded", models.PreflightBlock, map[string]any{"size": size, "limit": limit,
 			"size_bytes": f.SizeEstimated, "limit_bytes": f.SizeMax})
+	}
+	if f.SizeFailed != "" {
+		add("size.failed", models.PreflightBlock, map[string]any{"error": f.SizeFailed})
 	}
 
 	if stockFrom(f.From) || placeholderFrom(f.From) {
@@ -525,10 +529,18 @@ func (a *App) GetCampaignPreflight(c echo.Context) error {
 	facts.CopiesPerSubscriber = perSubscriber
 	facts.FromRefused = fromRefused
 	facts.Cairn = models.HasCairnSendTag(camp.Tags)
-	// AXM (LST-126): the size of the mail as the status change checks it.
-	size, sizeErr := a.manager.CampaignMessageSize(&sendCamp, dummySubscriber)
+	// AXM (LST-126): the size of the mail as the status change checks it, with the SES tenant it
+	// would count. One that cannot be checked is refused by the change, as it is blocked here.
+	var size manager.MessageSize
+	sizeCamp := sendCamp
+	var sizeErr error
+	if sizeCamp.AxmSESTenant, sizeErr = a.sizeTenant(id, auth.GetUser(c).ID, ""); sizeErr == nil {
+		size, sizeErr = a.manager.CampaignMessageSize(&sizeCamp, dummySubscriber)
+	}
 	if sizeErr == nil {
 		facts.SizeExceeded, facts.SizeEstimated, facts.SizeMax = size.Exceeded, size.Estimated, size.Limit
+	} else {
+		facts.SizeFailed = sizeErr.Error()
 	}
 	// Whether the e-mail that is rendered has the link to leave, as every recipient gets it:
 	// in every status, for the example subscriber, for one with no attributes at all, and for

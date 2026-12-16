@@ -1,0 +1,294 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/knadh/listmonk/internal/auth"
+	"github.com/knadh/listmonk/internal/i18n"
+	"github.com/knadh/listmonk/internal/subimporter"
+	"github.com/knadh/listmonk/internal/manager"
+	"github.com/knadh/listmonk/models"
+	"github.com/labstack/echo/v4"
+)
+
+// LST-126 review: a save, a start and the editor count the mail as the sender sends it — the files
+// the save stores, the tags it writes, the SES tenant header, a file that cannot be read — and a
+// mail with no file is not refused for its size.
+
+// sizeOmit leaves a key out of a save.
+type sizeOmit struct{}
+
+// saveSized saves campaign id through the API as user, with the stored body and the given keys
+// (sizeOmit{}: the key is left out), and returns the HTTP code, the answer and the refusal.
+func (e *sizeEnv) saveSized(user auth.User, id int, more map[string]any) (int, json.RawMessage, string) {
+	e.t.Helper()
+	var body string
+	e.get(&body, `SELECT body FROM campaigns WHERE id=$1`, id)
+	req := map[string]any{
+		"name": "Renamed", "subject": "Subject", "lists": []int{e.aList}, "type": "regular", "content_type": "html",
+		"messenger": "email", "from_email": "Team <team@crevasse.ai>", "attribs": map[string]any{}, "headers": []any{},
+		"body": body,
+	}
+	for k, v := range more {
+		if _, ok := v.(sizeOmit); ok {
+			delete(req, k)
+			continue
+		}
+		req[k] = v
+	}
+	b, _ := json.Marshal(req)
+	return e.do(e.a.UpdateCampaign, user, http.MethodPut, id, string(b))
+}
+
+// scheduledSized is a campaign with files files, scheduled for tomorrow through the API.
+func (e *sizeEnv) scheduledSized(user auth.User, files int) (int, string) {
+	e.t.Helper()
+	id := e.sizeDraft(files)
+	sendAt := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
+	e.db.MustExec(`UPDATE campaigns SET send_at=$2 WHERE id=$1`, id, sendAt)
+	if code, msg := e.statusAPI(user, id, `{"status":"scheduled"}`); code != http.StatusOK {
+		e.t.Fatalf("schedule: HTTP %d %s", code, msg)
+	}
+	return id, sendAt.Format(time.RFC3339)
+}
+
+func (e *sizeEnv) mediaOf(id int) []int {
+	e.t.Helper()
+	return e.ids(`SELECT media_id FROM campaign_media WHERE campaign_id=$1 ORDER BY media_id`, id)
+}
+
+const sizeRefusedPrefix = "첨부를 포함한 예상 메일 크기가 "
+
+// A save is checked with the files it stores: without "media" the stored ones stay, a file given
+// twice is stored once, a deleted one (null) is not stored.
+func TestMessageSizeSaveCountsStoredFiles(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id, sendAt := e.scheduledSized(ua, 5)
+	media := e.mediaOf(id)
+
+	// No "media": the five files stay, and a long alt body takes the mail over the limit.
+	alt := strings.Repeat("가", 510_000)
+	code, _, msg := e.saveSized(ua, id, map[string]any{"send_at": sendAt, "altbody": alt, "media": sizeOmit{}})
+	var altLen int
+	e.get(&altLen, `SELECT COALESCE(LENGTH(altbody), 0) FROM campaigns WHERE id=$1`, id)
+	if code != http.StatusBadRequest || !strings.HasPrefix(msg, sizeRefusedPrefix) || altLen != 0 || len(e.mediaOf(id)) != 5 {
+		t.Fatalf("without media: HTTP %d %q, altbody %d, media %v", code, msg, altLen, e.mediaOf(id))
+	}
+
+	// The first file twice: stored once, five files, under the limit.
+	if code, _, msg := e.saveSized(ua, id, map[string]any{"send_at": sendAt, "media": append(append([]int{}, media...), media[0])}); code != http.StatusOK {
+		t.Fatalf("a file twice: HTTP %d %q", code, msg)
+	}
+	if got := e.mediaOf(id); len(got) != 5 {
+		t.Fatalf("a file twice: stored %v", got)
+	}
+
+	// A sixth file and a deleted one (null): the six are stored, over the limit.
+	var extra int
+	e.get(&extra, `INSERT INTO media(uuid,provider,filename,content_type,thumb,meta) VALUES(gen_random_uuid(),'filesystem','sixth.pdf','application/pdf','','{}') RETURNING id`)
+	six := []any{}
+	for _, m := range media {
+		six = append(six, m)
+	}
+	six = append(six, extra, nil)
+	code, _, msg = e.saveSized(ua, id, map[string]any{"send_at": sendAt, "media": six})
+	if code != http.StatusBadRequest || !strings.HasPrefix(msg, sizeRefusedPrefix) || len(e.mediaOf(id)) != 5 {
+		t.Fatalf("six and null: HTTP %d %q, media %v", code, msg, e.mediaOf(id))
+	}
+}
+
+// A save is checked with the tags it writes: a template may print more for a tag.
+func TestMessageSizeSaveCountsTags(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id, sendAt := e.scheduledSized(ua, 5)
+	body := `<p>Hi <a href="{{ UnsubscribeURL }}">x</a></p>{{ if gt (len .Campaign.Tags) 0 }}<p>` + strings.Repeat("x", 5_000_000) + `</p>{{ end }}`
+	if code, _, msg := e.saveSized(ua, id, map[string]any{"send_at": sendAt, "body": body, "tags": []string{}}); code != http.StatusOK {
+		t.Fatalf("no tag: HTTP %d %q", code, msg)
+	}
+	code, _, msg := e.saveSized(ua, id, map[string]any{"send_at": sendAt, "body": body, "tags": []string{"large"}})
+	var tags string
+	e.get(&tags, `SELECT COALESCE(array_to_string(tags, ','), '') FROM campaigns WHERE id=$1`, id)
+	if code != http.StatusBadRequest || !strings.HasPrefix(msg, sizeRefusedPrefix) || tags != "" {
+		t.Fatalf("tag large: HTTP %d %q, tags %q", code, msg, tags)
+	}
+}
+
+// A save with a recent rule of a campaign read as a draft that is scheduled before the save takes
+// its lock keeps the schedule: it is checked, and refused over the limit.
+func TestMessageSizeSaveRecentRuleScheduledMeanwhile(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id := e.sizeDraft(6)
+	sendAt := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
+	e.db.MustExec(`UPDATE campaigns SET send_at=$2 WHERE id=$1`, id, sendAt)
+	media := e.mediaOf(id)
+
+	tx := e.db.MustBegin()
+	defer tx.Rollback()
+	tx.MustExec(`SELECT id FROM campaigns WHERE id=$1 FOR UPDATE`, id)
+	var (
+		wg   sync.WaitGroup
+		code int
+		msg  string
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		code, _, msg = e.saveSized(ua, id, map[string]any{"send_at": sendAt.Format(time.RFC3339), "media": media, "subject": "Edited",
+			"recent_rule": models.RecentRule{Enabled: true, Days: models.RecentDays[0], Scope: models.RecentScopeAll}})
+	}()
+	waitFor(t, "the save waits for the lock", func() bool {
+		var n int
+		e.get(&n, `SELECT COUNT(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`)
+		return n > 0
+	})
+	tx.MustExec(`UPDATE campaigns SET status='scheduled', updated_at=NOW() WHERE id=$1`, id)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	var subj string
+	e.get(&subj, `SELECT subject FROM campaigns WHERE id=$1`, id)
+	if code != http.StatusBadRequest || !strings.HasPrefix(msg, sizeRefusedPrefix) || subj == "Edited" || e.status(id) != "scheduled" {
+		t.Fatalf("HTTP %d %q, subject %q, status %s", code, msg, subj, e.status(id))
+	}
+}
+
+// A file that cannot be read: the size is not known, and the start and the window refuse it (the
+// sender could not send it either). Before, the window only warned and the start went through.
+func TestMessageSizeUnreadableFileRefused(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id := e.sizeDraft(7)
+	e.blobs.missing = map[string]bool{fmt.Sprintf("mem://c%d-file-6.pdf", id): true}
+
+	pf := e.preflight(ua, id)
+	if pf.level("size.failed") != "block" || pf.SizeError == "" {
+		t.Fatalf("window: %+v", pf)
+	}
+	code, msg := e.statusAPI(ua, id, `{"status":"running"}`)
+	if code != http.StatusBadRequest || !strings.HasPrefix(msg, "메일 크기를 확인하지 못했습니다: ") || e.status(id) != "draft" {
+		t.Fatalf("start: HTTP %d %q, status %s", code, msg, e.status(id))
+	}
+}
+
+// The SES tenant header the sender adds is counted by the editor, the window and the start.
+func TestMessageSizeCountsSESTenant(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id := e.sizeDraft(5)
+	off := e.editorSize(ua, id, `{}`)
+	// The limit is the size without the tenant: it passes.
+	e.a.manager = e.newManager(off.EstimatedBytes)
+	if v := e.editorSize(ua, id, `{}`); v.Exceeded {
+		t.Fatalf("without the tenant: %+v", v)
+	}
+	cur, err := e.core.GetSESTenantSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "size-review-tenant"
+	if _, err := e.core.UpdateSESTenantSettings(true, &name, cur.Revision); err != nil {
+		t.Fatal(err)
+	}
+	on := e.editorSize(ua, id, `{}`)
+	if !on.Exceeded || on.EstimatedBytes <= off.EstimatedBytes {
+		t.Fatalf("with the tenant: %+v (without: %d)", on, off.EstimatedBytes)
+	}
+	if pf := e.preflight(ua, id); pf.level("size.exceeded") != "block" {
+		t.Fatalf("window: %+v", pf)
+	}
+	if code, msg := e.statusAPI(ua, id, `{"status":"running"}`); code != http.StatusBadRequest || !strings.HasPrefix(msg, sizeRefusedPrefix) {
+		t.Fatalf("start: HTTP %d %q", code, msg)
+	}
+}
+
+// The answer of a save carries the last size block, as the GET does: the editor shows the answer.
+func TestMessageSizeSaveAnswerKeepsLastBlock(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id := e.sizeDraft(6)
+	camp, err := e.core.GetCampaign(id, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := e.newStore().BlockCampaignForSize(manager.MessageSizeBlock{CampaignID: id, UUID: camp.UUID, Name: camp.Name,
+		Phase: manager.SizePhaseBeforeSend, BlockedAt: time.Now(), Estimated: 53_648_934, Limit: 38_000_000,
+		Status: "draft", From: []string{"draft"}}); err != nil || !ok {
+		t.Fatalf("%v %v", ok, err)
+	}
+	code, data, msg := e.saveSized(ua, id, map[string]any{"subject": "Only the subject", "media": e.mediaOf(id)[:4]})
+	if code != http.StatusOK {
+		t.Fatalf("save: HTTP %d %q", code, msg)
+	}
+	var out struct {
+		Subject       string         `json:"subject"`
+		LastSizeBlock *sizeBlockView `json:"last_size_block"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Subject != "Only the subject" || out.LastSizeBlock == nil || out.LastSizeBlock.EstimatedBytes != 53_648_934 {
+		t.Fatalf("answer: %+v", out)
+	}
+}
+
+// A mail with no file is not refused for its size: there is nothing to take off, and it was sent
+// before LST-126. The campaign start, the editor and a transactional mail let it go.
+func TestMessageSizeNoFileNotRefused(t *testing.T) {
+	const limit = 100_000
+	e := newSizeEnvWith(t, false, 10, limit)
+	ua := e.as(e.ua)
+	id := e.sizeDraft(0)
+	e.db.MustExec(`UPDATE campaigns SET body=$2 WHERE id=$1`, id, `<p>`+strings.Repeat("가", 42_000)+`<a href="{{ UnsubscribeURL }}">x</a></p>`)
+	if v := e.editorSize(ua, id, `{}`); v.Exceeded || v.EstimatedBytes <= limit {
+		t.Fatalf("editor: %+v", v)
+	}
+	if pf := e.preflight(ua, id); pf.level("size.exceeded") != "" {
+		t.Fatalf("window: %+v", pf)
+	}
+	if code, msg := e.statusAPI(ua, id, `{"status":"running"}`); code != http.StatusOK {
+		t.Fatalf("start: HTTP %d %q", code, msg)
+	}
+
+	// A transactional mail without a file, to three people, over the limit: all three go out.
+	e.a.importer = subimporter.New(subimporter.Options{}, e.db.DB, &i18n.I18n{})
+	e.a.cfg.FromEmail = "Team <team@crevasse.ai>"
+	tpl := models.Template{Base: models.Base{ID: 778}, Type: models.TemplateTypeTx, Name: "tx", Subject: "big",
+		Body: `<p>{{ .Tx.Data.text }}</p>`}
+	if err := tpl.Compile(e.a.manager.GenericTemplateFuncs()); err != nil {
+		t.Fatal(err)
+	}
+	e.a.manager.CacheTpl(tpl.ID, &tpl)
+	emails := []string{"n1@example.com", "n2@example.com", "n3@example.com"}
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	data, _ := json.Marshal(map[string]any{"subscriber_emails": emails, "subscriber_mode": "external", "template_id": tpl.ID,
+		"data": map[string]any{"text": strings.Repeat("가", 42_000)}, "content_type": "html"})
+	_ = w.WriteField("data", string(data))
+	w.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/tx", &buf)
+	req.Header.Set(echo.HeaderContentType, w.FormDataContentType())
+	rec := httptest.NewRecorder()
+	if err := e.a.SendTxMessage(echo.New().NewContext(req, rec)); err != nil {
+		t.Fatalf("tx: %v", err)
+	}
+	waitFor(t, "three tx mails", func() bool {
+		n := 0
+		for _, a := range emails {
+			n += e.mailsTo(a)
+		}
+		return n == 3
+	})
+}

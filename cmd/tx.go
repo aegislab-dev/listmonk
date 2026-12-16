@@ -85,10 +85,12 @@ func (a *App) SendTxMessage(c echo.Context) error {
 		isEmails = false
 	}
 
-	// AXM (LST-126): every message of the request is rendered and its size checked before any is
-	// sent: one over the limit refuses the request and nothing goes out. Each recipient's message is
-	// rendered from the request as it came (Render writes its results into the message). The
-	// attachments are the same for every message and kept once.
+	// AXM (LST-126): a request with files has every message rendered and its size checked before
+	// any is sent: one over the limit refuses the request and nothing goes out (more than one
+	// recipient: the checked messages wait in a temporary file, not in memory). A request without
+	// files has nothing to refuse for its size: each message is sent as it is rendered, as before.
+	// Each recipient's message is rendered from the request as it came (Render writes its results
+	// into the message). The attachments are the same for every message and kept once.
 	var atts []models.Attachment
 	for _, a := range m.Attachments {
 		atts = append(atts, models.Attachment{Name: a.Name, Header: a.Header, Content: a.Content, IsInline: a.IsInline})
@@ -107,6 +109,14 @@ func (a *App) SendTxMessage(c echo.Context) error {
 		defer spool.close()
 	}
 	orig := m
+
+	push := func(msg models.Message) error {
+		if err := a.manager.PushMessage(msg); err != nil {
+			a.log.Printf("error sending message (%s): %v", msg.Subject, err)
+			return err
+		}
+		return nil
+	}
 
 	notFound := []string{}
 	for n := range num {
@@ -181,6 +191,12 @@ func (a *App) SendTxMessage(c echo.Context) error {
 			}
 		}
 
+		if len(atts) == 0 {
+			if err := push(msg); err != nil {
+				return err
+			}
+			continue
+		}
 		size, err := a.manager.SizeMessage(msg)
 		if err != nil {
 			a.log.Printf("error measuring message (%s): %v", msg.Subject, err)
@@ -196,16 +212,9 @@ func (a *App) SendTxMessage(c echo.Context) error {
 			}
 			continue
 		}
-		ready = append(ready, msg)
+		ready = append(ready, msg) // one recipient: one message
 	}
 
-	push := func(msg models.Message) error {
-		if err := a.manager.PushMessage(msg); err != nil {
-			a.log.Printf("error sending message (%s): %v", msg.Subject, err)
-			return err
-		}
-		return nil
-	}
 	if spool != nil {
 		if err := spool.each(atts, push); err != nil {
 			return err

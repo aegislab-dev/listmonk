@@ -480,10 +480,11 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 		}
 	}
 	// AXM (LST-126): a scheduled campaign that keeps its schedule is saved only with a mail under the
-	// size limit (the core applies the check under the campaign's lock).
+	// size limit (the core applies the check under the campaign's lock). A save with a recent rule
+	// takes the status under the lock, which may be scheduled by then: it is checked as well.
 	ctx := c.Request().Context()
-	if cm.Status == models.CampaignStatusScheduled && o.SendAt.Valid {
-		if sc := a.saveSizeCheck(id, o.Campaign, o.MediaIDs); sc != nil {
+	if o.SendAt.Valid && (cm.Status == models.CampaignStatusScheduled || o.RecentRule != nil) {
+		if sc := a.saveSizeCheck(id, user.ID, o.Campaign, o.MediaIDs, tagsIn); sc != nil {
 			ctx = core.WithSizeCheck(ctx, sc)
 		}
 	}
@@ -517,7 +518,12 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 	if err := a.campaignReplyVerified(&out); err != nil {
 		return err
 	}
-	return c.JSON(http.StatusOK, okResp{out})
+	// AXM (LST-126): the editor shows the answer of the save as the campaign; it keeps the last size
+	// block as the GET gives it.
+	return c.JSON(http.StatusOK, okResp{struct {
+		models.Campaign
+		LastSizeBlock *sizeBlockView `json:"last_size_block"`
+	}{out, a.lastSizeBlock(id, out.UUID)}})
 }
 
 // UpdateCampaignStatus handles campaign status modification.
@@ -596,7 +602,7 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 	// the verdict under the lock, after its other checks.
 	var size *core.SizeCheck
 	if starting {
-		size = a.statusSizeCheck(id, from)
+		size = a.statusSizeCheck(id, auth.GetUser(c).ID, from)
 	}
 	// Update the campaign status in the DB.
 	out, err := a.core.UpdateCampaignStatusSized(id, req.Status, from, req.UpdatedAt, req.SendAtPassed, auth.GetUser(c).ID, size)

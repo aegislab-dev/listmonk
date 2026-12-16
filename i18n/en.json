@@ -491,7 +491,7 @@
     "campaigns.size.value": "{size} / limit {limit}",
     "campaigns.size.ok": "Within the limit: it can be sent.",
     "campaigns.size.checking": "Checking the mail size…",
-    "campaigns.size.unknown": "Could not check the mail size. It is checked again when it is sent.",
+    "campaigns.size.unknown": "Could not check the mail size. It cannot be sent until it is checked.",
     "campaigns.size.retry": "Check again",
     "campaigns.size.note": "An estimate of the attachments, body and headers together. Personalized content can make each mail a little different, and the send stops at the first mail over the limit.",
     "campaigns.size.lastBlock": "Earlier size block",

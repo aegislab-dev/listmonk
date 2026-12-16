@@ -36,7 +36,8 @@ type MessageSizer interface {
 	MessageSizeAtMost(models.Message) int64
 }
 
-// MessageSize is the result of a size check.
+// MessageSize is the result of a size check. A mail with no file (no attachment and no inline
+// image) is never over: its size is what it was before LST-126, and there is no file to take off.
 type MessageSize struct {
 	// Applies is false when the messenger is not checked (not SMTP).
 	Applies   bool  `json:"applies"`
@@ -102,6 +103,10 @@ func (m *Manager) SizeMessage(msg models.Message) (MessageSize, error) {
 	if s == nil {
 		return out, nil
 	}
+	if len(msg.Attachments) == 0 {
+		// No file: nothing to measure or to refuse (the message is sent as before LST-126).
+		return out, nil
+	}
 	n, err := s.MessageSize(msg)
 	if err != nil {
 		return out, err
@@ -117,11 +122,11 @@ func (m *Manager) MessageSizeOf(msg CampaignMessage) (MessageSize, error) {
 	if s == nil {
 		return out, nil
 	}
-	n, err := m.measure(&msg, s)
+	n, files, err := m.measure(&msg, s)
 	if err != nil {
 		return out, err
 	}
-	out.Applies, out.Estimated, out.Exceeded = true, n, n > out.Limit
+	out.Applies, out.Estimated, out.Exceeded = true, n, files && n > out.Limit
 	return out, nil
 }
 
@@ -142,12 +147,14 @@ func (m *Manager) sizeTrackLink(url, campUUID, subUUID string) string {
 	return fmt.Sprintf(m.cfg.LinkTrackURL, dummyUUID, campUUID, subUUID)
 }
 
-// measure is the size of a finished campaign message for the messenger of its campaign. The SES
-// tenant of the campaign is counted as if it were attached.
-func (m *Manager) measure(msg *CampaignMessage, s MessageSizer) (int64, error) {
+// measure is the size of a finished campaign message for the messenger of its campaign, and
+// whether it has a file (an attachment or an inline image). The SES tenant of the campaign is
+// counted as if it were attached.
+func (m *Manager) measure(msg *CampaignMessage, s MessageSizer) (int64, bool, error) {
 	out := m.outMessage(msg)
 	out.AxmSESTenant = msg.Campaign.AxmSESTenant
-	return s.MessageSize(out)
+	n, err := s.MessageSize(out)
+	return n, len(out.Attachments) > 0, err
 }
 
 // CampaignMessageSize checks the size of the campaign's mail to sub, the example subscriber of
@@ -168,25 +175,27 @@ func (m *Manager) CampaignMessageSize(c *models.Campaign, sub models.Subscriber)
 		return out, nil
 	}
 	out.Applies = true
+	files := false
 	ld := m.sizeLoader()
 	for _, status := range SendStatuses(c.SendAt) {
 		msg, err := m.prepareWith(c, sub, status, nil, ld, true)
 		if err != nil {
 			return out, err
 		}
-		n, err := m.sizeOf(msg, s)
+		n, has, err := m.sizeOf(msg, s)
 		if err != nil {
 			return out, err
 		}
 		out.Estimated = max(out.Estimated, n)
+		files = files || has
 	}
-	out.Exceeded = out.Estimated > out.Limit
+	out.Exceeded = files && out.Estimated > out.Limit
 	return out, nil
 }
 
 // sizeOf renders a prepared check message, with the stand-ins of CampaignMessageSize for the
 // parts that cannot be rendered, and measures it.
-func (m *Manager) sizeOf(msg *CampaignMessage, s MessageSizer) (int64, error) {
+func (m *Manager) sizeOf(msg *CampaignMessage, s MessageSizer) (int64, bool, error) {
 	if err := msg.render(); err != nil {
 		c := msg.Campaign
 		env := envelopeParts(msg)
@@ -214,19 +223,21 @@ func (m *Manager) checkPrepared(c *models.Campaign) (MessageSize, error) {
 		return out, nil
 	}
 	out.Applies = true
+	files := false
 	sub := m.sizeSample(c)
 	for _, status := range SendStatuses(c.SendAt) {
 		msg, err := m.prepareWith(c, sub, status, nil, nil, true)
 		if err != nil {
 			return out, err
 		}
-		n, err := m.sizeOf(msg, s)
+		n, has, err := m.sizeOf(msg, s)
 		if err != nil {
 			return out, err
 		}
 		out.Estimated = max(out.Estimated, n)
+		files = files || has
 	}
-	out.Exceeded = out.Estimated > out.Limit
+	out.Exceeded = files && out.Estimated > out.Limit
 	return out, nil
 }
 
@@ -295,7 +306,8 @@ func (m *Manager) blockForSize(c *models.Campaign, phase string, size MessageSiz
 
 // personalSize is the size check of every message the sender renders, right after it is rendered
 // and before it is queued. The bound is compared first; the mail is built only when it may be
-// over. It returns the size when the message is over the limit.
+// over. It returns the size when the message is over the limit. A message with no file is not
+// checked.
 func (p *pipe) personalSize(msg *CampaignMessage) (MessageSize, bool) {
 	s := p.m.sizerFor(p.camp.Messenger)
 	if s == nil {
@@ -304,7 +316,7 @@ func (p *pipe) personalSize(msg *CampaignMessage) (MessageSize, bool) {
 	limit := p.m.cfg.MaxMessageBytes
 	out := p.m.outMessage(msg)
 	out.AxmSESTenant = p.camp.AxmSESTenant
-	if s.MessageSizeAtMost(out) <= limit {
+	if len(out.Attachments) == 0 || s.MessageSizeAtMost(out) <= limit {
 		return MessageSize{}, false
 	}
 	n, err := s.MessageSize(out)

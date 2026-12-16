@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"github.com/labstack/echo/v4"
 )
 
@@ -30,6 +31,9 @@ type SizeVersion struct {
 type SizeCheck struct {
 	Version SizeVersion
 	Err     error
+	// Unchecked: the size could not be checked (a file that cannot be read); Err is the refusal,
+	// whatever the version under the lock.
+	Unchecked bool
 }
 
 const sizeVersionSQL = `SELECT c.updated_at::TEXT AS campaign,
@@ -61,6 +65,9 @@ func (c *Core) confirmSize(ctx context.Context, tx *sqlx.Tx, id int, sc *SizeChe
 	if sc == nil {
 		return nil
 	}
+	if sc.Unchecked {
+		return sc.Err
+	}
 	var v SizeVersion
 	if err := tx.GetContext(ctx, &v, sizeVersionSQL, id); err != nil {
 		return err
@@ -70,6 +77,19 @@ func (c *Core) confirmSize(ctx context.Context, tx *sqlx.Tx, id int, sc *SizeChe
 	}
 	return sc.Err
 }
+
+// SavedMediaIDs is the files a save that sets mediaIDs stores (update-campaign): each once, only
+// those that exist. A size check of the save counts these.
+func (c *Core) SavedMediaIDs(mediaIDs []int) (pq.Int64Array, error) {
+	out := pq.Int64Array{}
+	if err := c.db.Select(&out, `SELECT id FROM media WHERE id = ANY($1::INT[]) ORDER BY id`, pq.Array(mediaIDs)); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SavedTags is the tags a save that sets tags stores.
+func SavedTags(tags []string) []string { return normalizeTags(tags) }
 
 type sizeCheckKey struct{}
 

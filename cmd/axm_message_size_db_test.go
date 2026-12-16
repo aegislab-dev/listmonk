@@ -35,12 +35,17 @@ import (
 type sizeBlobStore struct {
 	size  int
 	reads atomic.Int64
+	// missing are the URLs of files that cannot be read.
+	missing map[string]bool
 }
 
 func (s *sizeBlobStore) Put(string, string, io.ReadSeeker) (string, error) { return "", nil }
 func (s *sizeBlobStore) Delete(string) error                              { return nil }
 func (s *sizeBlobStore) GetURL(name string) string                        { return "mem://" + name }
-func (s *sizeBlobStore) GetBlob(string) ([]byte, error) {
+func (s *sizeBlobStore) GetBlob(url string) ([]byte, error) {
+	if s.missing[url] {
+		return nil, os.ErrNotExist
+	}
 	s.reads.Add(1)
 	return bytes.Repeat([]byte{'x'}, s.size), nil
 }

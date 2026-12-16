@@ -100,6 +100,8 @@ const checkLine = (c, pf) => {
   if (c.key === 'unsubscribe.missing') p.tag = '{{ UnsubscribeURL }}';
   // LST-126: the mail is over the size limit. The line is the text the API refuses with.
   if (c.key === 'size.exceeded') key = 'campaigns.size.exceeded';
+  // The size could not be checked (a file that cannot be read): the start refuses it the same way.
+  if (c.key === 'size.failed') key = 'campaigns.size.failed';
   return {
     key, params: p, level: c.level, name: c.key,
   };
@@ -135,13 +137,6 @@ export const checkLines = (pf) => {
   } else {
     lines.push({
       key: `${K}.check.tracking.failed`, params: { error: pf.trackingError || '' }, level: 'warn', name: 'tracking',
-    });
-  }
-
-  // LST-126: the size could not be checked. Not a pass: the start checks it again.
-  if (pf.sizeError) {
-    lines.push({
-      key: 'campaigns.size.unknown', params: {}, level: 'warn', name: 'size.unknown',
     });
   }
 

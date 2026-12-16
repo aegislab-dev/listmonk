@@ -496,7 +496,7 @@
     "campaigns.size.value": "{size} / 한도 {limit}",
     "campaigns.size.ok": "한도 안이라 보낼 수 있습니다.",
     "campaigns.size.checking": "메일 크기를 확인하는 중…",
-    "campaigns.size.unknown": "메일 크기를 확인하지 못했습니다. 보낼 때 다시 확인합니다.",
+    "campaigns.size.unknown": "메일 크기를 확인하지 못했습니다. 확인되기 전에는 보낼 수 없습니다.",
     "campaigns.size.retry": "다시 확인",
     "campaigns.size.note": "첨부·본문·헤더를 합친 예상치입니다. 구독자별 개인화 내용에 따라 실제 메일은 조금 다를 수 있고, 발송 중 한 통이라도 한도를 넘으면 그 자리에서 멈춥니다.",
     "campaigns.size.lastBlock": "이전 크기 차단",
