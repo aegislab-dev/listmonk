@@ -151,6 +151,23 @@ export const checkLines = (pf) => {
     .map(({ l }) => l);
 };
 
+// A number of bytes in MB (1,000,000 bytes) with d decimals, rounded half up: "53.6MB" (LST-126).
+export const mbText = (n, d = 1) => {
+  const scale = 10 ** d;
+  const step = 1000000 / scale;
+  const q = Math.floor((Math.max(0, Number(n) || 0) + step / 2) / step);
+  return `${Math.floor(q / scale).toLocaleString('en-US')}.${String(q % scale).padStart(d, '0')}MB`;
+};
+
+// A size and its limit in MB with one decimal (approved design v1). A size over the limit that
+// would read the same as the limit gets more decimals: it never reads as equal or smaller. The
+// server writes its texts the same way.
+export const sizeMB = (size, limit) => {
+  let d = 1;
+  while (d < 6 && size > limit && mbText(size, d) === mbText(limit, d)) d += 1;
+  return { size: mbText(size, d), limit: mbText(limit, d) };
+};
+
 // The size section of the window (LST-126): shown when the sender stopped the campaign for its size
 // before, with what is true now beside it. null when there is no such block.
 export const sizeSection = (pf) => {

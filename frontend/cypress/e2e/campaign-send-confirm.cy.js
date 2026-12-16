@@ -1339,7 +1339,7 @@ describe('Campaigns that the Cairn sender sends', () => {
 // answers 500 there), so a mail over the limit is the server's answer changed to one; the Go tests
 // check the sizes and the refusals themselves.
 describe('The size of the mail with its files', () => {
-  const sizeText = 'The estimated mail size with attachments is 40,231,596 bytes, over the limit of 38,000,000 bytes. Use fewer or smaller attachments.';
+  const sizeText = 'The estimated mail size with attachments is 40.2MB, over the limit of 38.0MB. Use fewer or smaller attachments.';
   const over = {
     applies: true, estimated_bytes: 40231596, limit_bytes: 38000000, exceeded: true, message: sizeText,
   };
@@ -1381,14 +1381,15 @@ describe('The size of the mail with its files', () => {
     cy.intercept('GET', preflight, (req) => {
       req.continue((res) => {
         const d = res.body.data;
-        d.checks.push({ key: 'size.exceeded', level: 'block', params: { size: '40,231,596', limit: '38,000,000' } });
+        d.checks.push({ key: 'size.exceeded', level: 'block', params: { size: '40.2MB', limit: '38.0MB', size_bytes: 40231596, limit_bytes: 38000000 } });
         d.current_size = over;
       });
     }).as('pf');
     cy.visit(`/admin/campaigns/${sizeCamp}`);
     cy.wait('@size');
     cy.get('[data-cy=size-notice][data-state=exceeded]').within(() => {
-      cy.get('[data-cy=size-value]').should('have.text', '40,231,596 bytes / limit 38,000,000 bytes');
+      cy.get('[data-cy=size-value]').should('have.text', '40.2MB / limit 38.0MB')
+        .and('have.attr', 'title', '40,231,596 / 38,000,000 bytes');
       cy.get('[data-cy=size-message]').should('have.text', sizeText);
     });
     cy.get('[data-cy=size-attach-note]').should('contain.text', sizeText);
@@ -1447,7 +1448,7 @@ describe('The size of the mail with its files', () => {
     ready();
     cy.get('[data-cy=send-size][data-now=ok]').within(() => {
       cy.get('[data-cy=send-size-last-message]').should('have.text', sizeText);
-      cy.get('[data-cy=send-size-value]').should('have.text', '33,526,330 bytes / limit 38,000,000 bytes');
+      cy.get('[data-cy=send-size-value]').should('have.text', '33.5MB / limit 38.0MB');
     });
     // The past does not block: the checks of now decide.
     cy.get('[data-cy=send-check-size\\.exceeded]').should('not.exist');

@@ -253,7 +253,7 @@ describe('Campaign test send to addresses that are not subscribers', () => {
   // LST-126: a test of a mail over the size limit is refused as a whole, with the text the start
   // is refused with. The test image cannot store uploads: the server's answer is changed to one.
   it('says why a test of a mail over the size limit was refused', () => {
-    const sizeText = 'The estimated mail size with attachments is 40,231,596 bytes, over the limit of 38,000,000 bytes. Use fewer or smaller attachments.';
+    const sizeText = 'The estimated mail size with attachments is 40.2MB, over the limit of 38.0MB. Use fewer or smaller attachments.';
     open();
     addEmail(internal);
     cy.intercept('POST', `/api/campaigns/${campaignId}/test`, { statusCode: 400, body: { message: sizeText } }).as('testSend');

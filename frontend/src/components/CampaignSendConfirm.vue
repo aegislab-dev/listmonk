@@ -217,7 +217,7 @@
 import Vue from 'vue';
 import dayjs from 'dayjs';
 import {
-  richParts, sendConfirmModel, sendProgress, untilKey,
+  richParts, sendConfirmModel, sendProgress, sizeMB, untilKey,
 } from '../send-confirm';
 import { splitAttribs, TZ_ATTRIB } from '../schedule-time';
 
@@ -430,7 +430,7 @@ export default Vue.extend({
 
     sizeValue() {
       const c = this.model && this.model.size && this.model.size.current;
-      return c ? this.$t('campaigns.size.value', { size: this.digits(c.size), limit: this.digits(c.limit) }) : '';
+      return c ? this.$t('campaigns.size.value', sizeMB(c.size, c.limit)) : '';
     },
 
     asOfText() { return this.model && this.model.asOf ? dayjs(this.model.asOf).format('YYYY-MM-DD HH:mm') : ''; },
@@ -501,8 +501,6 @@ export default Vue.extend({
     },
 
     fmtTime(t) { return dayjs(t).format('YYYY-MM-DD HH:mm'); },
-
-    digits(n) { return Number(n || 0).toLocaleString('en-US'); },
 
     closeChanged() {
       this.$utils.toast(this.$t('campaigns.sendConfirm.changed'), 'is-danger');

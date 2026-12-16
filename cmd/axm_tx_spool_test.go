@@ -59,3 +59,28 @@ func TestMaxMessageBytesSetting(t *testing.T) {
 		}
 	}
 }
+
+// LST-126 approved design v1: sizes read in MB with one decimal; a size over the limit never reads
+// as equal to it.
+func TestSizeMB(t *testing.T) {
+	for _, c := range []struct {
+		size, limit int64
+		want        [2]string
+	}{
+		{53_648_934, 38_000_000, [2]string{"53.6MB", "38.0MB"}},
+		{40_231_596, 38_000_000, [2]string{"40.2MB", "38.0MB"}},
+		{33_526_330, 38_000_000, [2]string{"33.5MB", "38.0MB"}},
+		{38_000_000, 38_000_000, [2]string{"38.0MB", "38.0MB"}},
+		{37_960_000, 38_000_000, [2]string{"38.0MB", "38.0MB"}},
+		{38_040_000, 38_000_000, [2]string{"38.04MB", "38.00MB"}},
+		{38_000_001, 38_000_000, [2]string{"38.000001MB", "38.000000MB"}},
+		{38_050_000, 38_000_000, [2]string{"38.1MB", "38.0MB"}},
+		{49_999, 100_000, [2]string{"0.0MB", "0.1MB"}},
+		{1_234_567_890, 38_000_000, [2]string{"1,234.6MB", "38.0MB"}},
+	} {
+		s, l := sizeMB(c.size, c.limit)
+		if s != c.want[0] || l != c.want[1] {
+			t.Errorf("sizeMB(%d, %d) = %s, %s; want %v", c.size, c.limit, s, l, c.want)
+		}
+	}
+}

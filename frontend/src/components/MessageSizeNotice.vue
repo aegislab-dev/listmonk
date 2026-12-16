@@ -17,13 +17,13 @@
       <p class="size-head">
         <b-icon icon="warning-empty" size="is-small" />
         <strong>{{ $t('campaigns.size.current') }}</strong>
-        <span class="size-meta" data-cy="size-value">{{ valueText }}</span>
+        <span class="size-meta" data-cy="size-value" :title="bytesTitle">{{ valueText }}</span>
       </p>
       <p data-cy="size-message">{{ report.message }}</p>
     </div>
     <div v-else-if="state === 'ok' && (showOk || lastBlock)" class="size-line" data-cy="size-ok">
       <b-icon icon="check-circle-outline" size="is-small" />
-      <span><strong>{{ $t('campaigns.size.current') }}</strong> <span data-cy="size-value">{{ valueText }}</span>
+      <span><strong>{{ $t('campaigns.size.current') }}</strong> <span data-cy="size-value" :title="bytesTitle">{{ valueText }}</span>
         · {{ $t('campaigns.size.ok') }}</span>
       <div class="size-meter" aria-hidden="true"><span :style="{ width: `${percent}%` }" /></div>
     </div>
@@ -37,10 +37,9 @@
 
 <script>
 import dayjs from 'dayjs';
+import { sizeMB } from '../send-confirm';
 
 const DEBOUNCE = 800;
-
-const groupDigits = (n) => Number(n || 0).toLocaleString('en-US');
 
 export default {
   props: {
@@ -76,7 +75,11 @@ export default {
       return this.report.exceeded ? 'exceeded' : 'ok';
     },
     valueText() {
-      return this.$t('campaigns.size.value', { size: groupDigits(this.report.estimatedBytes), limit: groupDigits(this.report.limitBytes) });
+      return this.$t('campaigns.size.value', sizeMB(this.report.estimatedBytes, this.report.limitBytes));
+    },
+    // The exact bytes, on hover.
+    bytesTitle() {
+      return `${Number(this.report.estimatedBytes).toLocaleString('en-US')} / ${Number(this.report.limitBytes).toLocaleString('en-US')} bytes`;
     },
     percent() {
       if (!this.report || !this.report.limitBytes) return 0;

@@ -272,7 +272,9 @@ func preflightChecks(f preflightFacts) []models.PreflightCheck {
 
 	// AXM (LST-126): the status change refuses a mail over the size limit, with this reason.
 	if f.SizeExceeded {
-		add("size.exceeded", models.PreflightBlock, map[string]any{"size": groupDigits(f.SizeEstimated), "limit": groupDigits(f.SizeMax)})
+		size, limit := sizeMB(f.SizeEstimated, f.SizeMax)
+		add("size.exceeded", models.PreflightBlock, map[string]any{"size": size, "limit": limit,
+			"size_bytes": f.SizeEstimated, "limit_bytes": f.SizeMax})
 	}
 
 	if stockFrom(f.From) || placeholderFrom(f.From) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -73,9 +74,36 @@ func groupDigits(n int64) string {
 	return neg + string(out)
 }
 
+// mbText writes n bytes in MB (1,000,000 bytes) with d decimals, rounded half up: 53.6MB.
+func mbText(n int64, d int) string {
+	if n < 0 {
+		n = 0
+	}
+	scale := int64(1)
+	for range d {
+		scale *= 10
+	}
+	step := int64(1_000_000) / scale // bytes per last digit
+	q := (n + step/2) / step
+	return fmt.Sprintf("%s.%0*dMB", groupDigits(q/scale), d, q%scale)
+}
+
+// sizeMB writes a size and its limit in MB with one decimal (approved design v1: 「53.6MB / 한도
+// 38.0MB」). A size over the limit that would read the same as the limit gets more decimals, so
+// that it never reads as equal or smaller (38,000,001 bytes: 38.000001MB over 38.000000MB).
+func sizeMB(size, limit int64) (string, string) {
+	d := 1
+	for d < 6 && size > limit && mbText(size, d) == mbText(limit, d) {
+		d++
+	}
+	return mbText(size, d), mbText(limit, d)
+}
+
 // sizeText is the reason a mail over the limit is refused, the same on the screen and in the API.
+// The answers carry the exact bytes beside it (estimated_bytes, limit_bytes).
 func (a *App) sizeText(estimated, limit int64) string {
-	return a.i18n.Ts("campaigns.size.exceeded", "size", groupDigits(estimated), "limit", groupDigits(limit))
+	s, l := sizeMB(estimated, limit)
+	return a.i18n.Ts("campaigns.size.exceeded", "size", s, "limit", l)
 }
 
 func (a *App) sizeView(s manager.MessageSize) sizeView {

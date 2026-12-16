@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  checkLines, offsetLabel, richParts, scheduleDisplay, sendConfirmModel, sendProgress, sizeSection, timeUntil, untilKey,
+  checkLines, mbText, offsetLabel, richParts, scheduleDisplay, sendConfirmModel, sendProgress, sizeMB, sizeSection, timeUntil, untilKey,
 } from '../src/send-confirm.js';
 
 const NOW = new Date('2026-11-19T12:00:00Z');
@@ -441,7 +441,7 @@ test('Cairn: a campaign without the tag reads as before', () => {
 });
 
 // LST-126: the size of the mail with its files.
-const sizeOver = { key: 'size.exceeded', level: 'block', params: { size: '40,231,596', limit: '38,000,000' } };
+const sizeOver = { key: 'size.exceeded', level: 'block', params: { size: '40.2MB', limit: '38.0MB' } };
 const readLang = (l) => JSON.parse(fs.readFileSync(new URL(`../../i18n/${l}.json`, import.meta.url), 'utf8'));
 
 test('size: a mail over the limit blocks the window with the text the API refuses with', () => {
@@ -450,7 +450,7 @@ test('size: a mail over the limit blocks the window with the text the API refuse
   assert.equal(m.disabled, true);
   assert.equal(m.title.key, 'campaigns.sendConfirm.title.size');
   assert.equal(m.checks[0].key, 'campaigns.size.exceeded');
-  assert.deepEqual(m.checks[0].params, { size: '40,231,596', limit: '38,000,000' });
+  assert.deepEqual(m.checks[0].params, { size: '40.2MB', limit: '38.0MB' });
   // The resume window of the list and of the editor read the same answer.
   const r = model({ mode: 'resume', checks: [sizeOver] });
   assert.equal(r.title.key, 'campaigns.sendConfirm.title.size');
@@ -498,5 +498,16 @@ test('size: the texts exist in Korean and English with the same parameters', () 
     assert.equal(params(ko[k]), params(en[k]), k);
   });
   ['before_send', 'after_personalization'].forEach((p) => assert.ok(ko[`campaigns.size.phase.${p}`], p));
-  assert.equal(ko['campaigns.size.exceeded'], '첨부를 포함한 예상 메일 크기가 {size}바이트로 한도 {limit}바이트를 넘습니다. 첨부를 줄여 주세요.');
+  assert.equal(ko['campaigns.size.exceeded'], '첨부를 포함한 예상 메일 크기가 {size}로 한도 {limit}를 넘습니다. 첨부를 줄여 주세요.');
+});
+
+test('size: MB with one decimal, as the server writes it; over never reads as equal', () => {
+  const cases = [
+    [53648934, 38000000, '53.6MB', '38.0MB'], [40231596, 38000000, '40.2MB', '38.0MB'], [33526330, 38000000, '33.5MB', '38.0MB'],
+    [38000000, 38000000, '38.0MB', '38.0MB'], [37960000, 38000000, '38.0MB', '38.0MB'], [38040000, 38000000, '38.04MB', '38.00MB'],
+    [38000001, 38000000, '38.000001MB', '38.000000MB'], [38050000, 38000000, '38.1MB', '38.0MB'], [49999, 100000, '0.0MB', '0.1MB'],
+    [1234567890, 38000000, '1,234.6MB', '38.0MB'],
+  ];
+  cases.forEach(([s, l, ws, wl]) => assert.deepEqual(sizeMB(s, l), { size: ws, limit: wl }, `${s} ${l}`));
+  assert.equal(mbText(26826964), '26.8MB');
 });

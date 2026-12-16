@@ -329,7 +329,7 @@ func TestMessageSizeSameRefusalEverywhere(t *testing.T) {
 		if ed.EstimatedBytes < 6*email.EncodedSize(4_900_000) {
 			t.Fatalf("editor: %d bytes, less than the files", ed.EstimatedBytes)
 		}
-		want := "첨부를 포함한 예상 메일 크기가 " + groupDigits(ed.EstimatedBytes) + "바이트로 한도 38,000,000바이트를 넘습니다. 첨부를 줄여 주세요."
+		want := "첨부를 포함한 예상 메일 크기가 " + mbText(ed.EstimatedBytes, 1) + "로 한도 38.0MB를 넘습니다. 첨부를 줄여 주세요."
 		if ed.Message != want {
 			t.Fatalf("editor message %q, want %q", ed.Message, want)
 		}
@@ -382,8 +382,9 @@ func TestMessageSizeLimitBoundary(t *testing.T) {
 	if !ed.Exceeded || ed.EstimatedBytes != est || ed.LimitBytes != est-1 {
 		t.Fatalf("limit-1: %+v", ed)
 	}
+	// One byte over still reads as over: more decimals than the limit's 38.0MB.
 	if code, msg := e.statusAPI(ua, id, `{"status":"running"}`); code != http.StatusBadRequest || msg != ed.Message ||
-		!strings.Contains(msg, groupDigits(est-1)+"바이트") {
+		!strings.Contains(msg, mbText(est, 6)+"로 한도 "+mbText(est-1, 6)+"를") {
 		t.Fatalf("limit-1: HTTP %d %q", code, msg)
 	}
 
@@ -573,7 +574,7 @@ func TestMessageSizeBlockVisibility(t *testing.T) {
 		t.Fatalf("%v %v", ok, err)
 	}
 	b, _ := e.lastBlock(ua, id)
-	if b == nil || b.EstimatedBytes != 40_231_596 || b.Message != "첨부를 포함한 예상 메일 크기가 40,231,596바이트로 한도 38,000,000바이트를 넘습니다. 첨부를 줄여 주세요." {
+	if b == nil || b.EstimatedBytes != 40_231_596 || b.Message != "첨부를 포함한 예상 메일 크기가 40.2MB로 한도 38.0MB를 넘습니다. 첨부를 줄여 주세요." {
 		t.Fatalf("%+v", b)
 	}
 	// An edit keeps it.
@@ -723,7 +724,7 @@ func TestMessageSizeTxMessage(t *testing.T) {
 	}
 	emails := []string{"one@example.com", "two@example.com", "three@example.com"}
 	code, msg := send(emails, 40_000, 40_000)
-	if code != http.StatusBadRequest || !strings.HasPrefix(msg, "첨부를 포함한 예상 메일 크기가 ") || !strings.Contains(msg, "100,000바이트") {
+	if code != http.StatusBadRequest || !strings.HasPrefix(msg, "첨부를 포함한 예상 메일 크기가 ") || !strings.Contains(msg, "0.11MB로 한도 0.10MB를") {
 		t.Fatalf("over: HTTP %d %q", code, msg)
 	}
 	if code, msg := send(emails, 40_000); code != http.StatusOK {
