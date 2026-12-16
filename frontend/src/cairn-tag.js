@@ -33,7 +33,9 @@ export const tagFields = ({
 };
 
 // The page's tags after a save answered (answer: the tags the server has now). sentFrom: the
-// page's tags when the save left; now: the page's tags at the answer. Tags that were not touched
+// page's tags when the save left (for a request that sends no tags, such as a status change: the
+// tags the page last had from the server, so unsaved edits count as edits); now: the page's tags
+// at the answer. Tags that were not touched
 // while waiting take the server's. Tags edited while waiting stay as edited, but a Cairn tag
 // that the server has and that the page had not seen before is added to them: the person
 // never removed it.

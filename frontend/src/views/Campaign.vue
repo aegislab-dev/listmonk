@@ -860,6 +860,8 @@ export default Vue.extend({
     },
 
     async createCampaign() {
+      // The page's tags when the request leaves (a copy: the tag input changes the array in place).
+      const sentFrom = [...(this.form.tags || [])];
       const data = {
         archiveSlug: this.form.subject,
         name: this.form.name,
@@ -869,7 +871,7 @@ export default Vue.extend({
         content_type: this.form.content.contentType,
         messenger: this.form.messenger,
         type: 'regular',
-        tags: this.form.tags,
+        tags: sentFrom,
         send_at: this.form.sendLater ? this.form.sendAtDate : null,
         headers: this.form.headers,
         attribs: this.form.attribs,
@@ -879,19 +881,21 @@ export default Vue.extend({
       this.savingCampaign = true;
       try {
         // If the draft was created but saving the rule failed, retry on the same draft. The retry
-        // sends the tags only when they changed since (LST-123).
+        // sends the tags only when they changed since, and never takes the Cairn send tag off: only
+        // the save button of the campaign page does (LST-123 review: a second retry dropped a tag
+        // that Cairn put on after the first one, which the page had not shown).
         let d;
         if (this.createdDraftId) {
           const { tags, ...rest } = data;
           const { fields } = tagFields({
-            saved: this.savedTags, form: tags, version: this.savedVersion, explicit: true,
+            saved: this.savedTags, form: tags, version: this.savedVersion, explicit: false,
           });
           d = await this.$api.updateCampaign(this.createdDraftId, { ...rest, ...fields });
         } else {
           d = await this.$api.createCampaign(data);
         }
-        this.savedTags = [...(d.tags || [])];
-        this.savedVersion = d.updatedAt || '';
+        // The page shows the tags the server has now, keeping edits made while waiting.
+        this.syncTags(d, sentFrom);
         this.createdDraftId = d.id;
         this.createdLists = data.lists;
         await this.saveRecentRule(d.id);
@@ -1205,7 +1209,9 @@ export default Vue.extend({
     unscheduleCampaign() {
       this.$api.changeCampaignStatus(this.data.id, 'draft').then((d) => {
         this.data = d;
-        this.syncTags(d, this.form.tags);
+        // A status change sends no tags: tags edited on the page and not saved yet stay as edited
+        // (LST-123 review), and a Cairn tag the server has and the page had not seen is added.
+        this.syncTags(d, this.savedTags);
       });
     },
   },

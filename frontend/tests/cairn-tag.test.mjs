@@ -72,3 +72,29 @@ test('after a save the page takes the server tags, keeping edits made while wait
     before: ['a', CAIRN_TAG], answer: ['a'], sentFrom: ['a'], now: ['a'],
   }), ['a']);
 });
+
+test('a request that sent no tags keeps the tags edited and not saved yet (LST-123 review)', () => {
+  // Unscheduling: the page had added two tags, the server still has the old one.
+  assert.deepEqual(tagsAfterSave({
+    before: ['original'], answer: ['original'], sentFrom: ['original'], now: ['original', 'new-tag', CAIRN_TAG],
+  }), ['original', 'new-tag', CAIRN_TAG]);
+  // Nothing edited: the page takes what the server has, also a Cairn tag put on meanwhile.
+  assert.deepEqual(tagsAfterSave({
+    before: ['original'], answer: ['original', CAIRN_TAG], sentFrom: ['original'], now: ['original'],
+  }), ['original', CAIRN_TAG]);
+  // Edited, and Cairn put its tag on meanwhile: both.
+  assert.deepEqual(tagsAfterSave({
+    before: ['original'], answer: ['original', CAIRN_TAG], sentFrom: ['original'], now: ['original', 'x'],
+  }), ['original', 'x', CAIRN_TAG]);
+});
+
+test('a retry of a new campaign never takes the Cairn tag off (LST-123 review)', () => {
+  // The first retry's answer carried a tag Cairn put on; the page now shows it.
+  assert.deepEqual(tagsAfterSave({
+    before: [], answer: [CAIRN_TAG], sentFrom: [], now: [],
+  }), [CAIRN_TAG]);
+  // Had the page not shown it, the next retry (not the save button) still keeps it on the server.
+  const r = tagFields({ saved: [CAIRN_TAG], form: [], version: 'v', explicit: false });
+  assert.deepEqual(r.fields, {});
+  assert.equal(r.held, true);
+});

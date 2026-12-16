@@ -1167,6 +1167,8 @@ describe('Campaigns that the Cairn sender sends', () => {
       mk('cairn-late', []);
       mk('cairn-refused', []);
       mk('cairn-plain', ['발송:Cairn']);
+      create('cairn-unsched', { lists: [list], tags: ['original'], send_at: new Date(Date.now() + 86400000 * 2).toISOString() })
+        .then((c) => cy.request('PUT', `/api/campaigns/${c.id}/status`, { status: 'scheduled' }));
     });
   });
 
@@ -1281,6 +1283,31 @@ describe('Campaigns that the Cairn sender sends', () => {
     cy.request(`/api/campaigns/${camp['cairn-stale']}`).its('body.data').should((c) => {
       expect(c.tags).to.deep.equal([T]);
       expect(c.subject).not.to.equal('Stale subject');
+    });
+  });
+
+  it('keeps tags edited and not saved yet when the campaign is unscheduled (review)', () => {
+    cy.intercept('PUT', statusPath).as('status');
+    cy.intercept('PUT', `/api/campaigns/${camp['cairn-unsched']}`).as('save');
+    cy.visit(`/admin/campaigns/${camp['cairn-unsched']}`);
+    cy.get('[data-cy=btn-unschedule]').should('exist');
+    cy.get('input[name=subject]').clear().type('Unscheduled subject');
+    cy.get('input[name=tags]').type(`new-tag{enter}${T}{enter}`);
+    cy.get('[data-cy=btn-unschedule]').click();
+    cy.get('.modal button.is-primary:eq(0)').click();
+    cy.wait('@status').its('response.statusCode').should('eq', 200);
+    // The edits stay on the page, and so does what the new tag means.
+    cy.get('.taginput .tag').should('have.length', 3).and('contain', 'new-tag').and('contain', T);
+    cy.get('[data-cy=cairn-blocked]').should('be.visible');
+    // It keeps its send time, so the page offers to schedule it: off.
+    cy.get('[data-cy=btn-schedule]').should('be.disabled');
+    cy.get('input[name=subject]').should('have.value', 'Unscheduled subject');
+    cy.get('[data-cy=btn-save]').click();
+    cy.wait('@save').its('request.body.tags').should('deep.equal', ['original', 'new-tag', T]);
+    cy.request(`/api/campaigns/${camp['cairn-unsched']}`).its('body.data').should((c) => {
+      expect(c.status).to.equal('draft');
+      expect(c.tags).to.deep.equal(['original', 'new-tag', T]);
+      expect(c.subject).to.equal('Unscheduled subject');
     });
   });
 
