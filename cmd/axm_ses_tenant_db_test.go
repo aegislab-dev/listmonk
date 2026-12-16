@@ -805,7 +805,7 @@ func TestSESTenantScheduledMessengerChange(t *testing.T) {
 	o.SendAt.Valid, o.SendAt.Time = true, time.Now().Add(time.Hour)
 	o.ArchiveMeta = json.RawMessage("{}")
 	o.Headers, o.Attribs = models.Headers{}, models.JSON{}
-	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.admin, nil); err != nil {
+	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.admin, nil, models.TagsInput{}); err != nil {
 		t.Fatal(err)
 	}
 	r, _ = e.record(id)
@@ -817,7 +817,7 @@ func TestSESTenantScheduledMessengerChange(t *testing.T) {
 	}
 	// And back to a postback messenger.
 	o.Messenger = "webhook"
-	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.ua, nil); err != nil {
+	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.ua, nil, models.TagsInput{}); err != nil {
 		t.Fatal(err)
 	}
 	// The snapshot is not touched (only the SMTP messenger ever reads it).
@@ -845,7 +845,7 @@ func TestSESTenantScheduledSaveKeepsTheConfirmedTenant(t *testing.T) {
 	o.ArchiveMeta = json.RawMessage("{}")
 	o.Headers, o.Attribs = models.Headers{}, models.JSON{}
 	// Team 나's user saves the title.
-	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.ub, nil); err != nil {
+	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.ub, nil, models.TagsInput{}); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := e.record(id); r.Tenant == nil || *r.Tenant != "review-default" || r.Source != core.SESTenantDefaultNoTeam || r.Team != nil {
@@ -857,7 +857,7 @@ func TestSESTenantScheduledSaveKeepsTheConfirmedTenant(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.setSwitch(false, "review-default")
-	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id2, o, []int{e.aList}, nil, e.ua, nil); err != nil {
+	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id2, o, []int{e.aList}, nil, e.ua, nil, models.TagsInput{}); err != nil {
 		t.Fatal(err)
 	}
 	e.setSwitch(true, "review-default")
@@ -880,7 +880,7 @@ func TestSESTenantScheduledBeforeTheFeatureStaysSo(t *testing.T) {
 	o.SendAt.Valid, o.SendAt.Time = true, time.Now().Add(time.Hour)
 	o.ArchiveMeta = json.RawMessage("{}")
 	o.Headers, o.Attribs = models.Headers{}, models.JSON{}
-	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.ub, nil); err != nil {
+	if _, err := e.core.UpdateScheduledCampaignBy(context.Background(), id, o, []int{e.aList}, nil, e.ub, nil, models.TagsInput{}); err != nil {
 		t.Fatal(err)
 	}
 	if r, ok := e.record(id); ok {

@@ -1133,3 +1133,177 @@ describe('Pre-send confirmation window', () => {
     cy.get('[data-cy=send-cancel]').click();
   });
 });
+
+
+// LST-123: Cairn tags the campaigns it sends ("발송:cairn") and keeps them paused here. They are not
+// started, resumed or scheduled from listmonk, and why is written out on the list, on the campaign
+// page and in the window. A save leaves the tags out unless the page changed them.
+describe('Campaigns that the Cairn sender sends', () => {
+  const T = '발송:cairn';
+  let list;
+  const mk = (key, tags) => create(key, { lists: [list], tags });
+  // Another session saves the campaign (as Cairn or a colleague would): the whole campaign, so the
+  // lists stay, with tags when given.
+  const saveElsewhere = (key, more = {}) => cy.request(`/api/campaigns/${camp[key]}`).then(({ body }) => {
+    const c = body.data;
+    return cy.request('PUT', `/api/campaigns/${c.id}`, {
+      name: c.name, subject: c.subject, lists: c.lists.map((l) => l.id), type: c.type, content_type: c.content_type,
+      body: c.body, messenger: c.messenger, ...more,
+    });
+  });
+  const tagsOf = (key) => cy.request(`/api/campaigns/${camp[key]}`).its('body.data.tags');
+
+  before(() => {
+    cy.loginAndVisit('/admin/campaigns');
+    cy.request('POST', '/api/lists', {
+      name: `Cairn ${stamp}`, type: 'private', optin: 'single', no_team: true,
+    }).then(({ body }) => { list = body.data.id; });
+    cy.then(() => {
+      person('cairn-1', [list]);
+      mk('cairn', ['team', T]);
+      mk('cairn-paused', [T]);
+      mk('cairn-edit', [T]);
+      mk('cairn-stale', [T]);
+      mk('cairn-late', []);
+      mk('cairn-refused', []);
+      mk('cairn-plain', ['발송:Cairn']);
+    });
+  });
+
+  it('keeps start, resume and schedule off on the list, with the reason written out', () => {
+    cy.intercept('PUT', statusPath).as('status');
+    // Cairn keeps the campaign it sends paused here: show one so.
+    cy.intercept({ method: 'GET', pathname: '/api/campaigns' }, (req) => {
+      req.continue((res) => {
+        (res.body.data.results || []).forEach((c) => {
+          if (c.id === camp['cairn-paused']) Object.assign(c, { status: 'paused', started_at: new Date().toISOString() });
+        });
+      });
+    });
+    cy.visit('/admin/campaigns');
+    row('cairn').within(() => {
+      cy.get('[data-cy=btn-start]').should('not.exist');
+      cy.get('[data-cy=btn-start-cairn]').should('exist');
+      cy.get('[data-cy=cairn-note]').should('be.visible').and('contain', 'Sent by Cairn');
+    });
+    row('cairn-paused').within(() => {
+      cy.get('[data-cy=btn-resume]').should('not.exist');
+      cy.get('[data-cy=btn-cancel]').should('exist');
+      cy.get('[data-cy=cairn-note]').should('be.visible');
+    });
+    // Not the exact tag: as before.
+    row('cairn-plain').within(() => {
+      cy.get('[data-cy=btn-start]').should('exist');
+      cy.get('[data-cy=cairn-note]').should('not.exist');
+    });
+    // The dimmed rocket takes no click; even a forced one opens nothing.
+    row('cairn').find('[data-cy=btn-start-cairn]').should('have.attr', 'aria-disabled', 'true')
+      .and('have.css', 'pointer-events', 'none')
+      .click({ force: true });
+    cy.get(win).should('not.exist');
+    cy.get('@status.all').should('have.length', 0);
+  });
+
+  it('keeps the start off on the campaign page and says why', () => {
+    cy.intercept('PUT', statusPath).as('status');
+    cy.visit(`/admin/campaigns/${camp.cairn}`);
+    cy.get('[data-cy=btn-start]').should('be.disabled');
+    cy.get('[data-cy=cairn-blocked]').should('be.visible').and('contain', 'cannot be started, resumed or scheduled here');
+    cy.get('@status.all').should('have.length', 0);
+  });
+
+  it('leaves unchanged tags out of a save and shows a tag Cairn put on meanwhile', () => {
+    cy.intercept('PUT', `/api/campaigns/${camp['cairn-late']}`).as('save');
+    cy.visit(`/admin/campaigns/${camp['cairn-late']}`);
+    cy.get('[data-cy=btn-start]').should('not.be.disabled');
+    cy.get('[data-cy=cairn-blocked]').should('not.exist');
+    // Cairn takes the campaign up after the page read it.
+    saveElsewhere('cairn-late', { tags: [T] });
+    cy.get('input[name=subject]').clear().type('Cairn late subject');
+    cy.get('[data-cy=btn-save]').click();
+    cy.wait('@save').then(({ request, response }) => {
+      expect(request.body).not.to.have.property('tags');
+      expect(response.body.data.tags).to.deep.equal([T]);
+    });
+    tagsOf('cairn-late').should('deep.equal', [T]);
+    // The page shows what the server has now, and the start is off.
+    cy.get('.taginput .tag').should('contain', T);
+    cy.get('[data-cy=cairn-blocked]').should('be.visible');
+    cy.get('[data-cy=btn-start]').should('be.disabled');
+
+    // A tag the page changes is sent, and the Cairn tag goes with it.
+    cy.get('input[name=tags]').type('news{enter}');
+    cy.get('[data-cy=btn-save]').click();
+    cy.wait('@save').then(({ request }) => {
+      expect(request.body.tags).to.deep.equal([T, 'news']);
+      expect(request.body).not.to.have.property('updated_at');
+    });
+    tagsOf('cairn-late').should('deep.equal', [T, 'news']);
+  });
+
+  it('takes the Cairn tag off only with the save button and the version the page saw', () => {
+    cy.intercept('GET', `/api/campaigns/${camp['cairn-edit']}`).as('load');
+    cy.intercept('PUT', `/api/campaigns/${camp['cairn-edit']}`).as('save');
+    cy.visit(`/admin/campaigns/${camp['cairn-edit']}`);
+    cy.wait('@load').its('response.body.data.updated_at').as('version');
+    cy.get('.taginput .tag').should('contain', T);
+    cy.get('input[name=tags]').type('{backspace}');
+    cy.get('.taginput .tag').should('not.exist');
+    cy.get('[data-cy=cairn-remove-pending]').should('be.visible').and('contain', 'Save changes');
+    // The saved campaign still has it: still no start.
+    cy.get('[data-cy=btn-start]').should('be.disabled');
+    cy.get('[data-cy=btn-save]').click();
+    cy.get('@version').then((version) => {
+      cy.wait('@save').then(({ request, response }) => {
+        expect(request.body.tags).to.deep.equal([]);
+        expect(request.body.updated_at).to.equal(version);
+        expect(response.statusCode).to.equal(200);
+      });
+    });
+    tagsOf('cairn-edit').should('be.empty');
+    cy.get('[data-cy=cairn-remove-pending]').should('not.exist');
+    cy.get('[data-cy=cairn-blocked]').should('not.exist');
+    cy.get('[data-cy=btn-start]').should('not.be.disabled');
+  });
+
+  it('refuses the removal when the campaign changed since the page read it, and keeps the edit', () => {
+    cy.intercept('PUT', `/api/campaigns/${camp['cairn-stale']}`).as('save');
+    cy.visit(`/admin/campaigns/${camp['cairn-stale']}`);
+    cy.get('.taginput .tag').should('contain', T);
+    cy.get('input[name=tags]').type('{backspace}');
+    // Another session saves it meanwhile: a newer version.
+    saveElsewhere('cairn-stale');
+    cy.get('input[name=subject]').clear().type('Stale subject');
+    cy.get('[data-cy=btn-save]').click();
+    cy.wait('@save').its('response.statusCode').should('eq', 409);
+    cy.get('[data-cy=cairn-tag-conflict]').should('be.visible').and('contain', 'Not saved');
+    cy.get('input[name=subject]').should('have.value', 'Stale subject');
+    cy.request(`/api/campaigns/${camp['cairn-stale']}`).its('body.data').should((c) => {
+      expect(c.tags).to.deep.equal([T]);
+      expect(c.subject).not.to.equal('Stale subject');
+    });
+  });
+
+  it('says why in the window when the server refuses a start the window could not check', () => {
+    cy.intercept({ method: 'GET', url: preflight, times: 1 }, { statusCode: 500, body: { message: 'boom' } }).as('pfDown');
+    cy.intercept('PUT', statusPath).as('status');
+    cy.visit('/admin/campaigns');
+    row('cairn-refused').find('[data-cy=btn-start]').click();
+    cy.wait('@pfDown');
+    cy.get(`${win}[data-state=error]`).should('exist');
+    // Cairn takes it up while the window is open.
+    saveElsewhere('cairn-refused', { tags: [T] });
+    cy.get('[data-cy=send-ok]').click();
+    cy.wait('@status').its('response.statusCode').should('eq', 400);
+    cy.get('[data-cy=send-refused]').should('be.visible').and('contain', 'cannot be started, resumed or scheduled here');
+    // The checks read again say the same, alone, and nothing can be confirmed.
+    ready();
+    cy.get('[data-cy=send-title]').should('contain', 'Cairn sends this campaign');
+    cy.get('[data-cy="send-check-cairn.sending"]').should('have.attr', 'data-level', 'block');
+    cy.get('[data-cy=send-checks] li').should('have.length', 1);
+    cy.get('[data-cy=send-zero]').should('not.exist');
+    cy.get('[data-cy=send-ok]').should('be.disabled');
+    cy.get('[data-cy=send-cancel]').click();
+    cy.request(`/api/campaigns/${camp['cairn-refused']}`).its('body.data.status').should('eq', 'draft');
+  });
+});

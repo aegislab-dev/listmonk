@@ -230,7 +230,8 @@ func (c *Core) CreateCampaign(o models.Campaign, listIDs []int, mediaIDs []int) 
 
 // UpdateCampaign updates a campaign.
 func (c *Core) UpdateCampaign(id int, o models.Campaign, listIDs []int, mediaIDs []int) (models.Campaign, error) {
-	if _, err := c.q.UpdateCampaign.Exec(updateCampaignArgs(id, o, listIDs, mediaIDs)...); err != nil {
+	// AXM (LST-123): nothing here confirmed a removal of the Cairn send tag under a lock: the query keeps it.
+	if _, err := c.q.UpdateCampaign.Exec(updateCampaignArgs(id, o, listIDs, mediaIDs, true, false)...); err != nil {
 		return models.Campaign{}, c.updateCampaignErr(err)
 	}
 
@@ -242,8 +243,10 @@ func (c *Core) UpdateCampaign(id int, o models.Campaign, listIDs []int, mediaIDs
 	return out, nil
 }
 
-// updateCampaignArgs are the arguments of the update-campaign query.
-func updateCampaignArgs(id int, o models.Campaign, listIDs []int, mediaIDs []int) []any {
+// updateCampaignArgs are the arguments of the update-campaign query. writeTags false keeps the stored
+// tags (LST-123: the request left them out); dropCairn says that taking the Cairn send tag off was
+// confirmed under the campaign row lock. Without it the query keeps that tag.
+func updateCampaignArgs(id int, o models.Campaign, listIDs []int, mediaIDs []int, writeTags, dropCairn bool) []any {
 	return []any{id,
 		o.Name,
 		o.Subject,
@@ -263,7 +266,8 @@ func updateCampaignArgs(id int, o models.Campaign, listIDs []int, mediaIDs []int
 		o.ArchiveTemplateID,
 		o.ArchiveMeta,
 		pq.Array(mediaIDs),
-		o.BodySource, o.ReplyTo}
+		o.BodySource, o.ReplyTo,
+		writeTags, dropCairn}
 }
 
 func (c *Core) updateCampaignErr(err error) error {
@@ -304,6 +308,12 @@ func (c *Core) UpdateCampaignStatusBy(id int, status string, from string, seenAt
 	cm, due, err := c.lockCampaignState(tx, id)
 	if err != nil {
 		return models.Campaign{}, err
+	}
+	// AXM (LST-123): the Cairn sender sends this campaign and keeps it paused here. Starting,
+	// resuming or scheduling it would have two engines send it. Judged under the lock, before the
+	// sender and the SES tenant are recorded; pausing and cancelling stay as they were.
+	if (status == models.CampaignStatusRunning || status == models.CampaignStatusScheduled) && models.HasCairnSendTag(cm.Tags) {
+		return models.Campaign{}, echo.NewHTTPError(http.StatusBadRequest, c.i18n.T("campaigns.cairn.blocked"))
 	}
 
 	errMsg := ""

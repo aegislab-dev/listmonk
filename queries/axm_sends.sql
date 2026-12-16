@@ -51,7 +51,9 @@ SELECT subscriber_id FROM axm_campaign_sends WHERE campaign_id = $1 AND subscrib
 -- paused one, which can be resumed, and a resume after the retention cleanup deleted records of
 -- a cancelled campaign would send to the people it had already reached.
 UPDATE campaigns SET status = $2::campaign_status, updated_at = NOW()
-WHERE id = $1 AND status IN ('running', 'scheduled');
+WHERE id = $1 AND status IN ('running', 'scheduled')
+    -- AXM (LST-123): never into running or scheduled for a campaign that the Cairn sender sends.
+    AND NOT ($2::TEXT IN ('running', 'scheduled') AND COALESCE('발송:cairn' = ANY(tags), FALSE));
 
 -- name: axm-count-campaign-sends
 SELECT COUNT(*) FROM axm_campaign_sends WHERE campaign_id = $1;
