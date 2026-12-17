@@ -190,6 +190,10 @@ WITH camps AS (
     AND NOT(campaigns.id = ANY($1::INT[]))
     -- AXM (LST-123): a campaign that the Cairn sender sends is never picked up here.
     AND ('발송:cairn' = ANY(campaigns.tags)) IS NOT TRUE
+    -- AXM (LST-126): with $2, only these versions ("<id>:<xmin>") of the campaigns, the ones whose
+    -- mail size the sender checked (axm-next-campaign-candidates). A campaign that changed since
+    -- is left for the next scan, which checks it again.
+    AND ($2::TEXT[] IS NULL OR (campaigns.id::TEXT || ':' || campaigns.xmin::TEXT) = ANY($2::TEXT[]))
 ),
 campLists AS (
     -- Get the list_ids and their optin statuses for the campaigns found in the previous step.

@@ -41,6 +41,12 @@ func (m *Manager) trackMessageView(msg *CampaignMessage) template.HTML {
 // Stored bodies/sources are untouched. Previews use a dummy campaign UUID and
 // must not register links or generate hits against a real campaign.
 func (m *Manager) trackVisualMessage(msg *CampaignMessage) {
+	m.trackVisualMessageWith(msg, m.trackLink)
+}
+
+// trackVisualMessageWith is trackVisualMessage with the function that makes a link's tracking URL
+// (AXM, LST-126: the size check makes them without registering the links).
+func (m *Manager) trackVisualMessageWith(msg *CampaignMessage, trackLink func(url, campUUID, subUUID string) string) {
 	if m.cfg.DisableTracking || !tracksVisualAutomatically(msg.Campaign) ||
 		msg.Campaign.UUID == "" || msg.Campaign.UUID == dummyUUID || msg.Subscriber.UUID == "" {
 		return
@@ -53,7 +59,7 @@ func (m *Manager) trackVisualMessage(msg *CampaignMessage) {
 			hasPixel = true
 		}
 		if (tag == "a" || tag == "area" || tag == "v:roundrect") && attr == "href" && m.canTrackVisualLink(value) {
-			return m.trackLink(browserURL(value), msg.Campaign.UUID, m.trackingSubscriber(msg))
+			return trackLink(browserURL(value), msg.Campaign.UUID, m.trackingSubscriber(msg))
 		}
 		return value
 	})

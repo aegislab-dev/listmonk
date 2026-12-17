@@ -98,6 +98,10 @@ const checkLine = (c, pf) => {
     }
   }
   if (c.key === 'unsubscribe.missing') p.tag = '{{ UnsubscribeURL }}';
+  // LST-126: the mail is over the size limit. The line is the text the API refuses with.
+  if (c.key === 'size.exceeded') key = 'campaigns.size.exceeded';
+  // The size could not be checked (a file that cannot be read): the start refuses it the same way.
+  if (c.key === 'size.failed') key = 'campaigns.size.failed';
   return {
     key, params: p, level: c.level, name: c.key,
   };
@@ -140,6 +144,42 @@ export const checkLines = (pf) => {
     .map((l, i) => ({ l, i }))
     .sort((a, b) => (RANK[a.l.level] - RANK[b.l.level]) || (a.i - b.i))
     .map(({ l }) => l);
+};
+
+// A number of bytes in MB (1,000,000 bytes) with d decimals, rounded half up: "53.6MB" (LST-126).
+export const mbText = (n, d = 1) => {
+  const scale = 10 ** d;
+  const step = 1000000 / scale;
+  const q = Math.floor((Math.max(0, Number(n) || 0) + step / 2) / step);
+  return `${Math.floor(q / scale).toLocaleString('en-US')}.${String(q % scale).padStart(d, '0')}MB`;
+};
+
+// A size and its limit in MB with one decimal (approved design v1). A size over the limit that
+// would read the same as the limit gets more decimals: it never reads as equal or smaller. The
+// server writes its texts the same way.
+export const sizeMB = (size, limit) => {
+  let d = 1;
+  while (d < 6 && size > limit && mbText(size, d) === mbText(limit, d)) d += 1;
+  return { size: mbText(size, d), limit: mbText(limit, d) };
+};
+
+// The size section of the window (LST-126): shown when the sender stopped the campaign for its size
+// before, with what is true now beside it. null when there is no such block.
+export const sizeSection = (pf) => {
+  const last = pf.lastSizeBlock;
+  if (!last) return null;
+  const cur = pf.currentSize && pf.currentSize.applies ? pf.currentSize : null;
+  let now = 'unknown';
+  if (cur) now = cur.exceeded ? 'exceeded' : 'ok';
+  return {
+    last: {
+      blockedAt: last.blockedAt,
+      phaseKey: `campaigns.size.phase.${last.phase}`,
+      message: last.message,
+    },
+    now,
+    current: cur ? { size: cur.estimatedBytes, limit: cur.limitBytes } : null,
+  };
 };
 
 // Use the same progress figures in the label and the bar.
@@ -185,6 +225,7 @@ export const sendConfirmModel = (pf, { tz, lang = 'ko', now = new Date() } = {})
     if (cairn) why = 'cairn';
     else if (checks.some((c) => c.name === 'lists.none')) why = 'noList';
     else if (checks.some((c) => c.name === 'from.refused')) why = 'fromRefused';
+    else if (checks.some((c) => c.name === 'size.exceeded') && !checks.some((c) => c.name === 'recipients.zero')) why = 'size';
     title = { key: `${K}.title.${why}`, params: {} };
   } else if (resume && when && until) {
     title = {
@@ -250,5 +291,8 @@ export const sendConfirmModel = (pf, { tz, lang = 'ko', now = new Date() } = {})
     // The rule leaves out some of the recipients: the line that sums it up (null when none).
     recent,
     asOf,
+    // LST-126: the last time the sender stopped the campaign for its size (the past), and the size
+    // now; the window shows both when there is a past block, apart from each other.
+    size: sizeSection(pf),
   };
 };

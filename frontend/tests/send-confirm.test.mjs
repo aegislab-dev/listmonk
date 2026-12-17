@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  checkLines, offsetLabel, richParts, scheduleDisplay, sendConfirmModel, sendProgress, timeUntil, untilKey,
+  checkLines, mbText, offsetLabel, richParts, scheduleDisplay, sendConfirmModel, sendProgress, sizeMB, sizeSection, timeUntil, untilKey,
 } from '../src/send-confirm.js';
 
 const NOW = new Date('2026-11-19T12:00:00Z');
@@ -438,4 +438,78 @@ test('Cairn: a campaign without the tag reads as before', () => {
   const m = model({ checks: [{ key: 'from.placeholder', level: 'ok' }] });
   assert.equal(m.cairn, false);
   assert.equal(m.title.key, 'campaigns.sendConfirm.title.start');
+});
+
+// LST-126: the size of the mail with its files.
+const sizeOver = { key: 'size.exceeded', level: 'block', params: { size: '40.2MB', limit: '38.0MB' } };
+const readLang = (l) => JSON.parse(fs.readFileSync(new URL(`../../i18n/${l}.json`, import.meta.url), 'utf8'));
+
+test('size: a mail over the limit blocks the window with the text the API refuses with', () => {
+  const m = model({ checks: [{ key: 'from.placeholder', level: 'ok' }, sizeOver], currentSize: { applies: true, estimatedBytes: 40231596, limitBytes: 38000000, exceeded: true } });
+  assert.equal(m.blocked, true);
+  assert.equal(m.disabled, true);
+  assert.equal(m.title.key, 'campaigns.sendConfirm.title.size');
+  assert.equal(m.checks[0].key, 'campaigns.size.exceeded');
+  assert.deepEqual(m.checks[0].params, { size: '40.2MB', limit: '38.0MB' });
+  // The resume window of the list and of the editor read the same answer.
+  const r = model({ mode: 'resume', checks: [sizeOver] });
+  assert.equal(r.title.key, 'campaigns.sendConfirm.title.size');
+  assert.equal(r.disabled, true);
+  // Nobody to send to stays the reason in the title.
+  assert.equal(model({ checks: [sizeOver, { key: 'recipients.zero', level: 'block' }] }).title.key, 'campaigns.sendConfirm.title.zero');
+  // A From the send refuses is said first.
+  assert.equal(model({ checks: [sizeOver, { key: 'from.refused', level: 'block', params: { message: 'x' } }] }).title.key,
+    'campaigns.sendConfirm.title.fromRefused');
+});
+
+test('size: a size that could not be checked blocks, with the text the start refuses with', () => {
+  const m = model({ sizeError: 'x', checks: [{ key: 'size.failed', level: 'block', params: { error: 'no file' } }] });
+  const line = m.checks.find((c) => c.name === 'size.failed');
+  assert.equal(line.level, 'block');
+  assert.equal(line.key, 'campaigns.size.failed');
+  assert.deepEqual(line.params, { error: 'no file' });
+  assert.equal(m.disabled, true);
+  assert.equal(m.checks.some((c) => c.name === 'size.unknown'), false);
+});
+
+test('size: a past block is shown apart from the size now', () => {
+  assert.equal(model().size, null);
+  const last = {
+    blockedAt: '2026-12-16T01:00:00Z', phase: 'after_personalization', estimatedBytes: 40231596, limitBytes: 38000000, message: 'M',
+  };
+  const ok = sizeSection({ lastSizeBlock: last, currentSize: { applies: true, estimatedBytes: 33526330, limitBytes: 38000000, exceeded: false } });
+  assert.deepEqual(ok, {
+    last: { blockedAt: last.blockedAt, phaseKey: 'campaigns.size.phase.after_personalization', message: 'M' },
+    now: 'ok',
+    current: { size: 33526330, limit: 38000000 },
+  });
+  assert.equal(sizeSection({ lastSizeBlock: last, currentSize: { applies: true, estimatedBytes: 1, limitBytes: 0, exceeded: true } }).now, 'exceeded');
+  assert.equal(sizeSection({ lastSizeBlock: last, currentSize: null }).now, 'unknown');
+  // The past block does not block: only the check of now does.
+  const m = model({ mode: 'resume', lastSizeBlock: last, currentSize: { applies: true, estimatedBytes: 33526330, limitBytes: 38000000, exceeded: false } });
+  assert.equal(m.blocked, false);
+  assert.equal(m.size.now, 'ok');
+});
+
+test('size: the texts exist in Korean and English with the same parameters', () => {
+  const ko = readLang('ko');
+  const en = readLang('en');
+  const params = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((x) => x[1]).sort().join(',');
+  Object.keys(ko).filter((k) => k.startsWith('campaigns.size.')).concat(['campaigns.sendConfirm.title.size']).forEach((k) => {
+    assert.ok(ko[k] && en[k], k);
+    assert.equal(params(ko[k]), params(en[k]), k);
+  });
+  ['before_send', 'after_personalization'].forEach((p) => assert.ok(ko[`campaigns.size.phase.${p}`], p));
+  assert.equal(ko['campaigns.size.exceeded'], '첨부를 포함한 예상 메일 크기가 {size}로 한도 {limit}를 넘습니다. 첨부를 줄여 주세요.');
+});
+
+test('size: MB with one decimal, as the server writes it; over never reads as equal', () => {
+  const cases = [
+    [53648934, 38000000, '53.6MB', '38.0MB'], [40231596, 38000000, '40.2MB', '38.0MB'], [33526330, 38000000, '33.5MB', '38.0MB'],
+    [38000000, 38000000, '38.0MB', '38.0MB'], [37960000, 38000000, '38.0MB', '38.0MB'], [38040000, 38000000, '38.04MB', '38.00MB'],
+    [38000001, 38000000, '38.000001MB', '38.000000MB'], [38050000, 38000000, '38.1MB', '38.0MB'], [49999, 100000, '0.0MB', '0.1MB'],
+    [1234567890, 38000000, '1,234.6MB', '38.0MB'],
+  ];
+  cases.forEach(([s, l, ws, wl]) => assert.deepEqual(sizeMB(s, l), { size: ws, limit: wl }, `${s} ${l}`));
+  assert.equal(mbText(26826964), '26.8MB');
 });

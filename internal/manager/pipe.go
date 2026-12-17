@@ -36,6 +36,11 @@ type pipe struct {
 	saveMut sync.Mutex
 	saved   int
 
+	// AXM (LST-126): the size of the first message that was over the limit, and when it was
+	// found. The reader loop stops there and cleanup() pauses the campaign for it.
+	sizeBlock *MessageSize
+	sizeAt    time.Time
+
 	m *Manager
 }
 
@@ -60,6 +65,18 @@ func (m *Manager) newPipe(c *models.Campaign) (*pipe, error) {
 	// Load any media/attachments.
 	if err := m.attachMedia(c); err != nil {
 		return nil, err
+	}
+
+	// AXM (LST-126): the size of the mail with the files as read now, before anyone is read. One
+	// over the limit is not started: it goes back to a draft (never started) or is paused. c is
+	// the campaign as it was found, before next-campaigns marked it running.
+	size, err := m.checkPrepared(c)
+	if err != nil {
+		return nil, err
+	}
+	if size.Exceeded {
+		m.blockForSize(c, SizePhaseBeforeSend, size, time.Now(), statusBeforeStart(c), []string{models.CampaignStatusRunning}, "")
+		return nil, fmt.Errorf("campaign %s: %w (%d bytes, limit %d)", c.Name, ErrMessageTooLarge, size.Estimated, size.Limit)
 	}
 
 	// AXM (LST-20): the campaign continues after its checkpoint. Find out who above
@@ -152,6 +169,15 @@ func (p *pipe) NextSubscribers() (bool, error) {
 		}
 
 		msg, err := p.newMessage(s)
+		if se := (*sizeError)(nil); errors.As(err, &se) {
+			// AXM (LST-126): this message is over the size limit. Nothing more is read or queued,
+			// this subscriber and the ones after stay unsent, the messages already queued go out,
+			// and cleanup() pauses the campaign. Not a render error: those skip one subscriber.
+			p.sizeBlock, p.sizeAt = &se.size, time.Now()
+			p.m.log.Printf("campaign (%s): the message to subscriber %d is %d bytes, over the limit of %d bytes. stopping the campaign",
+				p.camp.Name, s.ID, se.size.Estimated, se.size.Limit)
+			return false, nil
+		}
 		if err != nil {
 			p.m.log.Printf("error rendering message (%s) (%s): %v", p.camp.Name, s.Email, err)
 			continue
@@ -233,6 +259,11 @@ func (p *pipe) newMessage(s models.Subscriber) (CampaignMessage, error) {
 		return msg, err
 	}
 
+	// AXM (LST-126): the size of this very message, before it counts in the pipe.
+	if size, over := p.personalSize(&msg); over {
+		return msg, &sizeError{size: size}
+	}
+
 	msg.pipe = p
 	p.wg.Add(1)
 
@@ -241,6 +272,15 @@ func (p *pipe) newMessage(s models.Subscriber) (CampaignMessage, error) {
 
 	return msg, nil
 }
+
+// sizeError is a message over the size limit (AXM, LST-126).
+type sizeError struct{ size MessageSize }
+
+func (e *sizeError) Error() string {
+	return fmt.Sprintf("message of %d bytes is over the size limit of %d bytes", e.size.Estimated, e.size.Limit)
+}
+
+func (e *sizeError) Unwrap() error { return ErrMessageTooLarge }
 
 // sentAfterCheckpoint returns the subscribers above a campaign's checkpoint who already
 // have a send record for it (AXM, LST-20). When a campaign is picked up again after a
@@ -355,6 +395,13 @@ func (p *pipe) cleanup() {
 	// done with. Upstream wrote the highest subscriber ID that was sent, and nothing
 	// when no message had gone out, which left the read-ahead position in the DB.
 	p.saveProgress()
+
+	// AXM (LST-126): a message was over the size limit. The campaign is paused for it, whatever
+	// the error count, and the total and the limit are recorded.
+	if p.sizeBlock != nil {
+		p.m.blockForSize(p.camp, SizePhasePersonal, *p.sizeBlock, p.sizeAt, models.CampaignStatusPaused, []string{models.CampaignStatusRunning}, "")
+		return
+	}
 
 	// The campaign was auto-paused due to errors.
 	if p.withErrors.Load() {

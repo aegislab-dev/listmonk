@@ -28,7 +28,17 @@ func (m *Manager) NewCampaignMessage(c *models.Campaign, s models.Subscriber) (C
 	if err := msg.render(); err != nil {
 		return msg, err
 	}
-	m.trackVisualMessage(&msg)
+	m.finishMessage(&msg, m.trackLink)
+
+	return msg, nil
+}
+
+// finishMessage adds to a rendered message what the sender adds after the templates: the
+// automatic tracking of a visual campaign and the business footer. AXM (LST-126): the size
+// check finishes its message here too, with a trackLink that registers nothing.
+func (m *Manager) finishMessage(msg *CampaignMessage, trackLink func(url, campUUID, subUUID string) string) {
+	c := msg.Campaign
+	m.trackVisualMessageWith(msg, trackLink)
 
 	// Campaign previews, test sends and public message views use this same path.
 	if c.Messenger == "email" || strings.HasPrefix(c.Messenger, "email-") {
@@ -42,8 +52,6 @@ func (m *Manager) NewCampaignMessage(c *models.Campaign, s models.Subscriber) (C
 			}
 		}
 	}
-
-	return msg, nil
 }
 
 // render takes a Message, executes its pre-compiled Campaign.Tpl

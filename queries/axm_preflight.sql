@@ -285,3 +285,17 @@ ORDER BY c.send_at, c.id;
 -- name: axm-scheduled-senders
 -- The scheduled campaigns and the sender each has, to read against a changed From list.
 SELECT id, name, from_email FROM campaigns WHERE status = 'scheduled' ORDER BY send_at, id;
+
+-- name: axm-last-size-block
+-- AXM (LST-126): the last time the sender stopped campaign $1 (UUID $2) for the size of its mail,
+-- while that is the last status event of the campaign in the audit log: a start, resume, schedule,
+-- pause or cancel after it makes it the past, and nothing is returned. An edit does not.
+SELECT l.created_at, l.detail FROM axm_audit_log l
+WHERE l.target_type = 'campaign' AND l.target_id = $1 AND l.user_type = 'system'
+    AND l.detail->>'reason' = 'message_size_exceeded' AND l.detail->>'uuid' = $2::TEXT
+    AND NOT EXISTS (
+        SELECT 1 FROM axm_audit_log n
+        WHERE n.target_type = 'campaign' AND n.target_id = $1 AND n.id > l.id
+            AND n.action IN ('campaign.start', 'campaign.schedule', 'campaign.pause', 'campaign.cancel', 'campaign.unschedule')
+    )
+ORDER BY l.id DESC LIMIT 1;

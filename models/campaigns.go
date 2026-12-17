@@ -55,6 +55,10 @@ type Campaign struct {
 	// AxmSESTenant (LST-108) is the SES tenant that was confirmed when the campaign was started or
 	// scheduled (the snapshot). The sender reads it when it picks the campaign up; empty = none.
 	AxmSESTenant string `db:"-" json:"-"`
+
+	// AxmRowVersion (LST-126) is the row version (xmin) a campaign was read at by the sender's
+	// check before it starts it (axm-next-campaign-candidates).
+	AxmRowVersion string `db:"axm_row_version" json:"-"`
 	Base
 	CampaignMeta
 

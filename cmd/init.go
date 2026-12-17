@@ -638,6 +638,7 @@ func initCampaignManager(msgrs []manager.Messenger, q *models.Queries, u *UrlCon
 		SlidingWindowRate:     ko.Int("app.message_sliding_window_rate"),
 		ScanInterval:          time.Second * 5,
 		ScanCampaigns:         !ko.Bool("passive"),
+		MaxMessageBytes:       maxMessageBytes(ko.String("app.axm_max_message_bytes")),
 	}, newManagerStore(q, co, md, db), i, lo)
 
 	// Attach all messengers to the campaign manager.

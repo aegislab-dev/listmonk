@@ -141,6 +141,29 @@
           </template>
         </div>
 
+        <!-- LST-126: the sender stopped this campaign for the size of its mail before. That is the past;
+             what is true now is beside it, and the checks below decide. -->
+        <div v-if="model.size && !model.cairn" class="send-size" data-cy="send-size" :data-now="model.size.now">
+          <div class="send-size-past" data-cy="send-size-last">
+            <div class="send-size-k">{{ $t('campaigns.size.lastBlock') }}</div>
+            <div class="send-size-v">
+              <span class="has-text-grey" data-cy="send-size-last-when">{{ sizeWhen }}</span>
+              <div data-cy="send-size-last-message">{{ model.size.last.message }}</div>
+            </div>
+          </div>
+          <div class="send-size-now" :class="`is-${model.size.now}`" data-cy="send-size-current">
+            <div class="send-size-k">{{ $t('campaigns.size.current') }}</div>
+            <div class="send-size-v">
+              <template v-if="model.size.current">
+                <strong data-cy="send-size-value">{{ sizeValue }}</strong>
+                <span v-if="model.size.now === 'ok'"> · {{ $t('campaigns.size.ok') }}</span>
+              </template>
+              <template v-else>{{ $t('campaigns.size.unknown') }}</template>
+              <div class="help">{{ $t('campaigns.size.note') }}</div>
+            </div>
+          </div>
+        </div>
+
         <div class="send-checks" data-cy="send-checks">
           <div class="send-checks-head">{{ $t('campaigns.sendConfirm.checks') }}</div>
           <ul>
@@ -194,7 +217,7 @@
 import Vue from 'vue';
 import dayjs from 'dayjs';
 import {
-  richParts, sendConfirmModel, sendProgress, untilKey,
+  richParts, sendConfirmModel, sendProgress, sizeMB, untilKey,
 } from '../send-confirm';
 import { splitAttribs, TZ_ATTRIB } from '../schedule-time';
 
@@ -225,6 +248,8 @@ const fingerprint = (pf) => {
       }),
     pf.tracking ? [pf.tracking.state, pf.tracking.view, pf.tracking.links && pf.tracking.links.untracked] : null,
     pf.trackingError || '',
+    // LST-126: whether the mail is over the limit now (the size itself is in the check's line).
+    pf.currentSize ? !!pf.currentSize.exceeded : null, !!pf.sizeError,
   ]);
 };
 
@@ -396,6 +421,18 @@ export default Vue.extend({
       return ch.before;
     },
 
+    // LST-126: when and in which phase the sender stopped the campaign for its size before.
+    sizeWhen() {
+      const s = this.model && this.model.size;
+      if (!s) return '';
+      return this.$t('campaigns.size.lastBlockAt', { time: this.fmtTime(s.last.blockedAt), phase: this.$t(s.last.phaseKey) });
+    },
+
+    sizeValue() {
+      const c = this.model && this.model.size && this.model.size.current;
+      return c ? this.$t('campaigns.size.value', sizeMB(c.size, c.limit)) : '';
+    },
+
     asOfText() { return this.model && this.model.asOf ? dayjs(this.model.asOf).format('YYYY-MM-DD HH:mm') : ''; },
 
     headTitle() {
@@ -462,6 +499,8 @@ export default Vue.extend({
     lineParts(c) {
       return richParts(this.$t(c.key, c.params));
     },
+
+    fmtTime(t) { return dayjs(t).format('YYYY-MM-DD HH:mm'); },
 
     closeChanged() {
       this.$utils.toast(this.$t('campaigns.sendConfirm.changed'), 'is-danger');
@@ -689,8 +728,17 @@ export default Vue.extend({
 .send-icon.lv-ok { color: #1a7f37; }
 .send-icon.lv-warn { color: #b25e00; }
 .send-icon.lv-block { color: #cc0f35; }
+.send-size { border: 1px solid #dbdbdb; border-radius: 8px; margin: 0.75rem 0 0; overflow: hidden; }
+.send-size-past, .send-size-now { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.75rem; padding: 0.45rem 0.75rem; }
+.send-size-past { background: #fffaeb; color: #5c4400; }
+.send-size-now { border-top: 1px solid #ededed; }
+.send-size-now.is-ok strong { color: #1a7f37; }
+.send-size-now.is-exceeded strong { color: #cc0f35; }
+.send-size-k { font-weight: 600; }
+.send-size-v { min-width: 0; overflow-wrap: anywhere; }
+.send-size .help { margin-top: 0.15rem; }
 @media (max-width: 480px) {
-  .send-row { grid-template-columns: 1fr; gap: 0; }
+  .send-row, .send-size-past, .send-size-now { grid-template-columns: 1fr; gap: 0; }
   .modal-card-foot .button { flex: 1; }
 }
 </style>

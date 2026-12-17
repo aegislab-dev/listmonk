@@ -89,6 +89,14 @@ type preflightResponse struct {
 	// TrackingError when the body cannot be rendered.
 	Tracking      *manager.TrackingReport `json:"tracking"`
 	TrackingError string                  `json:"tracking_error,omitempty"`
+
+	// AXM (LST-126): CurrentSize is the size of the mail now and the limit (null with a SizeError
+	// when it cannot be read); LastSizeBlock the last time the sender stopped the campaign for its
+	// size, with the size and limit of that moment (null when there is none). A current size over
+	// the limit is also a blocking check (size.exceeded); the past block is never one.
+	CurrentSize   *sizeView      `json:"current_size"`
+	SizeError     string         `json:"size_error,omitempty"`
+	LastSizeBlock *sizeBlockView `json:"last_size_block"`
 }
 
 // recentFacts is what the window says about the campaign's recent-send rule: whether it is on, its
@@ -106,6 +114,11 @@ type recentFacts struct {
 
 // preflightFacts is everything the checks are decided from.
 type preflightFacts struct {
+	// AXM (LST-126): the mail is over the size limit now (its size and the limit).
+	SizeExceeded           bool
+	SizeFailed             string
+	SizeEstimated, SizeMax int64
+
 	Mode           string
 	CountRemaining bool
 	CampType       string
@@ -256,6 +269,16 @@ func preflightChecks(f preflightFacts) []models.PreflightCheck {
 	// The status change refuses such a draft (LST-45): the window does not offer to send it.
 	if f.FromRefused != "" {
 		add("from.refused", models.PreflightBlock, map[string]any{"message": f.FromRefused})
+	}
+
+	// AXM (LST-126): the status change refuses a mail over the size limit, with this reason.
+	if f.SizeExceeded {
+		size, limit := sizeMB(f.SizeEstimated, f.SizeMax)
+		add("size.exceeded", models.PreflightBlock, map[string]any{"size": size, "limit": limit,
+			"size_bytes": f.SizeEstimated, "limit_bytes": f.SizeMax})
+	}
+	if f.SizeFailed != "" {
+		add("size.failed", models.PreflightBlock, map[string]any{"error": f.SizeFailed})
 	}
 
 	if stockFrom(f.From) || placeholderFrom(f.From) {
@@ -506,6 +529,19 @@ func (a *App) GetCampaignPreflight(c echo.Context) error {
 	facts.CopiesPerSubscriber = perSubscriber
 	facts.FromRefused = fromRefused
 	facts.Cairn = models.HasCairnSendTag(camp.Tags)
+	// AXM (LST-126): the size of the mail as the status change checks it, with the SES tenant it
+	// would count. One that cannot be checked is refused by the change, as it is blocked here.
+	var size manager.MessageSize
+	sizeCamp := sendCamp
+	var sizeErr error
+	if sizeCamp.AxmSESTenant, sizeErr = a.sizeTenant(id, auth.GetUser(c).ID, ""); sizeErr == nil {
+		size, sizeErr = a.manager.CampaignMessageSize(&sizeCamp, dummySubscriber)
+	}
+	if sizeErr == nil {
+		facts.SizeExceeded, facts.SizeEstimated, facts.SizeMax = size.Exceeded, size.Estimated, size.Limit
+	} else {
+		facts.SizeFailed = sizeErr.Error()
+	}
 	// Whether the e-mail that is rendered has the link to leave, as every recipient gets it:
 	// in every status, for the example subscriber, for one with no attributes at all, and for
 	// a few of the real recipients (a link that depends on the subscriber's fields).
@@ -584,6 +620,13 @@ func (a *App) GetCampaignPreflight(c echo.Context) error {
 	if out.Lists == nil {
 		out.Lists = []models.PreflightList{}
 	}
+	if sizeErr != nil {
+		out.SizeError = a.i18n.Ts("campaigns.size.failed", "error", sizeErr.Error())
+	} else {
+		v := a.sizeView(size)
+		out.CurrentSize = &v
+	}
+	out.LastSizeBlock = a.lastSizeBlock(id, camp.UUID)
 
 	if mode == models.PreflightModeResume {
 		out.PausedAt = a.core.GetCampaignPausedAt(id, camp.UpdatedAt)

@@ -129,16 +129,28 @@ func (e *Emailer) Name() string {
 
 // Push pushes a message to the server.
 func (e *Emailer) Push(m models.Message) error {
-	// Pick the from-address-routed pool if there is one, else default
-	// to the full pool (empty key) for roundrobin.
+	pool := e.serversFor(m.From)
+	srv := pool[rand.Intn(len(pool))]
+
+	return srv.pool.Send(e.compose(srv, m, true))
+}
+
+// serversFor returns the servers that may send a mail from the given address: the
+// from-address-routed pool if there is one, else the full pool (empty key) for roundrobin.
+func (e *Emailer) serversFor(from string) []*Server {
 	pool := e.pools[""]
 	if len(e.pools) > 1 {
-		if srvs := e.getPool(m.From); srvs != nil {
+		if srvs := e.getPool(from); srvs != nil {
 			pool = srvs
 		}
 	}
-	srv := pool[rand.Intn(len(pool))]
+	return pool
+}
 
+// compose builds the e-mail that srv sends for m. AXM (LST-126): Push and the size check
+// (MessageSize) build it here, so that the size is the one of the mail that goes out. With
+// content false the attachments go in empty: their encoded size is counted apart.
+func (e *Emailer) compose(srv *Server, m models.Message, content bool) smtppool.Email {
 	// Are there attachments?
 	var files []smtppool.Attachment
 	if m.Attachments != nil {
@@ -147,10 +159,12 @@ func (e *Emailer) Push(m models.Message) error {
 			a := smtppool.Attachment{
 				Filename:    f.Name,
 				Header:      f.Header,
-				Content:     make([]byte, len(f.Content)),
 				HTMLRelated: f.IsInline,
 			}
-			copy(a.Content, f.Content)
+			if content {
+				a.Content = make([]byte, len(f.Content))
+				copy(a.Content, f.Content)
+			}
 			files = append(files, a)
 		}
 	}
@@ -211,7 +225,7 @@ func (e *Emailer) Push(m models.Message) error {
 		}
 	}
 
-	return srv.pool.Send(em)
+	return em
 }
 
 // Flush flushes the message queue to the server.

@@ -249,4 +249,16 @@ describe('Campaign test send to addresses that are not subscribers', () => {
     cy.visit('/admin/settings/audit');
     cy.contains('[data-cy=audit-action-label]', 'Test message sent').should('exist');
   });
+
+  // LST-126: a test of a mail over the size limit is refused as a whole, with the text the start
+  // is refused with. The test image cannot store uploads: the server's answer is changed to one.
+  it('says why a test of a mail over the size limit was refused', () => {
+    const sizeText = 'The estimated mail size with attachments is 40.2MB, over the limit of 38.0MB. Use fewer or smaller attachments.';
+    open();
+    addEmail(internal);
+    cy.intercept('POST', `/api/campaigns/${campaignId}/test`, { statusCode: 400, body: { message: sizeText } }).as('testSend');
+    box().find('[data-cy=btn-test-send]').click();
+    cy.wait('@testSend');
+    cy.get('.toast').should('contain', sizeText);
+  });
 });

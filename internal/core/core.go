@@ -43,6 +43,9 @@ type Core struct {
 
 	// countries keeps the answers of the dashboard's subscribers-per-country card (LST-99).
 	countries *countryCache
+
+	// sizeJudge judges the size of the mail of a campaign that a change leaves to be sent (LST-126).
+	sizeJudge SizeJudge
 }
 
 // Constants represents constant config.
