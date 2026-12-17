@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/knadh/listmonk/internal/auth"
-	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/manager"
 	"github.com/knadh/listmonk/internal/notifs"
 	"github.com/knadh/listmonk/models"
@@ -479,15 +478,9 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 			return err
 		}
 	}
-	// AXM (LST-126): a scheduled campaign that keeps its schedule is saved only with a mail under the
-	// size limit (the core applies the check under the campaign's lock). A save with a recent rule
-	// takes the status under the lock, which may be scheduled by then: it is checked as well.
+	// AXM (LST-126): a save that leaves the campaign scheduled is judged by the core on the campaign
+	// as it leaves it, under the campaign's lock (judgeSize): over the size limit it is refused whole.
 	ctx := c.Request().Context()
-	if o.SendAt.Valid && (cm.Status == models.CampaignStatusScheduled || o.RecentRule != nil) {
-		if sc := a.saveSizeCheck(id, user.ID, o.Campaign, o.MediaIDs, tagsIn); sc != nil {
-			ctx = core.WithSizeCheck(ctx, sc)
-		}
-	}
 	var out models.Campaign
 	if o.RecentRule != nil {
 		// The status read above is not the update's serialization point. If another editor has
@@ -598,14 +591,9 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 			}
 		}
 	}
-	// AXM (LST-126): the size of the mail, checked before the campaign is locked; the change applies
-	// the verdict under the lock, after its other checks.
-	var size *core.SizeCheck
-	if starting {
-		size = a.statusSizeCheck(id, auth.GetUser(c).ID, from)
-	}
-	// Update the campaign status in the DB.
-	out, err := a.core.UpdateCampaignStatusSized(id, req.Status, from, req.UpdatedAt, req.SendAtPassed, auth.GetUser(c).ID, size)
+	// Update the campaign status in the DB. AXM (LST-126): a start, resume or schedule is judged
+	// there, last, on the campaign as it leaves it (the size of its mail, judgeSize).
+	out, err := a.core.UpdateCampaignStatusBy(id, req.Status, from, req.UpdatedAt, req.SendAtPassed, auth.GetUser(c).ID)
 	if err != nil {
 		return err
 	}

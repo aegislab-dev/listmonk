@@ -367,6 +367,10 @@ func (s *store) AttachmentSize(mediaID int) (models.Attachment, error) {
 	if err != nil {
 		return models.Attachment{}, err
 	}
+	return s.attachmentSize(m)
+}
+
+func (s *store) attachmentSize(m media.Media) (models.Attachment, error) {
 	n, err := s.mediaSize(m)
 	if err != nil {
 		return models.Attachment{}, err
@@ -384,6 +388,10 @@ func (s *store) InlineAttachmentSize(filename string) (models.Attachment, string
 	if err != nil {
 		return models.Attachment{}, "", err
 	}
+	return s.inlineSize(m)
+}
+
+func (s *store) inlineSize(m media.Media) (models.Attachment, string, error) {
 	n, err := s.mediaSize(m)
 	if err != nil {
 		return models.Attachment{}, "", err
@@ -395,6 +403,31 @@ func (s *store) InlineAttachmentSize(filename string) (models.Attachment, string
 		Header:   manager.MakeInlineAttachmentHeader(m.Filename, "", m.ContentType, cid),
 		IsInline: true,
 	}, cid, nil
+}
+
+// SizeFilesIn reads the files of a size judgment in tx (manager.TxSizeStore): the media rows on the
+// connection of the change that holds the campaign's lock.
+func (s *store) SizeFilesIn(tx *sqlx.Tx) manager.SizeFiles { return txSizeFiles{s: s, tx: tx} }
+
+type txSizeFiles struct {
+	s  *store
+	tx *sqlx.Tx
+}
+
+func (f txSizeFiles) AttachmentSize(mediaID int) (models.Attachment, error) {
+	m, err := f.s.core.GetMediaIn(f.tx, mediaID, "", f.s.media)
+	if err != nil {
+		return models.Attachment{}, err
+	}
+	return f.s.attachmentSize(m)
+}
+
+func (f txSizeFiles) InlineAttachmentSize(filename string) (models.Attachment, string, error) {
+	m, err := f.s.core.GetMediaIn(f.tx, 0, filename, f.s.media)
+	if err != nil {
+		return models.Attachment{}, "", err
+	}
+	return f.s.inlineSize(m)
 }
 
 // mediaSize is the size of a media file. The store has no way to ask for it, so the file is read

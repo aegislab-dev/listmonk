@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jmoiron/sqlx"
 	"github.com/knadh/listmonk/models"
 )
 
@@ -13,6 +14,12 @@ import (
 // ends "finished, sent 0" (2026-12-16, the shape of the #134/#136 incident). The editor, the
 // pre-send window, the status change, the sender's pick-up of a campaign and every message it
 // renders check the size here, by the code that builds the mail (the e-mail messenger).
+//
+// What decides is one calculation (JudgeCampaignSize): a change that leaves a campaign to be sent
+// (a save that keeps a schedule, a start, a resume, a schedule) makes it on the campaign as the
+// change leaves it, read under the campaign's lock in the change's transaction, and the sender
+// makes it again on the campaign as it picks it up. The editor and the pre-send window show the
+// same calculation on what they have; they decide nothing.
 
 // DefaultMaxMessageBytes is the limit when none is set: the SES limit of 40,000,000 bytes less
 // 2,000,000 (5%) for what SES and the relays add and for what an estimate does not see.
@@ -76,6 +83,19 @@ type SizeStore interface {
 	// BlockCampaignForSize sets the campaign back to b.Status and records why, in one transaction.
 	// It reports whether the campaign was changed (false: it changed or was locked meanwhile).
 	BlockCampaignForSize(b MessageSizeBlock) (bool, error)
+}
+
+// SizeFiles reads the sizes of the files of a size check (SizeStore's two readers).
+type SizeFiles interface {
+	AttachmentSize(mediaID int) (models.Attachment, error)
+	InlineAttachmentSize(filename string) (models.Attachment, string, error)
+}
+
+// TxSizeStore is what a Store may offer to read the files of a size check in the transaction of
+// the change that is judged, on its own connection (a second connection from a small pool could
+// wait for the one the change holds).
+type TxSizeStore interface {
+	SizeFilesIn(tx *sqlx.Tx) SizeFiles
 }
 
 // CandidateStore is what a Store may offer to check the campaigns the sender is about to start
@@ -169,6 +189,29 @@ func (m *Manager) measure(msg *CampaignMessage, s MessageSizer) (int64, bool, er
 // full either way, so a campaign whose files alone are over the limit is over whatever its
 // example subscriber is like. An error is a file or a template that cannot be read.
 func (m *Manager) CampaignMessageSize(c *models.Campaign, sub models.Subscriber) (MessageSize, error) {
+	return m.campaignMessageSize(c, sub, m.sizeLoader())
+}
+
+// JudgeCampaignSize is the size check that decides whether campaign c may be sent: the sender's,
+// before it starts a campaign it picked up, and the one of every change that leaves a campaign to
+// be sent (JudgeCampaignSizeIn). c is the campaign as the sender reads it, with its recorded SES
+// tenant; it is measured for its example subscriber.
+func (m *Manager) JudgeCampaignSize(c *models.Campaign) (MessageSize, error) {
+	return m.campaignMessageSize(c, m.sizeSample(c), m.sizeLoader())
+}
+
+// JudgeCampaignSizeIn is JudgeCampaignSize for a change in transaction tx, under the campaign's
+// lock: c is the campaign as the change leaves it, read in tx, and its files are read in tx.
+func (m *Manager) JudgeCampaignSizeIn(c *models.Campaign, tx *sqlx.Tx) (MessageSize, error) {
+	ld := m.sizeLoader()
+	if ts, ok := m.store.(TxSizeStore); ok && tx != nil {
+		f := ts.SizeFilesIn(tx)
+		ld = &loader{media: f.AttachmentSize, inline: f.InlineAttachmentSize}
+	}
+	return m.campaignMessageSize(c, m.sizeSample(c), ld)
+}
+
+func (m *Manager) campaignMessageSize(c *models.Campaign, sub models.Subscriber, ld *loader) (MessageSize, error) {
 	out := MessageSize{Limit: m.cfg.MaxMessageBytes}
 	s := m.sizerFor(c.Messenger)
 	if s == nil {
@@ -176,7 +219,6 @@ func (m *Manager) CampaignMessageSize(c *models.Campaign, sub models.Subscriber)
 	}
 	out.Applies = true
 	files := false
-	ld := m.sizeLoader()
 	for _, status := range SendStatuses(c.SendAt) {
 		msg, err := m.prepareWith(c, sub, status, nil, ld, true)
 		if err != nil {
@@ -254,7 +296,7 @@ func (m *Manager) sizeSample(c *models.Campaign) models.Subscriber {
 // checkCandidate checks a campaign the sender is about to start. It tells whether it may start;
 // a campaign over the limit is set back and recorded (blockForSize).
 func (m *Manager) checkCandidate(c *models.Campaign) bool {
-	size, err := m.CampaignMessageSize(c, m.sizeSample(c))
+	size, err := m.JudgeCampaignSize(c)
 	if err != nil {
 		// As newPipe does with a file that cannot be read: not started, read again at the next scan.
 		m.log.Printf("error checking the mail size of campaign (%s): %v", c.Name, err)

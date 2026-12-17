@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gofrs/uuid/v5"
+	"github.com/jmoiron/sqlx"
 	"github.com/knadh/listmonk/internal/media"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v4"
@@ -45,13 +46,23 @@ func (c *Core) QueryMedia(provider string, s media.Store, query string, offset, 
 
 // GetMedia returns a media item.
 func (c *Core) GetMedia(id int, uuid, fileName string, s media.Store) (media.Media, error) {
+	return c.getMedia(c.q.GetMedia, id, uuid, fileName, s)
+}
+
+// GetMediaIn is GetMedia read in tx (AXM, LST-126: the size judgment of a change reads the files
+// under the campaign's lock, on the change's own connection).
+func (c *Core) GetMediaIn(tx *sqlx.Tx, id int, fileName string, s media.Store) (media.Media, error) {
+	return c.getMedia(tx.Stmtx(c.q.GetMedia).Unsafe(), id, "", fileName, s)
+}
+
+func (c *Core) getMedia(stmt *sqlx.Stmt, id int, uuid, fileName string, s media.Store) (media.Media, error) {
 	var uu any
 	if uuid != "" {
 		uu = uuid
 	}
 
 	var out media.Media
-	if err := c.q.GetMedia.Get(&out, id, uu, fileName); err != nil {
+	if err := stmt.Get(&out, id, uu, fileName); err != nil {
 		// If it's ` sql: no rows in result set`, return a 404.
 		if err == sql.ErrNoRows {
 			return out, ErrNotFound

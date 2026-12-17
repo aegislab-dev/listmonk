@@ -392,7 +392,14 @@ func (c *Core) updateCampaignSave(ctx context.Context, id int, o models.Campaign
 		return models.Campaign{}, err
 	}
 
-	if _, err := run(c.q.UpdateCampaign).ExecContext(ctx, updateCampaignArgs(id, o, listIDs, mediaIDs, tags.Given, dropCairn)...); err != nil {
+	// AXM (LST-126): the tags and the files are written as NormalizeSendFields gives them, the one
+	// normalization the editor's estimate shares.
+	send, err := c.NormalizeSendFields(ctx, tx, o.Tags, mediaIDs)
+	if err != nil {
+		return models.Campaign{}, c.updateCampaignErr(err)
+	}
+	o.Tags = send.Tags
+	if _, err := run(c.q.UpdateCampaign).ExecContext(ctx, updateCampaignArgs(id, o, listIDs, mediaArg(send, mediaIDs != nil), tags.Given, dropCairn)...); err != nil {
 		return models.Campaign{}, c.updateCampaignErr(err)
 	}
 	// AXM (LST-108): the snapshot of a scheduled campaign was taken for the messenger it had then.
@@ -434,12 +441,11 @@ func (c *Core) updateCampaignSave(ctx context.Context, id int, o models.Campaign
 			return models.Campaign{}, err
 		}
 	}
-	// AXM (LST-126): a scheduled campaign that keeps its schedule goes out without another check:
-	// the size of the mail it saves is judged now, and a save over the limit is refused whole.
-	if before.Status == models.CampaignStatusScheduled && o.SendAt.Valid {
-		if err := c.confirmSize(ctx, tx, id, sizeCheckFrom(ctx), false); err != nil {
-			return models.Campaign{}, err
-		}
+	// AXM (LST-126): a campaign the save leaves scheduled is judged as the save left it (with what
+	// other saves wrote before it, the stored values it keeps), read here under the lock as the
+	// sender reads it. A save over the limit is refused whole.
+	if err := c.judgeSending(ctx, tx, id); err != nil {
+		return models.Campaign{}, err
 	}
 
 	// Read the response while the row is still locked. The editor uses this version

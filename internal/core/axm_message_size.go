@@ -5,139 +5,86 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"slices"
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/knadh/listmonk/models"
 	"github.com/lib/pq"
-	"github.com/labstack/echo/v4"
 )
 
-// AXM (LST-126): the size check of a campaign's mail is made before the campaign is locked (it
-// reads the files and renders the mail), and its verdict is applied under the lock, to the
-// version it was made for.
+// AXM (LST-126): the size of a campaign's mail decides whether it may be sent. It is judged on one
+// state of the campaign only: the one a change leaves, read under the campaign's lock in the
+// change's transaction, after the change was written, the way the sender reads it (its query, its
+// recorded SES tenant). A save that keeps a schedule, a start, a resume and a schedule are judged
+// so; what a request said is never measured for the verdict. Over the limit (or a mail that cannot
+// be measured) the change is refused and nothing of it is kept. The sender judges again, with the
+// same calculation, when it picks the campaign up.
 
-// SizeVersion is what a size check of a campaign read: the campaign's updated_at and the template
-// it is sent with ("<id>@<updated_at>", the default template when it has none).
-type SizeVersion struct {
-	Campaign string `db:"campaign"`
-	Template string `db:"template"`
-}
+// SizeJudge judges the mail of camp, a campaign as a change leaves it, read in tx under its lock:
+// nil lets the change through, an error (400) refuses it.
+type SizeJudge func(tx *sqlx.Tx, camp models.Campaign) error
 
-// SizeCheck is the verdict of a size check made before the lock. Err is the refusal (400) when
-// the mail is over the limit, nil when it is not. Version is what the check read: under the lock
-// a campaign (only for a status change; a save writes the campaign) or a template that is not the
-// one that was checked is refused as changed (409).
-type SizeCheck struct {
-	Version SizeVersion
-	Err     error
-	// Unchecked: the size could not be checked (a file that cannot be read); Err is the refusal,
-	// whatever the version under the lock.
-	Unchecked bool
+// SetSizeJudge sets the judge of the size of the mail (nil: nothing is judged, as without a sender).
+func (c *Core) SetSizeJudge(j SizeJudge) { c.sizeJudge = j }
 
-	// For a save: the files (media IDs, sorted) and the tags the check counted. A save that leaves
-	// out "media" or "tags" keeps the stored ones, which another save may have changed after the
-	// check read them. Under the lock, after the save is written, they are read again; when they are
-	// not the ones counted, Recheck checks the mail again with them (nil: refused as changed).
-	Media   []int64
-	Tags    []string
-	Recheck func(media []int64, tags []string) error
-}
-
-const sizeVersionSQL = `SELECT c.updated_at::TEXT AS campaign,
-	COALESCE((SELECT t.id::TEXT || '@' || t.updated_at::TEXT FROM templates t
-		WHERE t.id = COALESCE((SELECT id FROM templates WHERE id = c.template_id),
-			(SELECT id FROM templates WHERE is_default = true LIMIT 1))), '') AS template
-	FROM campaigns c WHERE c.id = $1`
-
-// GetSizeVersion reads the version a size check of campaign id is made for.
-func (c *Core) GetSizeVersion(id int) (SizeVersion, error) {
-	var v SizeVersion
-	err := c.db.Get(&v, sizeVersionSQL, id)
-	return v, err
-}
-
-// TemplateSizeVersion is the template part of SizeVersion for template tplID (the default one
-// for 0), for a save that sets it.
-func (c *Core) TemplateSizeVersion(tplID int) (string, error) {
-	var v string
-	err := c.db.Get(&v, `SELECT COALESCE((SELECT t.id::TEXT || '@' || t.updated_at::TEXT FROM templates t
-		WHERE t.id = COALESCE((SELECT id FROM templates WHERE id = $1),
-			(SELECT id FROM templates WHERE is_default = true LIMIT 1))), '')`, tplID)
-	return v, err
-}
-
-// confirmSize applies a size check under the campaign's lock, in tx. campaign: compare the
-// campaign's version too (a status change; a save has just written the campaign).
-func (c *Core) confirmSize(ctx context.Context, tx *sqlx.Tx, id int, sc *SizeCheck, campaign bool) error {
-	if sc == nil {
+// judgeSending judges campaign id as the change in tx left it, when it is left to be sent
+// (scheduled or running): the campaign is read in tx as the sender reads it.
+func (c *Core) judgeSending(ctx context.Context, tx *sqlx.Tx, id int) error {
+	if c.sizeJudge == nil {
 		return nil
 	}
-	if sc.Unchecked {
-		return sc.Err
-	}
-	var v SizeVersion
-	if err := tx.GetContext(ctx, &v, sizeVersionSQL, id); err != nil {
+	// Unsafe as the prepared queries (the sender's query has columns the model does not keep; a
+	// statement taken into a transaction does not keep that).
+	var camp models.Campaign
+	if err := tx.StmtxContext(ctx, c.q.AxmCampaignForSendCheck).Unsafe().GetContext(ctx, &camp, id, 0); err != nil {
 		return err
 	}
-	if v.Template != sc.Version.Template || (campaign && v.Campaign != sc.Version.Campaign) {
-		return echo.NewHTTPError(http.StatusConflict, c.i18n.T("campaigns.sendConfirm.changed"))
-	}
-	if campaign {
-		return sc.Err
-	}
-	// A save: the files and the tags as written now, under the lock.
-	// Read as the sender reads them (next-campaigns, axm-campaign-for-send-check): no file and no
-	// tag are nil (NULL), not empty, and a template may tell the two apart.
-	var saved struct {
-		Media pq.Int64Array  `db:"media"`
-		Tags  pq.StringArray `db:"tags"`
-	}
-	if err := tx.GetContext(ctx, &saved, `SELECT
-		(SELECT ARRAY_AGG(media_id ORDER BY media_id) FROM campaign_media WHERE campaign_id = $1 AND media_id IS NOT NULL) AS media,
-		tags FROM campaigns WHERE id = $1`, id); err != nil {
-		return err
-	}
-	if sameNil(saved.Media, sc.Media) && slices.Equal([]int64(saved.Media), sortedMedia(sc.Media)) &&
-		sameNil(saved.Tags, sc.Tags) && slices.Equal([]string(saved.Tags), []string(sc.Tags)) {
-		return sc.Err
-	}
-	if sc.Recheck == nil {
-		return echo.NewHTTPError(http.StatusConflict, c.i18n.T("campaigns.sendConfirm.changed"))
-	}
-	return sc.Recheck(saved.Media, saved.Tags)
-}
-
-func sortedMedia(ids []int64) []int64 {
-	if ids == nil {
+	if camp.Status != models.CampaignStatusScheduled && camp.Status != models.CampaignStatusRunning {
 		return nil
 	}
-	out := append([]int64{}, ids...)
-	slices.Sort(out)
-	return out
+	var tenants []struct {
+		CampaignID int    `db:"campaign_id"`
+		Tenant     string `db:"tenant"`
+	}
+	if err := tx.StmtxContext(ctx, c.q.AxmNextSESTenants).Unsafe().SelectContext(ctx, &tenants, pq.Array([]int{id})); err != nil {
+		return err
+	}
+	for _, t := range tenants {
+		camp.AxmSESTenant = t.Tenant
+	}
+	return c.sizeJudge(tx, camp)
 }
 
-// sameNil tells whether a and b are both nil or both not nil.
-func sameNil[S ~[]E, T ~[]F, E, F any](a S, b T) bool { return (a == nil) == (b == nil) }
+// SendFields are the tags and the files of a campaign as a save stores them and the sender reads
+// them back: the tags normalized, the files each once, sorted, only those that exist. None is nil
+// (stored NULL; the sender reads nil, and a template can tell nil from an empty list).
+type SendFields struct {
+	Tags  pq.StringArray
+	Media pq.Int64Array
+}
 
-// SavedMediaIDs is the files a save that sets mediaIDs stores (update-campaign): each once, only
-// those that exist. A size check of the save counts these.
-// None is nil, as the sender reads a campaign with no file (ARRAY_AGG of no row is NULL).
-func (c *Core) SavedMediaIDs(mediaIDs []int) (pq.Int64Array, error) {
-	var out pq.Int64Array
-	if err := c.db.Select(&out, `SELECT id FROM media WHERE id = ANY($1::INT[]) ORDER BY id`, pq.Array(mediaIDs)); err != nil {
-		return nil, err
+// NormalizeSendFields is the one normalization of the tags and the files a request gives (LST-126):
+// a save writes what it gives, and the editor's size estimate counts it. q reads the media (the
+// save's transaction; nil: the database).
+func (c *Core) NormalizeSendFields(ctx context.Context, q sqlx.QueryerContext, tags []string, mediaIDs []int) (SendFields, error) {
+	if q == nil {
+		q = c.db
 	}
-	if len(out) == 0 {
-		return nil, nil
+	out := SendFields{Tags: sendTags(tags)}
+	if len(mediaIDs) == 0 {
+		return out, nil
+	}
+	if err := sqlx.SelectContext(ctx, q, &out.Media, `SELECT id FROM media WHERE id = ANY($1::INT[]) ORDER BY id`, pq.Array(mediaIDs)); err != nil {
+		return SendFields{}, err
+	}
+	if len(out.Media) == 0 {
+		out.Media = nil
 	}
 	return out, nil
 }
 
-// SavedTags is the tags a save that sets tags stores. None is nil: the column is stored NULL and the
-// sender reads nil.
-func SavedTags(tags []string) []string {
+// sendTags is the tags as a save stores them (none: nil, stored NULL).
+func sendTags(tags []string) pq.StringArray {
 	out := normalizeTags(tags)
 	if len(out) == 0 {
 		return nil
@@ -145,17 +92,17 @@ func SavedTags(tags []string) []string {
 	return out
 }
 
-type sizeCheckKey struct{}
-
-// WithSizeCheck gives a save of a scheduled campaign that keeps its schedule (UpdateScheduled...)
-// the size check of what it saves.
-func WithSizeCheck(ctx context.Context, sc *SizeCheck) context.Context {
-	return context.WithValue(ctx, sizeCheckKey{}, sc)
-}
-
-func sizeCheckFrom(ctx context.Context) *SizeCheck {
-	sc, _ := ctx.Value(sizeCheckKey{}).(*SizeCheck)
-	return sc
+// mediaArg is the media argument of update-campaign for a save that gives the files ids (nil: it
+// does not, and the stored ones stay): the normalized files, and an empty list for none.
+func mediaArg(f SendFields, given bool) []int {
+	if !given {
+		return nil
+	}
+	out := make([]int, 0, len(f.Media))
+	for _, m := range f.Media {
+		out = append(out, int(m))
+	}
+	return out
 }
 
 // SizeBlock is the last time the sender stopped a campaign for the size of its mail.

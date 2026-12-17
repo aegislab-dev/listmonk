@@ -7,18 +7,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmoiron/sqlx"
 	"github.com/knadh/listmonk/internal/auth"
-	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/manager"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v4"
-	null "gopkg.in/volatiletech/null.v6"
 )
 
 // AXM (LST-126): the size of a campaign's mail. SES refuses every recipient of a mail over 40 MB
-// (after base64), and the campaign ends "finished, sent 0". The editor shows the size as it is
-// edited, the pre-send window says it, and a start, resume or schedule, a save that keeps the
-// schedule, a test send and a transactional send are refused over the limit, with the same text.
+// (after base64), and the campaign ends "finished, sent 0". A start, resume or schedule and a save
+// that keeps the schedule are judged on the campaign as they leave it, under its lock (judgeSize);
+// the sender judges again when it picks the campaign up; a test send and a transactional send are
+// refused over the limit, with the same text. The editor and the pre-send window show the same
+// calculation for reference.
 
 // maxMessageBytes reads the size limit of a mail, in bytes, from [app] axm_max_message_bytes
 // (LISTMONK_app__axm_max_message_bytes), read when the app starts. Not set: the default
@@ -122,16 +123,11 @@ func (a *App) sizeRefusal(s manager.MessageSize) error {
 	return echo.NewHTTPError(http.StatusBadRequest, a.sizeText(s.Estimated, s.Limit))
 }
 
-// sizeCheckReq is the editor's state for a size check: what the tracking check takes and the files
-// picked on the page (left out: the saved ones).
-type sizeCheckReq struct {
-	trackingCheckReq
-	MediaIDs *[]int `json:"media"`
-}
-
 // CheckCampaignMessageSize tells the size of the campaign's mail as it is on the page (the unsaved
-// editor state, as the tracking check takes it) and the limit. It reads the sizes of the files and
-// writes nothing. The sizes are the stored files': the client sends no size or limit.
+// editor state, as the tracking check takes it, with the tags and the files normalized as a save
+// writes them) and the limit. It is shown for reference: it decides nothing (a save, a start or a
+// schedule is judged on the campaign as it leaves it, judgeSize). It writes nothing; the sizes
+// are the stored files': the client sends no size or limit.
 func (a *App) CheckCampaignMessageSize(c echo.Context) error {
 	id := getID(c)
 
@@ -140,34 +136,15 @@ func (a *App) CheckCampaignMessageSize(c echo.Context) error {
 		return err
 	}
 
-	var req sizeCheckReq
+	var req trackingCheckReq
 	if err := c.Bind(&req); err != nil {
 		return err
 	}
 	// The size of the send, not of a test send.
 	req.Mode = ""
-	camp, err := a.checkedCampaign(c, id, req.trackingCheckReq)
+	camp, err := a.checkedCampaign(c, id, req)
 	if err != nil {
 		return err
-	}
-	// The files picked on the page, saved or not. Their sizes are read from the media store.
-	if req.MediaIDs != nil {
-		camp.MediaIDs = nil
-		for _, m := range *req.MediaIDs {
-			if m > 0 {
-				camp.MediaIDs = append(camp.MediaIDs, int64(m))
-			}
-		}
-	}
-	// The files as a save stores them: each once, those that still exist.
-	if len(camp.MediaIDs) > 0 {
-		ids := make([]int, len(camp.MediaIDs))
-		for i, m := range camp.MediaIDs {
-			ids[i] = int(m)
-		}
-		if camp.MediaIDs, err = a.core.SavedMediaIDs(ids); err != nil {
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("campaigns.size.failed", "error", err.Error()))
-		}
 	}
 	if camp.AxmSESTenant, err = a.sizeTenant(id, auth.GetUser(c).ID, camp.Messenger); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("campaigns.size.failed", "error", err.Error()))
@@ -177,6 +154,23 @@ func (a *App) CheckCampaignMessageSize(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("campaigns.size.failed", "error", err.Error()))
 	}
 	return c.JSON(http.StatusOK, okResp{a.sizeView(size)})
+}
+
+// judgeSize is the core's judge of the size of the mail (core.SizeJudge): camp is the campaign as
+// a save, a start, a resume or a schedule leaves it, read in tx under its lock as the sender reads
+// it. It is measured by the sender's own calculation (manager.JudgeCampaignSizeIn), its files read
+// in tx. Over the limit, or a mail that cannot be measured (a file that cannot be read), the change
+// is refused (400).
+func (a *App) judgeSize(tx *sqlx.Tx, camp models.Campaign) error {
+	if a.manager == nil {
+		return nil
+	}
+	size, err := a.manager.JudgeCampaignSizeIn(&camp, tx)
+	if err != nil {
+		a.log.Printf("error checking the mail size of campaign %d: %v", camp.ID, err)
+		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("campaigns.size.failed", "error", err.Error()))
+	}
+	return a.sizeRefusal(size)
 }
 
 // lastSizeBlock is the last block of campaign id by the sender, while it is the campaign's last
@@ -194,18 +188,10 @@ func (a *App) lastSizeBlock(id int, uuid string) *sizeBlockView {
 		Message: a.sizeText(b.Estimated, b.Limit)}
 }
 
-// sizeFailed is the refusal of a change whose mail size could not be checked (a file that cannot
-// be read): the sender could not send it either, and a size that is not known is not a pass.
-func (a *App) sizeFailed(id int, err error) *core.SizeCheck {
-	a.log.Printf("error checking the mail size of campaign %d: %v", id, err)
-	return &core.SizeCheck{Unchecked: true,
-		Err: echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("campaigns.size.failed", "error", err.Error()))}
-}
-
-// sizeTenant is the SES tenant counted in the size of campaign id's mail (the header the sender
-// adds, LST-108): the longer of the one the rule gives userID, which a start or a schedule records,
-// and the one recorded, which a scheduled or resumed campaign may keep. messenger "" is the
-// campaign's own.
+// sizeTenant is the SES tenant counted in the editor's and the pre-send window's estimate of
+// campaign id's mail (the header the sender adds, LST-108): the longer of the one the rule gives
+// userID, which a start or a schedule records, and the one recorded, which a scheduled or resumed
+// campaign may keep. messenger "" is the campaign's own. (The verdict reads the one recorded.)
 func (a *App) sizeTenant(id, userID int, messenger string) (string, error) {
 	t, err := a.core.SESTenantForMessenger(id, userID, messenger)
 	if err != nil {
@@ -220,100 +206,4 @@ func (a *App) sizeTenant(id, userID int, messenger string) (string, error) {
 		name = rec[id]
 	}
 	return name, nil
-}
-
-// statusSizeCheck checks the size of the mail of the stored campaign id before a status change by
-// userID that starts, resumes or schedules it (from: the sender the change sets, if any). It reads
-// the files and renders the mail outside the campaign's lock; the change applies the verdict under
-// it, to the version that was checked. A mail whose size cannot be checked is refused.
-func (a *App) statusSizeCheck(id, userID int, from string) *core.SizeCheck {
-	if a.manager == nil {
-		return nil
-	}
-	v1, err := a.core.GetSizeVersion(id)
-	if err != nil {
-		return a.sizeFailed(id, err)
-	}
-	camp, err := a.core.GetCampaignForSendCheck(id, 0)
-	if err != nil {
-		return a.sizeFailed(id, err)
-	}
-	if from != "" {
-		camp.FromEmail = from
-	}
-	camp.UpdatedAt = null.TimeFrom(time.Now())
-	if camp.AxmSESTenant, err = a.sizeTenant(id, userID, ""); err != nil {
-		return a.sizeFailed(id, err)
-	}
-	size, err := a.manager.CampaignMessageSize(&camp, dummySubscriber)
-	if err != nil {
-		return a.sizeFailed(id, err)
-	}
-	v2, err := a.core.GetSizeVersion(id)
-	if err != nil {
-		return a.sizeFailed(id, err)
-	}
-	if v1 != v2 {
-		// It changed while it was checked: the change refuses it as changed (409).
-		return &core.SizeCheck{Version: v1}
-	}
-	return &core.SizeCheck{Version: v2, Err: a.sizeRefusal(size)}
-}
-
-// saveSizeCheck checks the size of the mail a save by userID writes, for a save that keeps or may
-// keep a schedule: the stored campaign with what the save sets, its files as the save stores them
-// (mediaIDs nil: the stored ones stay). A mail whose size cannot be checked is refused.
-func (a *App) saveSizeCheck(id, userID int, o models.Campaign, mediaIDs []int, tags models.TagsInput) *core.SizeCheck {
-	if a.manager == nil {
-		return nil
-	}
-	tplID := 0
-	if o.TemplateID.Valid && o.ContentType != models.CampaignContentTypeVisual {
-		tplID = o.TemplateID.Int
-	}
-	tplVersion, err := a.core.TemplateSizeVersion(tplID)
-	if err != nil {
-		return a.sizeFailed(id, err)
-	}
-	camp, err := a.core.GetCampaignForSendCheck(id, tplID)
-	if err != nil {
-		return a.sizeFailed(id, err)
-	}
-	// Every field the save writes that the mail is made of.
-	camp.Name, camp.Subject, camp.FromEmail, camp.ReplyTo = o.Name, o.Subject, o.FromEmail, o.ReplyTo
-	camp.Body, camp.AltBody, camp.ContentType, camp.Messenger = o.Body, o.AltBody, o.ContentType, o.Messenger
-	camp.Headers, camp.SendAt, camp.Attribs, camp.TemplateID = o.Headers, o.SendAt, o.Attribs, o.TemplateID
-	camp.BodySource = o.BodySource
-	if tags.Given {
-		// Without "tags" in the request the stored ones stay (a template may test them).
-		camp.Tags = core.SavedTags(o.Tags)
-	}
-	if camp.ContentType == models.CampaignContentTypeVisual {
-		camp.TemplateBody = ""
-	}
-	if mediaIDs != nil {
-		if camp.MediaIDs, err = a.core.SavedMediaIDs(mediaIDs); err != nil {
-			return a.sizeFailed(id, err)
-		}
-	}
-	if camp.AxmSESTenant, err = a.sizeTenant(id, userID, o.Messenger); err != nil {
-		return a.sizeFailed(id, err)
-	}
-	size, err := a.manager.CampaignMessageSize(&camp, dummySubscriber)
-	if err != nil {
-		return a.sizeFailed(id, err)
-	}
-	// Under the lock the files and the tags as saved are compared with the ones counted here: another
-	// save may have changed the stored ones this save keeps. Then the mail is checked again with them.
-	recheck := func(media []int64, tags []string) error {
-		c := camp
-		c.MediaIDs, c.Tags = media, tags
-		size, err := a.manager.CampaignMessageSize(&c, dummySubscriber)
-		if err != nil {
-			return a.sizeFailed(id, err).Err
-		}
-		return a.sizeRefusal(size)
-	}
-	return &core.SizeCheck{Version: core.SizeVersion{Template: tplVersion}, Err: a.sizeRefusal(size),
-		Media: camp.MediaIDs, Tags: camp.Tags, Recheck: recheck}
 }

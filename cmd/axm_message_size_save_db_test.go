@@ -476,3 +476,138 @@ func TestMessageSizeEditorCountsTagsAsSaved(t *testing.T) {
 		t.Fatalf("%d mails", len(e.fake.Mails()))
 	}
 }
+
+// LST-126 (2026-12-17 decision): the verdict is made on the campaign as the change leaves it, under
+// its lock, never on what a request said or on what was read before the lock. A start that waits
+// for a save which takes the last tag off is judged with no tag: the body the template prints then
+// takes the mail over the limit, and the start is refused with the size, not let through or
+// refused as "changed".
+func TestMessageSizeStartJudgedAfterConcurrentSave(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id := e.sizeDraft(5)
+	body := `<p>Hi <a href="{{ UnsubscribeURL }}">x</a></p>{{ if eq .Campaign.Tags nil }}<p>` + strings.Repeat("x", 5_000_000) + `</p>{{ end }}`
+	e.db.MustExec(`UPDATE campaigns SET tags='{large}', body=$2 WHERE id=$1`, id, body)
+
+	tx := e.db.MustBegin()
+	defer tx.Rollback()
+	tx.MustExec(`SELECT id FROM campaigns WHERE id=$1 FOR UPDATE`, id)
+	waiting := func(n int) {
+		waitFor(t, fmt.Sprintf("%d changes wait for the lock", n), func() bool {
+			var c int
+			e.get(&c, `SELECT COUNT(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`)
+			return c >= n
+		})
+	}
+	var (
+		wg        sync.WaitGroup
+		saveCode  int
+		startCode int
+		startMsg  string
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		saveCode, _, _ = e.saveSized(ua, id, map[string]any{"tags": []string{}})
+	}()
+	waiting(1)
+	go func() {
+		defer wg.Done()
+		startCode, startMsg = e.statusAPI(ua, id, `{"status":"running"}`)
+	}()
+	waiting(2)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+
+	ed := e.editorSize(ua, id, `{}`)
+	t.Logf("save %d, start %d %q, editor %+v", saveCode, startCode, startMsg, ed)
+	if saveCode != http.StatusOK || startCode != http.StatusBadRequest || !ed.Exceeded || startMsg != ed.Message {
+		t.Fatalf("save %d, start %d %q: want 200, and 400 %q", saveCode, startCode, startMsg, ed.Message)
+	}
+	if st := e.status(id); st != "draft" {
+		t.Fatalf("status %s", st)
+	}
+	if len(e.fake.Mails()) != 0 {
+		t.Fatalf("%d mails", len(e.fake.Mails()))
+	}
+}
+
+// The sender and a change judge by one calculation: the size the sender stopped a campaign for at
+// its send time is the size a schedule of the same campaign is refused with.
+func TestMessageSizeSenderAndChangeJudgeAlike(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id := e.sizeDraft(5)
+	e.db.MustExec(`UPDATE campaigns SET send_at=NOW()+INTERVAL '1 hour' WHERE id=$1`, id)
+	if code, msg := e.statusAPI(ua, id, `{"status":"scheduled"}`); code != http.StatusOK {
+		t.Fatalf("schedule: HTTP %d %s", code, msg)
+	}
+	// A sixth file written past the API (as a template or a file could change), and it is due.
+	var mid int
+	e.get(&mid, `INSERT INTO media(uuid,provider,filename,content_type,thumb,meta) VALUES(gen_random_uuid(),'filesystem','late.pdf','application/pdf','','{}') RETURNING id`)
+	e.db.MustExec(`INSERT INTO campaign_media(campaign_id,media_id,filename) VALUES($1,$2,'late.pdf')`, id, mid)
+	e.db.MustExec(`UPDATE campaigns SET send_at=NOW()-INTERVAL '1 second' WHERE id=$1`, id)
+
+	e.scan = true
+	e.a.manager = e.newManager(0)
+	waitFor(t, "the sender's block", func() bool { return e.status(id) == "draft" })
+	e.scan = false
+	e.a.manager = e.newManager(0)
+	b, code := e.lastBlock(ua, id)
+	if code != http.StatusOK || b == nil {
+		t.Fatalf("last_size_block %+v (HTTP %d)", b, code)
+	}
+
+	e.db.MustExec(`UPDATE campaigns SET send_at=NOW()+INTERVAL '1 hour' WHERE id=$1`, id)
+	code, msg := e.statusAPI(ua, id, `{"status":"scheduled"}`)
+	if want := e.a.sizeText(b.EstimatedBytes, b.LimitBytes); code != http.StatusBadRequest || msg != want {
+		t.Fatalf("schedule: HTTP %d %q, want 400 %q (the sender's %d bytes)", code, msg, want, b.EstimatedBytes)
+	}
+	if len(e.fake.Mails()) != 0 {
+		t.Fatalf("%d mails", len(e.fake.Mails()))
+	}
+}
+
+// LST-126 review (round 6): a save of a scheduled campaign that clears its template (template_id
+// null) is sent with the default template, and it is judged so. The default template here holds an
+// inline image that takes the mail over the limit; the campaign's own template does not. The save
+// is refused, and the campaign keeps its template and its schedule.
+func TestMessageSizeSaveClearedTemplateUsesDefault(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	var plain, prevDefault, withImage int
+	e.get(&plain, `INSERT INTO templates(name,type,subject,body) VALUES('plain','campaign','','<div>{{ template "content" . }}</div>') RETURNING id`)
+	e.get(&prevDefault, `SELECT COALESCE((SELECT id FROM templates WHERE is_default), 0)`)
+	img := fmt.Sprintf("tpl-inline-%d.png", plain)
+	var mid int
+	e.get(&mid, `INSERT INTO media(uuid,provider,filename,content_type,thumb,meta) VALUES(gen_random_uuid(),'filesystem',$1,'image/png','','{}') RETURNING id`, img)
+	e.get(&withImage, `INSERT INTO templates(name,type,subject,body) VALUES('image','campaign','',$1) RETURNING id`,
+		`<div><img data-embed src="/uploads/`+img+`">{{ template "content" . }}</div>`)
+	e.db.MustExec(`UPDATE templates SET is_default=(id=$1)`, withImage)
+	t.Cleanup(func() { e.db.MustExec(`UPDATE templates SET is_default=(id=$1)`, prevDefault) })
+
+	id := e.sizeDraft(5)
+	sendAt := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
+	e.db.MustExec(`UPDATE campaigns SET send_at=$2, template_id=$3 WHERE id=$1`, id, sendAt, plain)
+	if code, msg := e.statusAPI(ua, id, `{"status":"scheduled"}`); code != http.StatusOK {
+		t.Fatalf("schedule with the plain template: HTTP %d %s", code, msg)
+	}
+
+	// The default template named: refused.
+	code, _, msg := e.saveSized(ua, id, map[string]any{"send_at": sendAt.Format(time.RFC3339), "template_id": withImage})
+	if code != http.StatusBadRequest || !strings.HasPrefix(msg, sizeRefusedPrefix) {
+		t.Fatalf("default template named: HTTP %d %q", code, msg)
+	}
+	// The template cleared (null): sent with the default one, refused with the same size.
+	code2, _, msg2 := e.saveSized(ua, id, map[string]any{"send_at": sendAt.Format(time.RFC3339), "template_id": nil})
+	var tpl *int
+	e.get(&tpl, `SELECT template_id FROM campaigns WHERE id=$1`, id)
+	if code2 != http.StatusBadRequest || msg2 != msg || tpl == nil || *tpl != plain || e.status(id) != "scheduled" {
+		t.Fatalf("template cleared: HTTP %d %q (want 400 %q), template %v, status %s", code2, msg2, msg, tpl, e.status(id))
+	}
+	if pf := e.preflight(ua, id); pf.level("size.exceeded") != "" {
+		t.Fatalf("stored over the limit: %+v", pf.CurrentSize)
+	}
+}

@@ -108,6 +108,7 @@ func newSizeEnvWith(t *testing.T, scan bool, blob int, limit int64) *sizeEnv {
 	e.a.messengers = []manager.Messenger{em}
 	e.scan = scan
 	e.a.manager = e.newManager(e.limit)
+	e.a.core.SetSizeJudge(e.a.judgeSize)
 	e.pfSub("enabled", "", map[int]string{e.aList: "confirmed"})
 	return e
 }

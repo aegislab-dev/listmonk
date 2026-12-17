@@ -131,7 +131,7 @@ func (c *Core) makeFollowupTx(ctx context.Context, tx *sqlx.Tx, out *models.Reac
 	var id int
 	if err := tx.Stmtx(c.q.CreateCampaign).GetContext(ctx, &id,
 		uu, o.Type, o.Name, o.Subject, o.FromEmail, o.Body, o.AltBody, o.ContentType, o.SendAt, o.Headers,
-		o.Attribs, pq.StringArray(normalizeTags(o.Tags)), o.Messenger, o.TemplateID, pq.Array([]int{out.List.ID}),
+		o.Attribs, sendTags(o.Tags), o.Messenger, o.TemplateID, pq.Array([]int{out.List.ID}),
 		o.Archive, o.ArchiveSlug, o.ArchiveTemplateID, o.ArchiveMeta, pq.Array(d.MediaIDs), o.BodySource, o.ReplyTo,
 	); err != nil {
 		return err

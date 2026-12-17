@@ -200,7 +200,7 @@ func (c *Core) CreateCampaign(o models.Campaign, listIDs []int, mediaIDs []int) 
 		o.SendAt,
 		o.Headers,
 		o.Attribs,
-		pq.StringArray(normalizeTags(o.Tags)),
+		sendTags(o.Tags),
 		o.Messenger,
 		o.TemplateID,
 		pq.Array(listIDs),
@@ -258,7 +258,7 @@ func updateCampaignArgs(id int, o models.Campaign, listIDs []int, mediaIDs []int
 		o.SendAt,
 		o.Headers,
 		o.Attribs,
-		pq.StringArray(normalizeTags(o.Tags)),
+		sendTags(o.Tags),
 		o.Messenger,
 		o.TemplateID,
 		pq.Array(listIDs),
@@ -290,16 +290,11 @@ func (c *Core) UpdateCampaignStatus(id int, status string, from string, seenAt s
 // UpdateCampaignStatusBy is UpdateCampaignStatus made by user starterID (AXM, LST-108). When the
 // change starts or schedules the campaign it records the user's team and the SES tenant that goes
 // with it, in the same transaction. With starterID 0 (the server itself) nothing is recorded.
+//
+// AXM (LST-126): a change that starts, resumes or schedules the campaign is judged last, on the
+// campaign as it leaves it (its status, its sender, its recorded SES tenant), read under the lock:
+// a mail over the size limit is refused (400) and nothing is changed.
 func (c *Core) UpdateCampaignStatusBy(id int, status string, from string, seenAt string, pastShown bool, starterID int) (models.Campaign, error) {
-	return c.UpdateCampaignStatusSized(id, status, from, seenAt, pastShown, starterID, nil)
-}
-
-// UpdateCampaignStatusSized is UpdateCampaignStatusBy with the size check of the campaign's mail
-// (AXM, LST-126), made before the lock. It is applied after the checks that come first (409 for a
-// campaign changed since the confirmation, the status rules, 412 for a send time not shown, the
-// recipients): a campaign over the limit is refused with the check's reason (400), and one that
-// changed since the check as changed (409).
-func (c *Core) UpdateCampaignStatusSized(id int, status string, from string, seenAt string, pastShown bool, starterID int, size *SizeCheck) (models.Campaign, error) {
 	// AXM (LST-48): the campaign is locked and compared with what the confirmation showed
 	// before anything else is judged, so a campaign changed in the meantime is a 409 and not
 	// whatever its new state would be refused with. Everything until the commit reads on the
@@ -363,12 +358,6 @@ func (c *Core) UpdateCampaignStatusSized(id int, status string, from string, see
 	if err := c.checkStatusAudience(tx, cm, status); err != nil {
 		return models.Campaign{}, err
 	}
-	if status == models.CampaignStatusRunning || status == models.CampaignStatusScheduled {
-		if err := c.confirmSize(context.Background(), tx, id, size, true); err != nil {
-			return models.Campaign{}, err
-		}
-	}
-
 	// AXM (LST-108): the team and the tenant that the mail goes out with are settled here, under the
 	// campaign's lock and in this transaction, by the same rule as the confirmation.
 	if err := c.confirmSESTenant(tx, cm.ID, cm.Status, status, starterID); err != nil {
@@ -392,6 +381,11 @@ func (c *Core) UpdateCampaignStatusSized(id int, status string, from string, see
 	if n, _ := res.RowsAffected(); n == 0 {
 		return models.Campaign{}, echo.NewHTTPError(http.StatusBadRequest,
 			c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.campaign}", "error", pqErrMsg(err)))
+	}
+	if status == models.CampaignStatusRunning || status == models.CampaignStatusScheduled {
+		if err := c.judgeSending(context.Background(), tx, id); err != nil {
+			return models.Campaign{}, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
