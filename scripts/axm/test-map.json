@@ -705,6 +705,7 @@
     "cmd/axm_tx_spool*.go",
     "cmd/tx.go",
     "internal/core/axm_message_size*.go",
+    "internal/core/media.go",
     "internal/manager/axm_message_size*.go",
     "internal/messenger/email/axm_message_size*.go"
    ],
