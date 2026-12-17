@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/knadh/listmonk/internal/auth"
+	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/manager"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v4"
@@ -162,7 +163,14 @@ func (a *App) checkedCampaign(c echo.Context, id int, req trackingCheckReq) (mod
 		}
 	}
 	if req.Tags != nil {
-		camp.Tags = pq.StringArray(*req.Tags)
+		if req.Mode == "test" {
+			camp.Tags = pq.StringArray(*req.Tags)
+		} else {
+			// As a save writes them and the sender then reads them (LST-126 review): normalized, and
+			// none is nil, not an empty list (a template can tell the two apart). The editor, a save,
+			// a schedule and a start then count the same mail.
+			camp.Tags = core.SavedTags(*req.Tags)
+		}
 	}
 	if req.Attribs != nil {
 		camp.Attribs = *req.Attribs

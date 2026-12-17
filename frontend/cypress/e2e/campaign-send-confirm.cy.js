@@ -1406,6 +1406,21 @@ describe('The size of the mail with its files', () => {
     cy.request(`/api/campaigns/${sizeCamp}`).its('body.data.status').should('eq', 'draft');
   });
 
+  it('sends the tags as a save does: unchanged ones left out, the last one taken off as none (review)', () => {
+    cy.request('GET', `/api/campaigns/${sizeCamp}`).then(({ body }) => {
+      cy.request('POST', '/api/campaigns', {
+        name: `Size tags ${stamp}`, subject: 'Size', type: 'regular', messenger: 'email', content_type: 'richtext',
+        lists: body.data.lists.map((l) => l.id), tags: ['large'], body: '<p>Hi <a href="{{ UnsubscribeURL }}">leave</a></p>',
+      }).then(({ body: c }) => {
+        cy.intercept('POST', '/api/campaigns/*/message-size').as('size');
+        cy.visit(`/admin/campaigns/${c.data.id}`);
+        cy.wait('@size').its('request.body').should('not.have.property', 'tags');
+        cy.get('input[name=tags]').type('{backspace}');
+        cy.wait('@size').its('request.body.tags').should('deep.equal', []);
+      });
+    });
+  });
+
   it('does not show a failed check as passed, and checks again on request', () => {
     cy.intercept('POST', '/api/campaigns/*/message-size', { statusCode: 400, body: { message: 'Could not check the mail size: no file' } }).as('size');
     cy.visit(`/admin/campaigns/${sizeCamp}`);

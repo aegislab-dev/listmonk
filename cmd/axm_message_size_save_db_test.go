@@ -417,3 +417,62 @@ func TestMessageSizeConcurrentSaveLastTagRemoved(t *testing.T) {
 		t.Fatalf("A %d, B %d: want 200 and 400", ca, cb)
 	}
 }
+
+// The editor counts the tags as a save writes them and the sender reads them (LST-126 review): the
+// last tag taken off on the page is no tag (nil), not an empty list. A template that tells the two
+// apart printed its no-tag text in the save, the schedule and the start, and the editor left it
+// out (33.5MB "can be sent" against a 38.3MB refusal).
+func TestMessageSizeEditorCountsTagsAsSaved(t *testing.T) {
+	e := newSizeEnv(t, false)
+	ua := e.as(e.ua)
+	id, sendAt := e.scheduledSized(ua, 5)
+	body := `<p>Hi <a href="{{ UnsubscribeURL }}">x</a></p>{{ if eq .Campaign.Tags nil }}<p>` + strings.Repeat("x", 5_000_000) + `</p>{{ end }}`
+	e.db.MustExec(`UPDATE campaigns SET tags='{large}', body=$2 WHERE id=$1`, id, body)
+
+	// The tags as stored: the text is not printed, the mail is within the limit.
+	if v := e.editorSize(ua, id, `{}`); v.Exceeded {
+		t.Fatalf("stored tag: %+v", v)
+	}
+	// The last tag taken off on the page, and a tag of blanks only (a save drops it): over the limit.
+	ed := e.editorSize(ua, id, `{"tags":[]}`)
+	if !ed.Exceeded || !strings.HasPrefix(ed.Message, sizeRefusedPrefix) {
+		t.Fatalf("editor, no tag: %+v", ed)
+	}
+	if v := e.editorSize(ua, id, `{"tags":["  "]}`); v != ed {
+		t.Fatalf("editor, blank tag: %+v, want %+v", v, ed)
+	}
+
+	// The save of the same page is refused with the same words, and keeps the tag.
+	code, _, msg := e.saveSized(ua, id, map[string]any{"send_at": sendAt, "tags": []string{}})
+	var tags string
+	e.get(&tags, `SELECT COALESCE(array_to_string(tags, ','), '') FROM campaigns WHERE id=$1`, id)
+	if code != http.StatusBadRequest || msg != ed.Message || tags != "large" {
+		t.Fatalf("save: HTTP %d %q, tags %q, want 400 %q", code, msg, tags, ed.Message)
+	}
+
+	// Stored as that save writes it (NULL): the editor without tags, the window, the schedule and the
+	// start count the same mail.
+	e.db.MustExec(`UPDATE campaigns SET tags=NULL, status='draft' WHERE id=$1`, id)
+	if v := e.editorSize(ua, id, `{}`); v != ed {
+		t.Fatalf("editor, stored no tag: %+v, want %+v", v, ed)
+	}
+	if pf := e.preflight(ua, id); pf.CurrentSize == nil || *pf.CurrentSize != ed {
+		t.Fatalf("preflight: %+v, want %+v", pf.CurrentSize, ed)
+	}
+	for _, st := range []string{"scheduled", "running"} {
+		if code, msg := e.statusAPI(ua, id, `{"status":"`+st+`"}`); code != http.StatusBadRequest || msg != ed.Message {
+			t.Fatalf("%s: HTTP %d %q, want 400 %q", st, code, msg, ed.Message)
+		}
+	}
+
+	// An empty list stored (not NULL, as older rows may have) is read as one by the sender: the page,
+	// which leaves unchanged tags out, counts the stored value too.
+	e.db.MustExec(`UPDATE campaigns SET tags='{}' WHERE id=$1`, id)
+	v := e.editorSize(ua, id, `{}`)
+	if pf := e.preflight(ua, id); v.Exceeded || pf.CurrentSize == nil || *pf.CurrentSize != v {
+		t.Fatalf("stored empty list: editor %+v, preflight %+v", v, pf.CurrentSize)
+	}
+	if len(e.fake.Mails()) != 0 {
+		t.Fatalf("%d mails", len(e.fake.Mails()))
+	}
+}

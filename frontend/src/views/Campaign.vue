@@ -1266,6 +1266,11 @@ export default Vue.extend({
       // As saving reads it: the archive metadata on the page when it parses.
       let archiveMeta = this.form.archive && this.form.archiveMetaStr ? json(this.form.archiveMetaStr) : undefined;
       if (archiveMeta === undefined) archiveMeta = this.form.archiveMeta || undefined;
+      // The tags as a save sends them (LST-126 review): unchanged ones are left out, and the stored
+      // ones count, as a save keeps them; changed ones go, and the server reads them as it writes them.
+      const { sent: tags } = tagFields({
+        saved: this.savedTags, form: this.form.tags, version: this.savedVersion, explicit: true,
+      });
       return {
         content_type: this.form.content.contentType,
         body: this.form.content.body || '',
@@ -1273,7 +1278,7 @@ export default Vue.extend({
         messenger: this.form.messenger,
         name: this.form.name,
         subject: this.form.subject,
-        tags: this.form.tags,
+        ...(tags ? { tags } : {}),
         ...(Array.isArray(headers) ? { headers } : {}),
         ...(attribs && typeof attribs === 'object' && !Array.isArray(attribs) ? { attribs } : {}),
         ...(altbody === null || altbody === undefined ? {} : { altbody }),
