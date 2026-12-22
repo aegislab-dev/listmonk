@@ -5,10 +5,7 @@
     <p class="send-skips-head">
       <b-icon icon="warning-empty" size="is-small" />
       <strong data-cy="send-skips-title">{{ notice.title }}</strong>
-      <span class="send-skips-meta">
-        <template v-if="notice.sofar">· {{ $t('campaigns.sendSkips.sofar') }}</template>
-        <template v-if="lastAt">· {{ $t('campaigns.sendSkips.lastAt', { time: lastAt }) }}</template>
-      </span>
+      <span v-if="meta" class="send-skips-meta" data-cy="send-skips-meta">{{ meta }}</span>
     </p>
     <p v-for="(r, i) in notice.rows" :key="i" class="send-skips-row" data-cy="send-skips-row">
       <span class="send-skips-k">{{ r.label }}</span>
@@ -45,7 +42,16 @@ export default {
     lastAt() {
       if (!this.skips || !this.skips.lastAt) return '';
       const d = dayjs(this.skips.lastAt);
+      if (d.isSame(dayjs(), 'day')) return this.$t('campaigns.sendSkips.today', { time: d.format('HH:mm') });
       return d.format(d.isSame(dayjs(), 'year') ? 'MM-DD HH:mm' : 'YYYY-MM-DD HH:mm');
+    },
+
+    // "· 지금까지 확정된 수 · 마지막 기록 오늘 13:20"
+    meta() {
+      const parts = [];
+      if (this.notice && this.notice.sofar) parts.push(this.$t('campaigns.sendSkips.sofar'));
+      if (this.lastAt) parts.push(this.$t('campaigns.sendSkips.lastAt', { time: this.lastAt }));
+      return parts.map((p) => `· ${p}`).join(' ');
     },
   },
 

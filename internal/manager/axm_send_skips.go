@@ -29,8 +29,9 @@ const (
 	SkipSend   = "send"
 )
 
-// skipWriteEvery is how often at most a running campaign records what it skipped. Close() and
-// cleanup() record the rest at once.
+// skipWriteEvery is how often at most a running campaign records what it skipped, after the
+// first record (written at the first save after the first skip). Close() and cleanup() record the
+// rest at once.
 const skipWriteEvery = 5 * time.Minute
 
 // maxSkipReasons is how many reasons a record keeps, the most frequent first. The rest are

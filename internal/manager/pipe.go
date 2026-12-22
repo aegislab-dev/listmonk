@@ -102,7 +102,10 @@ func (m *Manager) newPipe(c *models.Campaign) (*pipe, error) {
 		prog:        newProgress(c.LastSubscriberID),
 		alreadySent: alreadySent,
 		saved:       c.LastSubscriberID,
-		skips:       pipeSkips{run: newRunID(), lastWrite: time.Now()},
+		// The first skips of a run are recorded at the first save after them (lastWrite zero), so
+		// that a run cut off later is known to have skipped someone; then at most every
+		// SkipRecordEvery.
+		skips: pipeSkips{run: newRunID()},
 	}
 
 	// Increment the waitgroup so that Wait() blocks immediately. This is necessary

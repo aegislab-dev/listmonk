@@ -564,6 +564,25 @@ test('LST-127 no value, render skip, skips and window lines', () => {
   assert.equal(d.params.n, '20,000');
 });
 
+test('LST-127 every quota line writes its numbers with separators', () => {
+  const lines = lineOf([
+    { key: 'quota.ok', level: 'ok', params: { used: 41206, mails: 2310, others: 6120, total: 49636, limit: 100000 } },
+    { key: 'quota.overWithOthers', level: 'warn', params: { used: 61000, mails: 18240, k: 2, cairn: 1, others: 24000, total: 103240, limit: 100000, over: 3240 } },
+    { key: 'quota.scheduled', level: 'warn', params: { used: 78586, mails: 18240, k: 2, scheduled: 36480, total: 133306, limit: 100000, over: 33306, left: 0 } },
+    { key: 'quota.unknown', level: 'info', params: { used: 2005, mails: 2310, total: 4315 } },
+    { key: 'quota.over', level: 'warn', params: { used: 87846, mails: 18240, total: 106086, limit: 100000, over: 6086, max: 1000 } },
+  ], {});
+  assert.equal(lines.length, 5);
+  for (const l of lines) {
+    const text = koT(l.key, l.params);
+    assert.equal(/\d{4,}/.test(text), false, `${l.name}: ${text}`);
+  }
+  const by = Object.fromEntries(lines.map((l) => [l.name, l]));
+  assert.equal(koT(by['quota.ok'].key, by['quota.ok'].params).includes('41,206통 + 이번 2,310통'), true);
+  assert.equal(by['quota.scheduled'].params.total, '133,306');
+  assert.equal(by['quota.unknown'].params.total, '4,315');
+});
+
 test('LST-127 the quota lines count as one when only the numbers moved', () => {
   const read = (used, level = 'ok') => pf({
     checks: [{ key: 'quota.ok', level, params: { used, mails: 10, others: 0, total: used + 10, limit: 100 } },

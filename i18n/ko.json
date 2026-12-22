@@ -1045,6 +1045,7 @@
     "campaigns.sendSkips.title": "발송 중 빠진 사람 {n}명",
     "campaigns.sendSkips.titleMinimum": "발송 중 빠진 사람 {n}명 이상",
     "campaigns.sendSkips.sofar": "지금까지 확정된 수",
+    "campaigns.sendSkips.today": "오늘 {time}",
     "campaigns.sendSkips.lastAt": "마지막 기록 {time}",
     "campaigns.sendSkips.render": "본문 오류 {n}명",
     "campaigns.sendSkips.send": "메일 서버 거절 {n}명",

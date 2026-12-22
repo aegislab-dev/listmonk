@@ -278,6 +278,23 @@ func TestSendSkipsScheduledStart(t *testing.T) {
 func TestSendSkipsMinimum(t *testing.T) {
 	often := func(c *manager.Config) { c.SkipRecordEvery = time.Millisecond }
 
+	// A run's first skips are recorded at the first save after them, not after SkipRecordEvery
+	// (5 minutes): a run killed a few seconds in still says it skipped someone, as a minimum.
+	t.Run("the first record comes at the first save", func(t *testing.T) {
+		e := newSendsEnv(t, 57)
+		e.markBad(e.eligible[3], e.eligible[50])
+		first := &gateMessenger{hangAfter: 13}
+		dying := e.dyingInstance(first)
+		e.startManagerWith(dying, first, io.Discard, nil)
+		waitFor(t, "a record of the first run with the default interval", func() bool { return len(e.skipRows()) == 1 })
+		dying.kill()
+		second := &gateMessenger{}
+		logs := &syncBuffer{}
+		m2 := e.startManagerWith(e.newStore(), second, logs, nil)
+		e.waitFinished(m2, logs)
+		e.wantSkips(2, 0, true)
+	})
+
 	t.Run("killed after a record", func(t *testing.T) {
 		e := newSendsEnv(t, 57)
 		e.markBad(e.eligible[3], e.eligible[50])

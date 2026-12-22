@@ -92,6 +92,19 @@ type attribCount struct {
 	err  error
 }
 
+// countUnusable says why the count of empty attributes cannot be shown: "countFailed" (it failed
+// or ran out of time) or "countMismatch" (it counted other people than the window's willSend: no
+// number is better than a wrong one). "" when it can.
+func countUnusable(ac *attribCount, willSend int) string {
+	switch {
+	case ac.err != nil:
+		return "countFailed"
+	case ac.res.Total != willSend:
+		return "countMismatch"
+	}
+	return ""
+}
+
 // startAttribCount reads what the mail of camp reads and starts counting the empty values among
 // its recipients (with resume, those after the checkpoint not yet sent). nil when the campaign
 // cannot be compiled (the tracking and unsubscribe lines say so).
@@ -165,14 +178,13 @@ func (a *App) preflightAttribs(ctx context.Context, ac *attribCount, camp *model
 		out.Items = append(out.Items, attribItem{Key: pathText(k)})
 	}
 	if len(ac.keys) > 0 {
-		switch {
-		case ac.err != nil:
+		switch why := countUnusable(ac, willSend); why {
+		case "countFailed":
 			a.log.Printf("error counting empty attributes of campaign %d: %v", camp.ID, ac.err)
-			out.CountError = a.i18n.T("campaigns.sendConfirm.countFailed")
-		case ac.res.Total != willSend:
-			// Counted over other people than the window's: no number is better than a wrong one.
+			out.CountError = a.i18n.T("campaigns.sendConfirm." + why)
+		case "countMismatch":
 			a.log.Printf("empty attributes of campaign %d counted over %d people, the window has %d", camp.ID, ac.res.Total, willSend)
-			out.CountError = a.i18n.T("campaigns.sendConfirm.countMismatch")
+			out.CountError = a.i18n.T("campaigns.sendConfirm." + why)
 		default:
 			out.Counted, out.AnyEmpty = true, ac.res.AnyEmpty
 			for i := range out.Items {
@@ -269,13 +281,16 @@ func (a *App) startQuota(ctx context.Context, campID int, sendAt *time.Time) *qu
 func (a *App) preflightQuota(ctx context.Context, q *quotaRead, campID, mails int) *quotaFacts {
 	out := &quotaFacts{Limit: a.cfg.AxmDailySendQuota, Mails: mails, Scheduled: q.scheduled}
 	out.MaxErrors, out.Window, out.WindowRate, out.WindowEvery = a.manager.SendLimits()
+	// The read's own fields are its goroutine's until done is closed.
+	var err error
 	select {
 	case <-q.done:
+		err = q.err
 	case <-ctx.Done():
-		q.err = ctx.Err()
+		err = ctx.Err()
 	}
-	if q.err != nil {
-		a.log.Printf("error reading the send quota use for campaign %d: %v", campID, q.err)
+	if err != nil {
+		a.log.Printf("error reading the send quota use for campaign %d: %v", campID, err)
 		out.Failed = a.i18n.T("campaigns.sendConfirm.quotaFailed")
 		return out
 	}

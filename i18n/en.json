@@ -1041,6 +1041,7 @@
     "campaigns.sendSkips.title": "Skipped while sending: {n}",
     "campaigns.sendSkips.titleMinimum": "Skipped while sending: at least {n}",
     "campaigns.sendSkips.sofar": "confirmed so far",
+    "campaigns.sendSkips.today": "today {time}",
     "campaigns.sendSkips.lastAt": "last recorded {time}",
     "campaigns.sendSkips.render": "Mail not made: {n}",
     "campaigns.sendSkips.send": "Refused by the mail server: {n}",

@@ -148,7 +148,9 @@ const newLine = (c, p, key, tr) => {
       q.duration = durationText(p.seconds, tr.t);
       break;
     default:
-      return null;
+      // The other new lines (quota.ok, quota.scheduled, …) take their params as they are, with
+      // the numbers written out above.
+      break;
   }
   return { key: k, params: q };
 };

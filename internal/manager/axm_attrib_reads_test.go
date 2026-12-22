@@ -67,6 +67,8 @@ func TestAttribReads(t *testing.T) {
 		{"subscriber given to a template", `{{ define "f" }}{{ .Attribs.x }}{{ end }}{{ template "content" . }}`, `{{ template "f" .Subscriber }}`, "", "", true},
 		{"message printed", base, `{{ . }}`, "", "", true},
 		{"message given to a function", base, `{{ toJson . }}`, "", "", true},
+		{"subscriber given to a function", base, `{{ toJson .Subscriber }}`, "", "", true},
+		{"subscriber printed", base, `{{ .Subscriber }}`, "", "", true},
 	} {
 		c := models.Campaign{ContentType: models.CampaignContentTypeHTML, Messenger: "email", TemplateBody: tc.base, Body: tc.body, Subject: "Hello"}
 		c.UUID = "11111111-2222-3333-4444-555555555555"

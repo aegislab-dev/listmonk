@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"reflect"
 	"testing"
 	"time"
@@ -102,6 +103,25 @@ func TestQuotaChecks(t *testing.T) {
 	}
 	if cs := quotaChecks(&quotaFacts{Window: true, WindowRate: 500, WindowEvery: 90 * time.Second}); cs[1].Params["seconds"] != 90 {
 		t.Fatalf("%+v", cs[1].Params)
+	}
+}
+
+// A count of empty attributes over other people than the window's is not shown (no number is
+// better than a wrong one), nor one that failed.
+func TestCountUnusable(t *testing.T) {
+	for _, tc := range []struct {
+		ac       attribCount
+		willSend int
+		want     string
+	}{
+		{attribCount{res: core.EmptyAttribs{Total: 8}}, 8, ""},
+		{attribCount{res: core.EmptyAttribs{Total: 8}}, 7, "countMismatch"},
+		{attribCount{res: core.EmptyAttribs{Total: 0}}, 3, "countMismatch"},
+		{attribCount{err: context.DeadlineExceeded, res: core.EmptyAttribs{Total: 8}}, 8, "countFailed"},
+	} {
+		if got := countUnusable(&tc.ac, tc.willSend); got != tc.want {
+			t.Errorf("%+v over %d: %q, want %q", tc.ac.res, tc.willSend, got, tc.want)
+		}
 	}
 }
 
