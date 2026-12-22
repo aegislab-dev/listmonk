@@ -22,8 +22,7 @@
 </template>
 
 <script>
-import dayjs from 'dayjs';
-import { richParts, skipNotice } from '../send-confirm';
+import { richParts, skipMeta, skipNotice } from '../send-confirm';
 
 export default {
   name: 'CampaignSendSkips',
@@ -39,19 +38,10 @@ export default {
       return skipNotice(this.skips, this.status, (k, p) => this.$t(k, p));
     },
 
-    lastAt() {
-      if (!this.skips || !this.skips.lastAt) return '';
-      const d = dayjs(this.skips.lastAt);
-      if (d.isSame(dayjs(), 'day')) return this.$t('campaigns.sendSkips.today', { time: d.format('HH:mm') });
-      return d.format(d.isSame(dayjs(), 'year') ? 'MM-DD HH:mm' : 'YYYY-MM-DD HH:mm');
-    },
-
     // "· 지금까지 확정된 수 · 마지막 기록 오늘 13:20"
     meta() {
-      const parts = [];
-      if (this.notice && this.notice.sofar) parts.push(this.$t('campaigns.sendSkips.sofar'));
-      if (this.lastAt) parts.push(this.$t('campaigns.sendSkips.lastAt', { time: this.lastAt }));
-      return parts.map((p) => `· ${p}`).join(' ');
+      const at = this.skips && this.skips.lastAt ? new Date(this.skips.lastAt) : null;
+      return skipMeta(this.notice && this.notice.sofar, at, new Date(), (k, p) => this.$t(k, p));
     },
   },
 

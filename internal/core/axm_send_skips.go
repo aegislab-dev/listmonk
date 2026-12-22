@@ -21,9 +21,9 @@ const maxSkipReasonsShown = 5
 // with the audit log).
 //
 // Minimum is set when a run ended without its last record (the app was killed, its last minutes
-// are not counted): any run without one, but the latest while the campaign is running (that
-// is the run that sends now).
-func (c *Core) GetSendSkips(id int, uuid, status string) (*models.SendSkips, error) {
+// are not counted): any run without one but the run that sends now (skipsMinimum). current is the
+// ID of that run when the caller's sender has it ("" when not known).
+func (c *Core) GetSendSkips(id int, uuid, status, current string) (*models.SendSkips, error) {
 	var row struct {
 		Render  int             `db:"render"`
 		Send    int             `db:"send"`
@@ -44,22 +44,37 @@ func (c *Core) GetSendSkips(id int, uuid, status string) (*models.SendSkips, err
 	if err := json.Unmarshal(row.Reasons, &reasons); err != nil {
 		return nil, err
 	}
-	var runs []struct {
-		Run    string `json:"run"`
-		Closed bool   `json:"closed"`
-	}
+	var runs []skipRun
 	if err := json.Unmarshal(row.Runs, &runs); err != nil {
 		return nil, err
 	}
 	out := &models.SendSkips{Render: row.Render, Send: row.Send, Total: row.Render + row.Send,
 		Reasons: mergeSkipReasons(reasons), LastAt: row.LastAt.Time}
+	out.Minimum = skipsMinimum(runs, status, current)
+	return out, nil
+}
+
+// skipRun is a run of a campaign's send as its records say, the latest first.
+type skipRun struct {
+	Run    string `json:"run"`
+	Closed bool   `json:"closed"`
+}
+
+// skipsMinimum says whether a run ended without its last record, so that the sums are a minimum.
+// While the campaign is running the run that sends now is left out: current when it is known,
+// else the latest run that recorded. Knowing it matters after a kill: until the new run records,
+// the latest run is the killed one (LST-127 review 2).
+func skipsMinimum(runs []skipRun, status, current string) bool {
 	for i, r := range runs {
-		if r.Closed || i == 0 && status == models.CampaignStatusRunning {
+		if r.Closed {
 			continue
 		}
-		out.Minimum = true
+		if status == models.CampaignStatusRunning && (r.Run == current || current == "" && i == 0) {
+			continue
+		}
+		return true
 	}
-	return out, nil
+	return false
 }
 
 // mergeSkipReasons adds up the same reasons of several records, the most frequent first, at most

@@ -12,7 +12,9 @@ import (
 )
 
 // LST-127: the whole pre-send window at a large list (AXM_PREFLIGHT_BENCH people), with the mail
-// reading 0, 1, 5 and 10 attributes and three other campaigns scheduled the same day. With
+// reading 0, 1, 5 and 10 attributes and three other campaigns scheduled the same day. Every person
+// has a value in k2..k9 and most in company and follower (an attribute nobody has is cheaper to
+// read and measured the window too fast, LST-127 review 2). With
 // AXM_QUOTA_BENCH_ROWS the send ledger gets that many rows over 30 days first (the quota read
 // at production size). The lines marked "after only" are left out to time the window before
 // LST-127 on the base commit.
@@ -28,6 +30,7 @@ func TestPreflightWindowSpeed(t *testing.T) {
 			jsonb_build_object('plan', 'x')
 			|| CASE WHEN g % 5 = 0 THEN '{}'::jsonb ELSE jsonb_build_object('company', 'Acme') END
 			|| CASE WHEN g % 2 = 0 THEN jsonb_build_object('follower', g) ELSE '{}'::jsonb END
+			|| jsonb_build_object('k2', 'a', 'k3', 'b', 'k4', 'c', 'k5', 'd', 'k6', 'e', 'k7', 'f', 'k8', 'g', 'k9', 'h')
 		FROM generate_series(1, $1) g`, n)
 	e.db.MustExec(`INSERT INTO subscriber_lists(subscriber_id,list_id,status)
 		SELECT id, $1, 'confirmed' FROM subscribers WHERE email LIKE 'w%@example.invalid'`, e.aList)
@@ -108,9 +111,9 @@ func TestPreflightWindowSpeed(t *testing.T) {
 	} // after only
 	var qt []time.Duration // after only
 	for range runs {       // after only
-		start := time.Now()                                                                         // after only
+		start := time.Now()                                                                               // after only
 		use, err := e.a.core.SendQuotaUse(ctx, e.campID, time.Now().Add(time.Hour), true, 10*time.Second) // after only
-		if err != nil || use.Scheduled != 3 {                                                       // after only
+		if err != nil || use.Scheduled != 3 {                                                             // after only
 			t.Fatalf("%+v %v", use, err) // after only
 		} // after only
 		qt = append(qt, time.Since(start)) // after only

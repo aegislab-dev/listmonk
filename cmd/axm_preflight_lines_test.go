@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/models"
+	"github.com/lib/pq"
 )
 
 // LST-127: the attribute and quota lines of the pre-send window, from their facts.
@@ -121,6 +124,23 @@ func TestCountUnusable(t *testing.T) {
 	} {
 		if got := countUnusable(&tc.ac, tc.willSend); got != tc.want {
 			t.Errorf("%+v over %d: %q, want %q", tc.ac.res, tc.willSend, got, tc.want)
+		}
+	}
+}
+
+// A quota read that ran out of time says so (approved design v1 ④-2), other failures say they failed.
+func TestQuotaFailReason(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&pq.Error{Code: "57014", Message: "canceling statement due to statement timeout"}, "quotaTimeout"},
+		{fmt.Errorf("reading: %w", context.DeadlineExceeded), "quotaTimeout"},
+		{&pq.Error{Code: "42P01"}, "quotaFailed"},
+		{errors.New("connection refused"), "quotaFailed"},
+	} {
+		if got := quotaFailReason(tc.err); got != tc.want {
+			t.Errorf("%v: %q, want %q", tc.err, got, tc.want)
 		}
 	}
 }

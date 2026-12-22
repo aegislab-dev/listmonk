@@ -435,6 +435,24 @@ export const skipWhere = (r, t) => {
   return r.line > 0 ? t(`${K}.where`, { part, line: r.line }) : part;
 };
 
+// The line after the notice's title: "· 지금까지 확정된 수 · 마지막 기록 오늘 13:20" (approved design
+// ⑤-2). at is when the last record was written (null: none), now the time to compare it with, in
+// the browser's zone.
+export const skipMeta = (sofar, at, now, t) => {
+  const pad = (n) => String(n).padStart(2, '0');
+  const parts = [];
+  if (sofar) parts.push(t('campaigns.sendSkips.sofar'));
+  if (at) {
+    const hm = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+    const md = `${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+    let time = `${at.getFullYear()}-${md} ${hm}`;
+    if (at.getFullYear() === now.getFullYear()) time = `${md} ${hm}`;
+    if (at.toDateString() === now.toDateString()) time = t('campaigns.sendSkips.today', { time: hm });
+    parts.push(t('campaigns.sendSkips.lastAt', { time }));
+  }
+  return parts.map((p) => `· ${p}`).join(' ');
+};
+
 // The people a campaign's send passed over (GET /api/campaigns/:id send_skips) as the campaign
 // page writes them: the head, whether it is a running count, the rows ({label, text}) and the
 // help lines. null when there is nothing to say.

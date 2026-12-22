@@ -33,7 +33,7 @@ func (e *sendsEnv) markBad(ids ...int) {
 func (e *sendsEnv) skips() *models.SendSkips {
 	e.t.Helper()
 	status, _, _ := e.campaign()
-	s, err := e.core.GetSendSkips(e.campID, e.campUUID, status)
+	s, err := e.core.GetSendSkips(e.campID, e.campUUID, status, "")
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -288,6 +288,11 @@ func TestSendSkipsMinimum(t *testing.T) {
 		e.startManagerWith(dying, first, io.Discard, nil)
 		waitFor(t, "a record of the first run with the default interval", func() bool { return len(e.skipRows()) == 1 })
 		dying.kill()
+		// Running again in a new run that has not recorded yet: the killed run is the latest, and
+		// still a minimum when the sender's own run is known.
+		if s, err := e.core.GetSendSkips(e.campID, e.campUUID, "running", "a-new-run"); err != nil || s == nil || !s.Minimum {
+			t.Fatalf("killed, a new run sends: %+v %v, want a minimum", s, err)
+		}
 		second := &gateMessenger{}
 		logs := &syncBuffer{}
 		m2 := e.startManagerWith(e.newStore(), second, logs, nil)
@@ -358,7 +363,7 @@ func TestSendSkipsMinimum(t *testing.T) {
 		}
 		read := func(status string) *models.SendSkips {
 			t.Helper()
-			s, err := e.core.GetSendSkips(e.campID, e.campUUID, status)
+			s, err := e.core.GetSendSkips(e.campID, e.campUUID, status, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -381,7 +386,7 @@ func TestSendSkipsMinimum(t *testing.T) {
 			t.Fatalf("running, an older run open: %+v", s)
 		}
 		// Another campaign that got the same ID later does not read these.
-		if s, err := e.core.GetSendSkips(e.campID, "00000000-0000-0000-0000-000000000000", "finished"); err != nil || s != nil {
+		if s, err := e.core.GetSendSkips(e.campID, "00000000-0000-0000-0000-000000000000", "finished", ""); err != nil || s != nil {
 			t.Fatalf("another UUID: %+v %v", s, err)
 		}
 	})

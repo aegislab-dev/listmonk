@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  checkLines, fingerprint, skipNotice, mbText, offsetLabel, richParts, scheduleDisplay, sendConfirmModel, sendProgress, sizeMB, sizeSection, timeUntil, untilKey,
+  checkLines, fingerprint, skipMeta, skipNotice, mbText, offsetLabel, richParts, scheduleDisplay, sendConfirmModel, sendProgress, sizeMB, sizeSection, timeUntil, untilKey,
 } from '../src/send-confirm.js';
 
 const NOW = new Date('2026-11-19T12:00:00Z');
@@ -592,6 +592,15 @@ test('LST-127 the quota lines count as one when only the numbers moved', () => {
   assert.notEqual(fingerprint(read(1)), fingerprint(read(1, 'warn')));
   const attr = (n) => pf({ checks: [{ key: 'attribs.missing', level: 'warn', params: { n, items: [] } }] });
   assert.notEqual(fingerprint(attr(1)), fingerprint(attr(2)));
+});
+
+test('LST-127 the line under the notice title: so far, and the last record today as 오늘 HH:mm', () => {
+  const now = new Date(2026, 11, 22, 19, 30);
+  assert.equal(skipMeta(true, new Date(2026, 11, 22, 13, 20), now, koT), '· 지금까지 확정된 수 · 마지막 기록 오늘 13:20');
+  assert.equal(skipMeta(false, new Date(2026, 11, 21, 9, 5), now, koT), '· 마지막 기록 12-21 09:05');
+  assert.equal(skipMeta(false, new Date(2025, 0, 2, 9, 5), now, koT), '· 마지막 기록 2025-01-02 09:05');
+  assert.equal(skipMeta(true, null, now, koT), '· 지금까지 확정된 수');
+  assert.equal(skipMeta(false, null, now, koT), '');
 });
 
 test('LST-127 the campaign page notice', () => {

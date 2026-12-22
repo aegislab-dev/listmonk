@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/manager"
 	"github.com/knadh/listmonk/models"
+	"github.com/lib/pq"
 )
 
 // AXM (LST-127): the lines of the pre-send window about the subscriber attributes the mail reads
@@ -291,11 +293,21 @@ func (a *App) preflightQuota(ctx context.Context, q *quotaRead, campID, mails in
 	}
 	if err != nil {
 		a.log.Printf("error reading the send quota use for campaign %d: %v", campID, err)
-		out.Failed = a.i18n.T("campaigns.sendConfirm.quotaFailed")
+		out.Failed = a.i18n.T("campaigns.sendConfirm." + quotaFailReason(err))
 		return out
 	}
 	out.Use = q.use
 	return out
+}
+
+// quotaFailReason is the text key of why the quota could not be read: "quotaTimeout" when the
+// read ran out of time (its statement timeout or the window's), else "quotaFailed".
+func quotaFailReason(err error) string {
+	var pqErr *pq.Error
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &pqErr) && pqErr.Code == "57014" {
+		return "quotaTimeout"
+	}
+	return "quotaFailed"
 }
 
 // attribChecks are the attribute lines, after the unsubscribe line.
@@ -394,7 +406,11 @@ func quotaChecks(f *quotaFacts) []models.PreflightCheck {
 // sendSkipsView is the people a campaign's send passed over, as the campaign page and the resume
 // window show them (nil when none were recorded or they cannot be read).
 func (a *App) sendSkips(id int, uuid, status string) *models.SendSkips {
-	s, err := a.core.GetSendSkips(id, uuid, status)
+	run := ""
+	if status == models.CampaignStatusRunning && a.manager != nil {
+		run = a.manager.SendRun(id)
+	}
+	s, err := a.core.GetSendSkips(id, uuid, status, run)
 	if err != nil {
 		a.log.Printf("error reading the skipped recipients of campaign %d: %v", id, err)
 		return nil

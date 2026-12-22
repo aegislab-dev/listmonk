@@ -511,6 +511,17 @@ func (m *Manager) SendLimits() (maxErrors int, window bool, rate int, every time
 	return m.cfg.MaxSendErrors, on, m.cfg.SlidingWindowRate, m.cfg.SlidingWindowDuration
 }
 
+// SendRun is the ID of the run that sends campaign id in this app now, "" when none (AXM, LST-127):
+// the run whose skip records are not yet closed because it is sending.
+func (m *Manager) SendRun(id int) string {
+	m.pipesMut.RLock()
+	defer m.pipesMut.RUnlock()
+	if p, ok := m.pipes[id]; ok {
+		return p.skips.run
+	}
+	return ""
+}
+
 // Close closes and exits the campaign manager.
 //
 // AXM (LST-20): it first stops the running campaigns the way a pause does, waits for

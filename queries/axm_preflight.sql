@@ -130,9 +130,12 @@ ORDER BY cl.name, cl.list_id;
 -- recent exclusions. A follow-up's people that a check would hold now (list $14, 0 when none, $15
 -- individual tracking) are left out as the window leaves them out. total is how many were counted,
 -- which the caller compares with the window's count. Empty is what axm_filter_match calls empty
--- (missing, null, []) and a text of blanks only, read at any depth with #> (axm_filter_match reads
--- top-level keys only). Each person is read once, the lists through hashed lookups (a join per
--- person and a subquery per path took 30 seconds at 400,000 people).
+-- (missing, null, []) and a text of blanks only, read at any depth (axm_filter_match reads
+-- top-level keys only). Each value is read once as text with #>> (NULL when missing or null, '' for
+-- a text of blanks after BTRIM, '[]' for an empty array, told apart from the text "[]" by its type
+-- only then): three times faster than reading it as JSONB and comparing (LST-127 review, 1.9 s ->
+-- 0.65 s for 10 paths at 400,000 people with values). Each person is read once, the lists through
+-- hashed lookups (a join per person and a subquery per path took 30 seconds at 400,000 people).
 WITH c AS (
     SELECT id, type FROM campaigns WHERE id = $1
 ),
@@ -201,37 +204,37 @@ recips AS (
 flags AS (
     SELECT x.* FROM recips p
     CROSS JOIN LATERAL (SELECT
-        p.attribs #> $4::TEXT[] AS v1,
-        p.attribs #> $5::TEXT[] AS v2,
-        p.attribs #> $6::TEXT[] AS v3,
-        p.attribs #> $7::TEXT[] AS v4,
-        p.attribs #> $8::TEXT[] AS v5,
-        p.attribs #> $9::TEXT[] AS v6,
-        p.attribs #> $10::TEXT[] AS v7,
-        p.attribs #> $11::TEXT[] AS v8,
-        p.attribs #> $12::TEXT[] AS v9,
-        p.attribs #> $13::TEXT[] AS v10 OFFSET 0) v
+        p.attribs #>> $4::TEXT[] AS t1,
+        p.attribs #>> $5::TEXT[] AS t2,
+        p.attribs #>> $6::TEXT[] AS t3,
+        p.attribs #>> $7::TEXT[] AS t4,
+        p.attribs #>> $8::TEXT[] AS t5,
+        p.attribs #>> $9::TEXT[] AS t6,
+        p.attribs #>> $10::TEXT[] AS t7,
+        p.attribs #>> $11::TEXT[] AS t8,
+        p.attribs #>> $12::TEXT[] AS t9,
+        p.attribs #>> $13::TEXT[] AS t10 OFFSET 0) v
     CROSS JOIN LATERAL (SELECT
-        $4::TEXT[] IS NOT NULL AND (v.v1 IS NULL OR v.v1 = 'null'::JSONB OR v.v1 = '[]'::JSONB
-            OR (JSONB_TYPEOF(v.v1) = 'string' AND BTRIM(v.v1 #>> '{}', E' \t\r\n') = '')) AS e1,
-        $5::TEXT[] IS NOT NULL AND (v.v2 IS NULL OR v.v2 = 'null'::JSONB OR v.v2 = '[]'::JSONB
-            OR (JSONB_TYPEOF(v.v2) = 'string' AND BTRIM(v.v2 #>> '{}', E' \t\r\n') = '')) AS e2,
-        $6::TEXT[] IS NOT NULL AND (v.v3 IS NULL OR v.v3 = 'null'::JSONB OR v.v3 = '[]'::JSONB
-            OR (JSONB_TYPEOF(v.v3) = 'string' AND BTRIM(v.v3 #>> '{}', E' \t\r\n') = '')) AS e3,
-        $7::TEXT[] IS NOT NULL AND (v.v4 IS NULL OR v.v4 = 'null'::JSONB OR v.v4 = '[]'::JSONB
-            OR (JSONB_TYPEOF(v.v4) = 'string' AND BTRIM(v.v4 #>> '{}', E' \t\r\n') = '')) AS e4,
-        $8::TEXT[] IS NOT NULL AND (v.v5 IS NULL OR v.v5 = 'null'::JSONB OR v.v5 = '[]'::JSONB
-            OR (JSONB_TYPEOF(v.v5) = 'string' AND BTRIM(v.v5 #>> '{}', E' \t\r\n') = '')) AS e5,
-        $9::TEXT[] IS NOT NULL AND (v.v6 IS NULL OR v.v6 = 'null'::JSONB OR v.v6 = '[]'::JSONB
-            OR (JSONB_TYPEOF(v.v6) = 'string' AND BTRIM(v.v6 #>> '{}', E' \t\r\n') = '')) AS e6,
-        $10::TEXT[] IS NOT NULL AND (v.v7 IS NULL OR v.v7 = 'null'::JSONB OR v.v7 = '[]'::JSONB
-            OR (JSONB_TYPEOF(v.v7) = 'string' AND BTRIM(v.v7 #>> '{}', E' \t\r\n') = '')) AS e7,
-        $11::TEXT[] IS NOT NULL AND (v.v8 IS NULL OR v.v8 = 'null'::JSONB OR v.v8 = '[]'::JSONB
-            OR (JSONB_TYPEOF(v.v8) = 'string' AND BTRIM(v.v8 #>> '{}', E' \t\r\n') = '')) AS e8,
-        $12::TEXT[] IS NOT NULL AND (v.v9 IS NULL OR v.v9 = 'null'::JSONB OR v.v9 = '[]'::JSONB
-            OR (JSONB_TYPEOF(v.v9) = 'string' AND BTRIM(v.v9 #>> '{}', E' \t\r\n') = '')) AS e9,
-        $13::TEXT[] IS NOT NULL AND (v.v10 IS NULL OR v.v10 = 'null'::JSONB OR v.v10 = '[]'::JSONB
-            OR (JSONB_TYPEOF(v.v10) = 'string' AND BTRIM(v.v10 #>> '{}', E' \t\r\n') = '')) AS e10 OFFSET 0) x
+        $4::TEXT[] IS NOT NULL AND (v.t1 IS NULL OR BTRIM(v.t1, E' \t\r\n') = ''
+            OR (v.t1 = '[]' AND JSONB_TYPEOF(p.attribs #> $4::TEXT[]) = 'array')) AS e1,
+        $5::TEXT[] IS NOT NULL AND (v.t2 IS NULL OR BTRIM(v.t2, E' \t\r\n') = ''
+            OR (v.t2 = '[]' AND JSONB_TYPEOF(p.attribs #> $5::TEXT[]) = 'array')) AS e2,
+        $6::TEXT[] IS NOT NULL AND (v.t3 IS NULL OR BTRIM(v.t3, E' \t\r\n') = ''
+            OR (v.t3 = '[]' AND JSONB_TYPEOF(p.attribs #> $6::TEXT[]) = 'array')) AS e3,
+        $7::TEXT[] IS NOT NULL AND (v.t4 IS NULL OR BTRIM(v.t4, E' \t\r\n') = ''
+            OR (v.t4 = '[]' AND JSONB_TYPEOF(p.attribs #> $7::TEXT[]) = 'array')) AS e4,
+        $8::TEXT[] IS NOT NULL AND (v.t5 IS NULL OR BTRIM(v.t5, E' \t\r\n') = ''
+            OR (v.t5 = '[]' AND JSONB_TYPEOF(p.attribs #> $8::TEXT[]) = 'array')) AS e5,
+        $9::TEXT[] IS NOT NULL AND (v.t6 IS NULL OR BTRIM(v.t6, E' \t\r\n') = ''
+            OR (v.t6 = '[]' AND JSONB_TYPEOF(p.attribs #> $9::TEXT[]) = 'array')) AS e6,
+        $10::TEXT[] IS NOT NULL AND (v.t7 IS NULL OR BTRIM(v.t7, E' \t\r\n') = ''
+            OR (v.t7 = '[]' AND JSONB_TYPEOF(p.attribs #> $10::TEXT[]) = 'array')) AS e7,
+        $11::TEXT[] IS NOT NULL AND (v.t8 IS NULL OR BTRIM(v.t8, E' \t\r\n') = ''
+            OR (v.t8 = '[]' AND JSONB_TYPEOF(p.attribs #> $11::TEXT[]) = 'array')) AS e8,
+        $12::TEXT[] IS NOT NULL AND (v.t9 IS NULL OR BTRIM(v.t9, E' \t\r\n') = ''
+            OR (v.t9 = '[]' AND JSONB_TYPEOF(p.attribs #> $12::TEXT[]) = 'array')) AS e9,
+        $13::TEXT[] IS NOT NULL AND (v.t10 IS NULL OR BTRIM(v.t10, E' \t\r\n') = ''
+            OR (v.t10 = '[]' AND JSONB_TYPEOF(p.attribs #> $13::TEXT[]) = 'array')) AS e10 OFFSET 0) x
     WHERE p.id NOT IN (SELECT id FROM followup_held)
 )
 SELECT COUNT(*) AS total,
