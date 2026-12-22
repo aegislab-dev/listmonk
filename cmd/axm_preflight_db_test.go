@@ -1111,7 +1111,7 @@ func TestPreflightSpeed(t *testing.T) {
 	}
 	for i := 1; i <= runs; i++ {
 		start := time.Now()
-		use, err := e.core.SendQuotaUse(ctx, one, time.Now(), 10*time.Second)
+		use, err := e.core.SendQuotaUse(ctx, one, time.Now(), false, 10*time.Second)
 		elapsed := time.Since(start)
 		if err != nil || use.Used != n/2+n/10 {
 			t.Fatalf("quota: %+v: %v", use, err)

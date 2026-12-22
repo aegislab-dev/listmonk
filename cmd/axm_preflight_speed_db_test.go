@@ -73,6 +73,22 @@ func TestPreflightWindowSpeed(t *testing.T) {
 		t.Logf("window, %2d attributes read: median %s, runs %v", k, sorted[runs/2].Round(time.Millisecond), roundAll(times))
 	}
 
+	// The window of a scheduled campaign (the quota line counts the three scheduled beside it), one
+	// attribute read.
+	e.db.MustExec(`UPDATE campaigns SET send_at=NOW()+INTERVAL '2 hours' WHERE id=$1`, e.campID)
+	{
+		var times []time.Duration
+		for range runs {
+			start := time.Now()
+			pfRead(t, e, e.as(e.superAdmin), target, id)
+			times = append(times, time.Since(start))
+		}
+		sorted := append([]time.Duration{}, times...)
+		sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+		t.Logf("window, scheduled, 10 attributes read: median %s, runs %v", sorted[runs/2].Round(time.Millisecond), roundAll(times))
+	}
+	e.db.MustExec(`UPDATE campaigns SET send_at=NULL WHERE id=$1`, e.campID)
+
 	// The new parts by themselves. after only
 	ctx := context.Background()         // after only
 	for _, k := range []int{1, 5, 10} { // after only
@@ -93,7 +109,7 @@ func TestPreflightWindowSpeed(t *testing.T) {
 	var qt []time.Duration // after only
 	for range runs {       // after only
 		start := time.Now()                                                                         // after only
-		use, err := e.a.core.SendQuotaUse(ctx, e.campID, time.Now().Add(time.Hour), 10*time.Second) // after only
+		use, err := e.a.core.SendQuotaUse(ctx, e.campID, time.Now().Add(time.Hour), true, 10*time.Second) // after only
 		if err != nil || use.Scheduled != 3 {                                                       // after only
 			t.Fatalf("%+v %v", use, err) // after only
 		} // after only

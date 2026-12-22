@@ -225,11 +225,11 @@ func TestSendQuotaUse(t *testing.T) {
 	ledger(prior, 23*time.Hour, subs[5:7]...)
 	ledger(prior, 25*time.Hour, subs[7:]...)
 	now := time.Now()
-	use, err := e.a.core.SendQuotaUse(ctx, e.campID, now, 5*time.Second)
+	use, err := e.a.core.SendQuotaUse(ctx, e.campID, now, false, 5*time.Second)
 	if err != nil || use.Used != 7 || use.Running != 0 || use.Cairn != 0 || use.Scheduled != 0 {
 		t.Fatalf("%+v %v", use, err)
 	}
-	if use, _ = e.a.core.SendQuotaUse(ctx, e.campID, now.Add(2*time.Hour), 5*time.Second); use.Used != 5 {
+	if use, _ = e.a.core.SendQuotaUse(ctx, e.campID, now.Add(2*time.Hour), true, 5*time.Second); use.Used != 5 {
 		t.Fatalf("at a later moment: %+v", use)
 	}
 
@@ -254,16 +254,23 @@ func TestSendQuotaUse(t *testing.T) {
 	sched(30*time.Hour, "{}")
 	sched(6*time.Hour, "{"+models.CairnSendTag+"}")
 
-	use, err = e.a.core.SendQuotaUse(ctx, e.campID, now, 5*time.Second)
-	want := core.SendQuotaUse{At: now, Used: 10, Running: 1, RunningLeft: 60, Cairn: 1, CairnLeft: eligible - 3, Scheduled: 1, ScheduledPeople: eligible}
+	use, err = e.a.core.SendQuotaUse(ctx, e.campID, now, false, 5*time.Second)
+	want := core.SendQuotaUse{At: now, Used: 10, Running: 1, RunningLeft: 60, Cairn: 1, CairnLeft: eligible - 3, Scheduled: 1}
 	if err != nil || use != want {
-		t.Fatalf("%+v, want %+v: %v", use, want, err)
+		t.Fatalf("now: %+v, want %+v: %v", use, want, err)
 	}
-	if use, _ = e.a.core.SendQuotaUse(ctx, e.campID, now.Add(10*time.Hour), 5*time.Second); use.Scheduled != 2 || use.ScheduledPeople != 2*eligible {
+	// A scheduled send counts the people of the campaigns scheduled around it, not what the ones
+	// sending now have left.
+	use, err = e.a.core.SendQuotaUse(ctx, e.campID, now, true, 5*time.Second)
+	want = core.SendQuotaUse{At: now, Used: 10, Running: 1, RunningLeft: 60, Cairn: 1, Scheduled: 1, ScheduledPeople: eligible}
+	if err != nil || use != want {
+		t.Fatalf("scheduled: %+v, want %+v: %v", use, want, err)
+	}
+	if use, _ = e.a.core.SendQuotaUse(ctx, e.campID, now.Add(10*time.Hour), true, 5*time.Second); use.Scheduled != 2 || use.ScheduledPeople != 2*eligible {
 		t.Fatalf("at a later moment: %+v", use)
 	}
 	// A campaign does not count itself.
-	if use, _ = e.a.core.SendQuotaUse(ctx, running, now, 5*time.Second); use.Running != 0 {
+	if use, _ = e.a.core.SendQuotaUse(ctx, running, now, false, 5*time.Second); use.Running != 0 {
 		t.Fatalf("itself: %+v", use)
 	}
 

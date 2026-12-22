@@ -259,7 +259,7 @@ func (a *App) startQuota(ctx context.Context, campID int, sendAt *time.Time) *qu
 	}
 	go func() {
 		defer close(q.done)
-		q.use, q.err = a.core.SendQuotaUse(ctx, campID, q.at, preflightQuotaTimeout)
+		q.use, q.err = a.core.SendQuotaUse(ctx, campID, q.at, q.scheduled, preflightQuotaTimeout)
 	}()
 	return q
 }
