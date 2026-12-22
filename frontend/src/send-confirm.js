@@ -439,7 +439,6 @@ export const skipWhere = (r, t) => {
 // ⑤-2). at is when the last record was written (null: none), now the time to compare it with, in
 // the browser's zone.
 export const skipMeta = (sofar, at, now, t) => {
-  const pad = (n) => String(n).padStart(2, '0');
   const parts = [];
   if (sofar) parts.push(t('campaigns.sendSkips.sofar'));
   if (at) {
