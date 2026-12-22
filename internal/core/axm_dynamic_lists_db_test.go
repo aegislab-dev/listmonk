@@ -1009,3 +1009,34 @@ func TestDynamicDBPreservesPublic(t *testing.T) {
 		t.Fatalf("public relation changed: %d -> %d (%v)", before, after, err)
 	}
 }
+
+// axm.30: ne·in·not_in. 값이 없거나 스칼라가 아니면 「같지 않음」「어느 것도 아님」에 든다.
+func TestDynamicDBNeInOperators(t *testing.T) {
+	db, _, _ := dynamicTestDB(t)
+	cases := []struct {
+		attrs, cond string
+		want        bool
+	}{
+		{`{"c":"KR"}`, `{"key":"c","op":"ne","value":"US"}`, true},
+		{`{"c":"US"}`, `{"key":"c","op":"ne","value":"US"}`, false},
+		{`{}`, `{"key":"c","op":"ne","value":"US"}`, true},
+		{`{"c":"KR"}`, `{"key":"c","op":"in","values":["KR","JP"]}`, true},
+		{`{"c":"US"}`, `{"key":"c","op":"in","values":["KR","JP"]}`, false},
+		{`{}`, `{"key":"c","op":"in","values":["KR"]}`, false},
+		{`{"c":12}`, `{"key":"c","op":"in","values":["12"]}`, true},
+		{`{"c":"US"}`, `{"key":"c","op":"not_in","values":["KR","JP"]}`, true},
+		{`{"c":"KR"}`, `{"key":"c","op":"not_in","values":["KR","JP"]}`, false},
+		{`{"c":["KR"]}`, `{"key":"c","op":"not_in","values":["KR"]}`, true},
+		{`{"c":"KR"}`, `{"key":"c","op":"in","values":"KR"}`, false},
+	}
+	for i, tc := range cases {
+		var got bool
+		f := `{"version":1,"match":"all","conditions":[` + tc.cond + `]}`
+		if err := db.Get(&got, `SELECT axm_filter_match($1::jsonb,$2::jsonb)`, tc.attrs, f); err != nil {
+			t.Fatal(i, err)
+		}
+		if got != tc.want {
+			t.Errorf("%d %s %s: got %v", i, tc.attrs, tc.cond, got)
+		}
+	}
+}
