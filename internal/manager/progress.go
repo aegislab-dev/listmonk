@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -58,6 +59,11 @@ type progress struct {
 	settled int
 
 	checkpoint int
+
+	// AXM (LST-127): why each failure that is still in ids failed, and the failures the
+	// checkpoint passed over, in ascending order, until they are taken.
+	failWhy map[int]SkipReason
+	passed  []skipEntry
 }
 
 // A nil *progress (a pipe that a test assembled by hand) tracks nothing.
@@ -80,6 +86,11 @@ func (g *progress) queued(subID int) {
 // done notes that the messenger accepted (sent) or rejected the message of a subscriber
 // and moves the checkpoint as far as it can go.
 func (g *progress) done(subID int, sent bool) {
+	g.doneWith(subID, sent, SkipReason{Kind: SkipSend})
+}
+
+// doneWith is done with the reason of a rejection (AXM, LST-127).
+func (g *progress) doneWith(subID int, sent bool, why SkipReason) {
 	if g == nil {
 		return
 	}
@@ -94,6 +105,10 @@ func (g *progress) done(subID int, sent bool) {
 		g.state[i] = msgSent
 	} else {
 		g.state[i] = msgFailed
+		if g.failWhy == nil {
+			g.failWhy = map[int]SkipReason{}
+		}
+		g.failWhy[subID] = why
 	}
 
 	// Walk over what is settled. The checkpoint goes to the last sent one.
@@ -104,6 +119,14 @@ func (g *progress) done(subID int, sent bool) {
 			upto = g.settled + 1
 		}
 		g.settled++
+	}
+
+	// AXM (LST-127): the failures the checkpoint passed over are not sent again.
+	for j := 0; j < upto; j++ {
+		if g.state[j] == msgFailed {
+			g.passed = append(g.passed, skipEntry{id: g.ids[j], reason: g.failWhy[g.ids[j]]})
+			delete(g.failWhy, g.ids[j])
+		}
 	}
 
 	// Forget what is at or below the checkpoint.
@@ -121,4 +144,33 @@ func (g *progress) get() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.checkpoint
+}
+
+// takeFailed takes the failures the checkpoint passed over at or below upto (AXM, LST-127), or,
+// with all, every failure, also those still above the checkpoint (the campaign is finished and
+// does not read them again).
+func (g *progress) takeFailed(upto int, all bool) []skipEntry {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := len(g.passed)
+	if !all {
+		n = 0
+		for n < len(g.passed) && g.passed[n].id <= upto {
+			n++
+		}
+	}
+	out := slices.Clone(g.passed[:n])
+	g.passed = g.passed[n:]
+	if all {
+		for i, id := range g.ids {
+			if why, ok := g.failWhy[id]; ok && g.state[i] == msgFailed {
+				out = append(out, skipEntry{id: id, reason: why})
+				delete(g.failWhy, id)
+			}
+		}
+	}
+	return out
 }

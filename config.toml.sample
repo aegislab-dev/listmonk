@@ -12,6 +12,14 @@ address = "localhost:9000"
 # environment variable LISTMONK_app__axm_max_message_bytes.
 # axm_max_message_bytes = 38000000
 
+# The account's sending quota (SES: mails per moving 24 hours, each recipient
+# counted). The pre-send window compares it with the campaign mails sent in the
+# last 24 hours and the mails of the send. Not set: the window shows the usage
+# without a limit. Set it a little below the real quota: test, transactional and
+# system mails are not counted. Read when the app starts. Also settable with the
+# environment variable LISTMONK_app__axm_daily_send_quota.
+# axm_daily_send_quota = 50000
+
 # Database.
 [db]
 host = "localhost"

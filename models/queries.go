@@ -61,6 +61,10 @@ type Queries struct {
 	AxmScheduledByTemplate      *sqlx.Stmt `query:"axm-scheduled-by-template"`
 	AxmScheduledSenders         *sqlx.Stmt `query:"axm-scheduled-senders"`
 	AxmPreflightSample          *sqlx.Stmt `query:"axm-preflight-sample"`
+	AxmPreflightEmptyAttribs    *sqlx.Stmt `query:"axm-preflight-empty-attribs"`
+	AxmSendQuotaUsage           *sqlx.Stmt `query:"axm-send-quota-usage"`
+	AxmSendQuotaOthers          *sqlx.Stmt `query:"axm-send-quota-others"`
+	AxmSendQuotaLeft            *sqlx.Stmt `query:"axm-send-quota-left"`
 	AxmCampaignForSendCheck     *sqlx.Stmt `query:"axm-campaign-for-send-check"`
 	AxmLastSizeBlock            *sqlx.Stmt `query:"axm-last-size-block"`
 
@@ -162,6 +166,8 @@ type Queries struct {
 	AxmNextCampaignCandidates      *sqlx.Stmt `query:"axm-next-campaign-candidates"`
 	AxmSizeBlock                   *sqlx.Stmt `query:"axm-size-block"`
 	AxmSizeBlockStatus             *sqlx.Stmt `query:"axm-size-block-status"`
+	AxmRecordSendSkips             *sqlx.Stmt `query:"axm-record-send-skips"`
+	AxmSendSkips                   *sqlx.Stmt `query:"axm-send-skips"`
 
 	AxmInsertAudit *sqlx.Stmt `query:"axm-insert-audit"`
 	AxmAuditUsers  *sqlx.Stmt `query:"axm-audit-users"`

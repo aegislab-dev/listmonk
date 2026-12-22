@@ -653,6 +653,22 @@
   },
   {
    "paths": [
+    "frontend/src/components/CampaignSendSkips.vue",
+    "internal/manager/axm_attrib_reads*.go",
+    "internal/manager/axm_send_skips*.go",
+    "internal/core/axm_send_quota*.go",
+    "internal/core/axm_send_skips*.go",
+    "models/axm_send_skips.go",
+    "queries/axm_send_skips.sql",
+    "cmd/axm_send_skips*.go",
+    "internal/manager/progress.go"
+   ],
+   "specs": [
+    "campaign-send-confirm.cy.js"
+   ]
+  },
+  {
+   "paths": [
     "cmd/axm_list_usage*.go",
     "internal/core/axm_list_usage*.go",
     "queries/axm_list_usage.sql",

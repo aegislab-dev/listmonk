@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  checkLines, mbText, offsetLabel, richParts, scheduleDisplay, sendConfirmModel, sendProgress, sizeMB, sizeSection, timeUntil, untilKey,
+  checkLines, fingerprint, skipMeta, skipNotice, mbText, offsetLabel, richParts, scheduleDisplay, sendConfirmModel, sendProgress, sizeMB, sizeSection, timeUntil, untilKey,
 } from '../src/send-confirm.js';
 
 const NOW = new Date('2026-11-19T12:00:00Z');
@@ -512,4 +512,124 @@ test('size: MB with one decimal, as the server writes it; over never reads as eq
   ];
   cases.forEach(([s, l, ws, wl]) => assert.deepEqual(sizeMB(s, l), { size: ws, limit: wl }, `${s} ${l}`));
   assert.equal(mbText(26826964), '26.8MB');
+});
+
+// LST-127: the new lines write their numbers with separators, the attributes by name, and the
+// quota lines are compared only by whether they fit.
+const KO = JSON.parse(fs.readFileSync(new URL('../../i18n/ko.json', import.meta.url)));
+const koT = (key, params = {}) => (KO[key] || key).replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m));
+const koTr = { t: koT, te: (key) => key in KO };
+const lineOf = (checks, opts = {}) => checkLines({ ...pf({ checks }), ...opts }, koTr)
+  .filter((l) => l.name !== 'tracking');
+
+test('LST-127 empty attributes: counted names with labels, five at most, then "more"', () => {
+  const [l] = lineOf([{
+    key: 'attribs.missing',
+    level: 'warn',
+    params: {
+      n: 1340,
+      more: 0,
+      items: [{ key: 'company', n: 1204 }, { key: 'follower', n: 136 }, { key: 'nick', n: 0 }],
+    },
+  }]);
+  assert.equal(l.key, 'campaigns.sendConfirm.check.attribs.missing.warn');
+  assert.equal(l.params.n, '1,340');
+  assert.equal(l.params.keys, '`company`(회사) 1,204명 · `follower`(팔로워 수) 136명');
+  const items = Array.from({ length: 7 }, (_, i) => ({ key: `k${i}`, n: 1 }));
+  const [m] = lineOf([{ key: 'attribs.missing', level: 'warn', params: { n: 7, more: 3, items } }]);
+  assert.equal(m.params.keys, '`k0` 1명 · `k1` 1명 · `k2` 1명 · `k3` 1명 · `k4` 1명 · 외 5개');
+  const [ok] = lineOf([{ key: 'attribs.missing', level: 'ok', params: { items: [{ key: 'company', guarded: true }, { key: 'a.b', n: 0 }] } }]);
+  assert.equal(ok.params.keys, '`company`(회사) — 기본값 있음 · `a.b`');
+});
+
+test('LST-127 no value, render skip, skips and window lines', () => {
+  const by = (ls) => Object.fromEntries(ls.map((l) => [l.name, l]));
+  const {
+    'subject.novalue': a, 'render.skip': b, 'skips.recorded': c, 'window.limit': d, 'quota.over': e,
+  } = by(lineOf([
+    { key: 'subject.novalue', level: 'warn', params: { key: '', sample: '<no value> 님' } },
+    { key: 'render.skip', level: 'warn', params: { where: '본문 1행', func: 'gt', key: 'follower', k: 10, n: 1 } },
+    { key: 'skips.recorded', level: 'info', params: { n: 1212, render: 1000, send: 212, minimum: true } },
+    { key: 'window.limit', level: 'info', params: { n: 20000, seconds: 5400 } },
+    { key: 'quota.over', level: 'warn', params: { used: 86410, mails: 18240, total: 104650, limit: 100000, over: 4650, max: 0 } },
+  ], { mode: 'resume' }));
+  assert.equal(a.key, 'campaigns.sendConfirm.check.subject.novalueAny.warn');
+  assert.equal(b.key, 'campaigns.sendConfirm.check.render.skip.warn');
+  assert.equal(koT(b.key, b.params).includes('표본 10명 중 1명'), true);
+  assert.equal(e.key, 'campaigns.sendConfirm.check.quota.overNoPause.warn');
+  assert.equal(e.params.total, '104,650');
+  assert.equal(c.key, 'campaigns.sendConfirm.check.skips.recordedMinimum.info');
+  assert.equal(c.params.parts, '본문 오류 1,000명, 메일 서버 거절 212명');
+  assert.equal(d.params.duration, '1시간 30분');
+  assert.equal(d.params.n, '20,000');
+});
+
+test('LST-127 every quota line writes its numbers with separators', () => {
+  const lines = lineOf([
+    { key: 'quota.ok', level: 'ok', params: { used: 41206, mails: 2310, others: 6120, total: 49636, limit: 100000 } },
+    { key: 'quota.overWithOthers', level: 'warn', params: { used: 61000, mails: 18240, k: 2, cairn: 1, others: 24000, total: 103240, limit: 100000, over: 3240 } },
+    { key: 'quota.scheduled', level: 'warn', params: { used: 78586, mails: 18240, k: 2, scheduled: 36480, total: 133306, limit: 100000, over: 33306, left: 0 } },
+    { key: 'quota.unknown', level: 'info', params: { used: 2005, mails: 2310, total: 4315 } },
+    { key: 'quota.over', level: 'warn', params: { used: 87846, mails: 18240, total: 106086, limit: 100000, over: 6086, max: 1000 } },
+  ], {});
+  assert.equal(lines.length, 5);
+  for (const l of lines) {
+    const text = koT(l.key, l.params);
+    assert.equal(/\d{4,}/.test(text), false, `${l.name}: ${text}`);
+  }
+  const by = Object.fromEntries(lines.map((l) => [l.name, l]));
+  assert.equal(koT(by['quota.ok'].key, by['quota.ok'].params).includes('41,206통 + 이번 2,310통'), true);
+  assert.equal(by['quota.scheduled'].params.total, '133,306');
+  assert.equal(by['quota.unknown'].params.total, '4,315');
+});
+
+test('LST-127 the quota lines count as one when only the numbers moved', () => {
+  const read = (used, level = 'ok') => pf({
+    checks: [{ key: 'quota.ok', level, params: { used, mails: 10, others: 0, total: used + 10, limit: 100 } },
+      { key: 'window.limit', level: 'info', params: { n: used, seconds: 60 } }],
+  });
+  assert.equal(fingerprint(read(1)), fingerprint(read(50)));
+  assert.notEqual(fingerprint(read(1)), fingerprint(read(1, 'warn')));
+  const attr = (n) => pf({ checks: [{ key: 'attribs.missing', level: 'warn', params: { n, items: [] } }] });
+  assert.notEqual(fingerprint(attr(1)), fingerprint(attr(2)));
+});
+
+test('LST-127 the line under the notice title: so far, and the last record today as 오늘 HH:mm', () => {
+  const now = new Date(2026, 11, 22, 19, 30);
+  assert.equal(skipMeta(true, new Date(2026, 11, 22, 13, 20), now, koT), '· 지금까지 확정된 수 · 마지막 기록 오늘 13:20');
+  assert.equal(skipMeta(false, new Date(2026, 11, 21, 9, 5), now, koT), '· 마지막 기록 12-21 09:05');
+  assert.equal(skipMeta(false, new Date(2025, 0, 2, 9, 5), now, koT), '· 마지막 기록 2025-01-02 09:05');
+  assert.equal(skipMeta(true, null, now, koT), '· 지금까지 확정된 수');
+  assert.equal(skipMeta(false, null, now, koT), '');
+});
+
+test('LST-127 the campaign page notice', () => {
+  const s = {
+    total: 340,
+    render: 136,
+    send: 204,
+    minimum: false,
+    lastAt: '2026-12-18T07:42:00Z',
+    reasons: [
+      { kind: 'render', part: 'body', line: 1, func: 'gt', n: 136 },
+      { kind: 'send', code: 454, text: 'Daily message quota exceeded', n: 200 },
+      { kind: 'send', other: true, n: 4 },
+    ],
+  };
+  const n = skipNotice(s, 'finished', koT);
+  assert.equal(n.title, '발송 중 빠진 사람 340명');
+  assert.equal(n.sofar, false);
+  assert.deepEqual(n.rows, [
+    { label: '본문 오류 136명', text: '`gt` 호출 오류 (본문 1행)' },
+    { label: '메일 서버 거절 200명', text: '454 Daily message quota exceeded' },
+    { label: '그 밖의 메일 서버 거절 4명', text: '' },
+  ]);
+  const p = skipNotice({ ...s, minimum: true }, 'paused', koT);
+  assert.equal(p.title, '발송 중 빠진 사람 340명 이상');
+  assert.equal(p.sofar, true);
+  assert.equal(p.help, KO['campaigns.sendSkips.helpRunning'] + ' ' + KO['campaigns.sendSkips.helpMinimum']);
+  assert.equal(skipNotice({ total: 0 }, 'finished', koT), null);
+  assert.equal(skipNotice(null, 'finished', koT), null);
+  const h = skipNotice({ total: 1, reasons: [{ kind: 'render', part: 'header', header: 'X-Tag', n: 1 }] }, 'finished', koT);
+  assert.equal(h.rows[0].text, 'X-Tag 헤더 오류');
 });
