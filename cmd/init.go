@@ -82,6 +82,10 @@ type UrlConfig struct {
 
 // Config contains static, constant config values required by arbitrary handlers and functions.
 type Config struct {
+	// AXM (LST-127): the account's sending quota per moving 24 hours, [app] axm_daily_send_quota
+	// (LISTMONK_app__axm_daily_send_quota). 0: not set (the window shows the usage only).
+	AxmDailySendQuota int `koanf:"-"`
+
 	SenderDomains                 []string
 	TestDomains                   []string
 	DefaultFrom                   string
@@ -517,6 +521,7 @@ func initConstConfig(ko *koanf.Koanf) *Config {
 	}
 
 	c.SenderDomains = ko.Strings("axm.sender_domains")
+	c.AxmDailySendQuota = dailySendQuota(ko.String("app.axm_daily_send_quota"))
 	c.TestDomains = ko.Strings("axm.test_domains")
 	c.DefaultFrom = ko.String("axm.default_from")
 	c.DefaultReplyTo = ko.String("axm.default_reply_to")

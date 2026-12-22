@@ -86,6 +86,8 @@
         @unscheduled="onUnscheduled" @gone="onSendRefresh" @kept="onSendRefresh" @refused="onSendRefresh" />
     </b-modal>
 
+    <campaign-send-skips v-if="isEditing" :skips="data.sendSkips || null" :status="data.status" />
+
     <b-tabs type="is-boxed" :animated="false" v-model="activeTab" @input="onTab">
       <b-tab-item :label="$tc('globals.terms.campaign')" label-position="on-border" value="campaign"
         icon="rocket-launch-outline">
@@ -428,6 +430,7 @@ import SenderAddressInput from '../components/SenderAddressInput.vue';
 import TrackingCheck from '../components/TrackingCheck.vue';
 import MessageSizeNotice from '../components/MessageSizeNotice.vue';
 import CampaignSendConfirm from '../components/CampaignSendConfirm.vue';
+import CampaignSendSkips from '../components/CampaignSendSkips.vue';
 import { isSenderDomain } from '../senders';
 import { sendConfirmModel } from '../send-confirm';
 import { defaultRecentRule, recentRulePayload } from '../recent-send-exclude';
@@ -458,6 +461,7 @@ export default Vue.extend({
     TimezonePicker,
     TrackingCheck,
     CampaignSendConfirm,
+    CampaignSendSkips,
     MessageSizeNotice,
   },
 

@@ -205,6 +205,10 @@ type Config struct {
 	// (attachments base64 encoded, headers included). A value below 1 is DefaultMaxMessageBytes.
 	MaxMessageBytes int64
 
+	// SkipRecordEvery is how often at most a running campaign records the people it skipped
+	// (AXM, LST-127). A value below 1 is 5 minutes; tests set it shorter.
+	SkipRecordEvery time.Duration
+
 	// Pre-rendered business footer. Empty bodies disable insertion.
 	BusinessFooterHTML   []byte
 	BusinessFooterText   []byte
@@ -499,6 +503,14 @@ func (m *Manager) StopCampaign(id int) {
 	m.pipesMut.RUnlock()
 }
 
+// SendLimits is what the sender does when sending fails or goes fast (AXM, LST-127): the number of
+// errors that pauses a campaign (0: never), and the send limit of the sliding window (on, how many
+// mails per how long).
+func (m *Manager) SendLimits() (maxErrors int, window bool, rate int, every time.Duration) {
+	on := m.cfg.SlidingWindow && m.cfg.SlidingWindowRate > 0 && m.cfg.SlidingWindowDuration.Seconds() > 1
+	return m.cfg.MaxSendErrors, on, m.cfg.SlidingWindowRate, m.cfg.SlidingWindowDuration
+}
+
 // Close closes and exits the campaign manager.
 //
 // AXM (LST-20): it first stops the running campaigns the way a pause does, waits for
@@ -528,7 +540,8 @@ func (m *Manager) Close() {
 	}
 
 	for _, p := range pipes {
-		p.saveProgress()
+		// AXM (LST-127): and the end of the run's record of the people it skipped.
+		p.save(skipWriteFinal)
 	}
 	if len(pipes) > 0 {
 		m.log.Printf("stopped %d running campaigns for closing. they continue on the next start", len(pipes))
@@ -728,7 +741,12 @@ func (m *Manager) worker() {
 				// saves both. Upstream kept the highest subscriber ID that was
 				// sent, with a load and a store that two workers could interleave,
 				// and counted the message after marking it as done.
-				msg.pipe.prog.done(msg.Subscriber.ID, err == nil)
+				// AXM (LST-127): with why it was refused, for the record of who was skipped.
+				if err == nil {
+					msg.pipe.prog.done(msg.Subscriber.ID, true)
+				} else {
+					msg.pipe.prog.doneWith(msg.Subscriber.ID, false, sendReason(err))
+				}
 				if err == nil {
 					msg.pipe.sent.Add(1)
 					msg.pipe.rate.Incr(1)

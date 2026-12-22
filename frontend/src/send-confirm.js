@@ -78,9 +78,100 @@ export const richParts = (text) => text.split(/(\*\*.+?\*\*|`.+?`)/).filter((t) 
   return { text: t };
 });
 
-const checkLine = (c, pf) => {
+// A count as the new lines show it, with thousands separators (approved design S1: "18,240").
+// The older lines keep their plain numbers.
+export const countText = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : n);
+
+// A length of time in seconds as hours, minutes and seconds ("1시간", "1분 30초").
+export const durationText = (seconds, t) => {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  const parts = [];
+  if (s >= 3600) parts.push(t(`${K}.duration.h`, { n: Math.floor(s / 3600) }));
+  if (s % 3600 >= 60) parts.push(t(`${K}.duration.m`, { n: Math.floor((s % 3600) / 60) }));
+  if (s % 60 || !parts.length) parts.push(t(`${K}.duration.s`, { n: s % 60 }));
+  return parts.join(' ');
+};
+
+// At most this many attribute names are written in a line; the rest are "N more".
+export const ATTRIB_NAMES_SHOWN = 5;
+
+// The attributes a campaign reads, as one line part (LST-127): "`company`(회사) 1,204명 ·
+// `follower`(팔로워 수) 136명". A standard attribute carries its label. counts: write the number
+// of people with nothing in it (only those with some); guarded ones say they have a default.
+export const attribNames = (items, more, { counts, t, te }) => {
+  const shown = (items || []).filter((it) => !counts || it.guarded || it.n > 0);
+  const name = (it) => {
+    const label = `subscribers.standard.${it.key}`;
+    return te(label) ? t(`${K}.attrib.label`, { key: it.key, label: t(label) }) : `\`${it.key}\``;
+  };
+  const parts = shown.slice(0, ATTRIB_NAMES_SHOWN).map((it) => {
+    if (it.guarded) return t(`${K}.attrib.guarded`, { name: name(it) });
+    if (counts) return t(`${K}.attrib.count`, { name: name(it), n: countText(it.n) });
+    return name(it);
+  });
+  const rest = Math.max(0, shown.length - ATTRIB_NAMES_SHOWN) + (more || 0);
+  if (rest > 0) parts.push(t(`${K}.attrib.more`, { n: countText(rest) }));
+  return parts.join(' · ');
+};
+
+// The params of the new lines (LST-127) are written out here: the numbers with separators, the
+// attribute names, the parts of the skips. key is the key to show.
+const newLine = (c, p, key, tr) => {
+  const NUMS = ['n', 'k', 'used', 'mails', 'others', 'total', 'limit', 'over', 'left', 'scheduled', 'cairn', 'max'];
+  const q = { ...p };
+  NUMS.forEach((f) => { if (f in q) q[f] = countText(q[f]); });
+  let k = key;
+  switch (c.key) {
+    case 'attribs.missing':
+    case 'attribs.uncounted':
+      q.keys = attribNames(p.items, p.more, { ...tr, counts: c.level === 'warn' });
+      delete q.items;
+      break;
+    case 'subject.novalue':
+    case 'header.novalue':
+      if (!p.key) k = `${K}.check.${c.key}Any.${c.level}`;
+      break;
+    case 'render.skip':
+      break;
+    case 'skips.recorded': {
+      const parts = [];
+      if (p.render > 0) parts.push(tr.t('campaigns.sendSkips.render', { n: countText(p.render) }));
+      if (p.send > 0) parts.push(tr.t('campaigns.sendSkips.send', { n: countText(p.send) }));
+      q.parts = parts.join(', ');
+      if (p.minimum) k = `${K}.check.skips.recordedMinimum.${c.level}`;
+      break;
+    }
+    case 'quota.over':
+      if (!(p.max > 0)) k = `${K}.check.quota.overNoPause.${c.level}`;
+      break;
+    case 'window.limit':
+      q.duration = durationText(p.seconds, tr.t);
+      break;
+    default:
+      return null;
+  }
+  return { key: k, params: q };
+};
+
+const NEW_LINES = ['attribs.', 'subject.novalue', 'header.novalue', 'render.', 'skips.recorded', 'quota.', 'window.limit'];
+
+// Without a translator (the node tests of the older lines) a text is its key and params.
+const plainTr = {
+  t: (key, params) => (params ? `${key}${JSON.stringify(params)}` : key),
+  te: () => false,
+};
+
+const checkLine = (c, pf, tr = plainTr) => {
   const p = { ...(c.params || {}) };
   let key = `${K}.check.${c.key}.${c.level}`;
+  if (NEW_LINES.some((pre) => c.key.startsWith(pre))) {
+    const l = newLine(c, p, key, tr);
+    if (l) {
+      return {
+        key: l.key, params: l.params, level: c.level, name: c.key,
+      };
+    }
+  }
   if (c.key === 'recipients.zero' && c.level === 'warn') {
     key = `${K}.check.recipients.zero.${pf.mode === 'resume' ? 'resume' : 'optin'}`;
   }
@@ -109,8 +200,9 @@ const checkLine = (c, pf) => {
 
 // The lines under "checks before sending", the blocking ones first, then the warnings and
 // the passed ones; within a level the order of the server and then of the tracking check.
-export const checkLines = (pf) => {
-  const lines = (pf.checks || []).map((c) => checkLine(c, pf));
+// tr: {t, te} of vue-i18n, to write the names and parts inside the new lines (LST-127).
+export const checkLines = (pf, tr = plainTr) => {
+  const lines = (pf.checks || []).map((c) => checkLine(c, pf, tr));
 
   // Tracking (LST-44): its own report decides, with its own texts. A line that says it is
   // tracked only appears for what is tracked: a plain text mail records no views, a link
@@ -189,7 +281,9 @@ export const sendProgress = (pf) => ({
 });
 
 // The whole window for an answer: title, button, whether it can be confirmed, the lines.
-export const sendConfirmModel = (pf, { tz, lang = 'ko', now = new Date() } = {}) => {
+export const sendConfirmModel = (pf, {
+  tz, lang = 'ko', now = new Date(), tr = plainTr,
+} = {}) => {
   const resume = pf.mode === 'resume';
   const schedule = pf.mode === 'schedule';
   // LST-67: a campaign that is already scheduled, read again after it was saved. Nothing is asked
@@ -203,7 +297,7 @@ export const sendConfirmModel = (pf, { tz, lang = 'ko', now = new Date() } = {})
   // preflight still reports people excluded by the locked recent-send rule.
   const recent = pf.recent && pf.recent.excluded > 0
     && (pf.recent.enabled || pf.recent.heldInAudience > 0) ? pf.recent : null;
-  const all = checkLines(pf);
+  const all = checkLines(pf, tr);
   const blocked = all.some((c) => c.level === 'block');
   // LST-123: the Cairn sender sends this campaign. Nothing is started here: that is the only line
   // (no count, no tracking), with its own title.
@@ -294,5 +388,77 @@ export const sendConfirmModel = (pf, { tz, lang = 'ko', now = new Date() } = {})
     // LST-126: the last time the sender stopped the campaign for its size (the past), and the size
     // now; the window shows both when there is a past block, apart from each other.
     size: sizeSection(pf),
+  };
+};
+
+// What a reading of the checks shows, to tell whether a new reading differs from the one on
+// screen. Not the times of the reading itself, nor the passed send time that the window adds
+// on its own a few seconds early.
+// A part of the envelope that varies between mails (a subject with the campaign's change time,
+// Date) is rendered anew at each reading: its value is not compared, only that it varies (LST-48
+// review: such a subject never sent). Only those parts, Cc and Bcc apart: a fixed Bcc beside a
+// varying subject or Cc is still compared (LST-48 review: a changed SMTP Bcc went out unseen).
+export const fingerprint = (pf) => {
+  const v = new Set(pf.varies || []);
+  const keep = (part, value) => (v.has(part) ? null : value);
+  const progress = pf.mode === 'resume' ? [pf.sent, pf.sentIsMinimum, pf.toSend] : null;
+  return JSON.stringify([
+    pf.mode, pf.sendAt, pf.sendTz, pf.subjectNote, [...v].sort(), pf.senderPerSubscriber,
+    keep('subject', pf.subject), keep('from', pf.fromEmail), keep('reply_to', pf.replyTo),
+    // Each header's own list: the merged list drops an address of the Bcc that the Cc also has.
+    keep('cc', (pf.copyLists || {}).cc), keep('bcc', (pf.copyLists || {}).bcc),
+    pf.recipients, pf.remaining, pf.willSend, pf.recent, progress,
+    (pf.lists || []).map((l) => [l.id, l.name, l.count, l.deleted]),
+    (pf.checks || []).filter((c) => c.key !== 'schedule.past')
+      .map((c) => {
+        // The addresses are compared above, kind by kind; the line itself by its count.
+        if (c.key === 'mail.copies') return [c.key, c.level, v.has('cc') || v.has('bcc') ? null : c.params];
+        if (c.key === 'from.placeholder') return [c.key, c.level, keep('from', c.params)];
+        // LST-127: the quota moves with every mail anyone sends; only whether it fits is compared.
+        if (c.key.startsWith('quota.') || c.key === 'window.limit') return [c.key, c.level];
+        return [c.key, c.level, c.params];
+      }),
+    pf.tracking ? [pf.tracking.state, pf.tracking.view, pf.tracking.links && pf.tracking.links.untracked] : null,
+    pf.trackingError || '',
+    // LST-126: whether the mail is over the limit now (the size itself is in the check's line).
+    pf.currentSize ? !!pf.currentSize.exceeded : null, !!pf.sizeError,
+  ]);
+};
+
+// Where in the mail a render error is, as a text: "본문 1행", "Subject 헤더" (LST-127).
+export const skipWhere = (r, t) => {
+  const part = r.part === 'header'
+    ? t(`${K}.part.header`, { name: r.header || '' })
+    : t(`${K}.part.${r.part || 'body'}`);
+  return r.line > 0 ? t(`${K}.where`, { part, line: r.line }) : part;
+};
+
+// The people a campaign's send passed over (GET /api/campaigns/:id send_skips) as the campaign
+// page writes them: the head, whether it is a running count, the rows ({label, text}) and the
+// help lines. null when there is nothing to say.
+export const skipNotice = (s, status, t) => {
+  if (!s || !(s.total > 0)) return null;
+  const sofar = status === 'paused' || status === 'running';
+  const rows = (s.reasons || []).filter((r) => r.n > 0).map((r) => {
+    const n = countText(r.n);
+    if (r.kind === 'render') {
+      if (r.other) return { label: t('campaigns.sendSkips.otherRender', { n }), text: '' };
+      const where = skipWhere(r, t);
+      return {
+        label: t('campaigns.sendSkips.render', { n }),
+        text: r.func ? t('campaigns.sendSkips.call', { func: r.func, where }) : t('campaigns.sendSkips.at', { where }),
+      };
+    }
+    if (r.other) return { label: t('campaigns.sendSkips.otherSend', { n }), text: '' };
+    return { label: t('campaigns.sendSkips.send', { n }), text: [r.code || '', r.text || ''].join(' ').trim() };
+  });
+  const help = [t('campaigns.sendSkips.help')];
+  if (sofar) help[0] = t('campaigns.sendSkips.helpRunning');
+  if (s.minimum) help.push(t('campaigns.sendSkips.helpMinimum'));
+  return {
+    title: t(`campaigns.sendSkips.${s.minimum ? 'titleMinimum' : 'title'}`, { n: countText(s.total) }),
+    sofar,
+    rows,
+    help: help.join(' '),
   };
 };

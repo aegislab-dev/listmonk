@@ -1471,3 +1471,117 @@ describe('The size of the mail with its files', () => {
     cy.get('[data-cy=send-cancel]').click();
   });
 });
+
+// LST-127: the attributes the mail reads, a mail that cannot be made, the quota line, and the
+// people the send skipped, on the campaign page after a real send.
+describe('Pre-send checks of attributes, skipped people and the quota', () => {
+  const s127 = Date.now();
+  let attrList;
+  let attrCamp;
+  const attrPerson = (n, attribs) => cy.request('POST', '/api/subscribers', {
+    email: `attr-${n}-${s127}@example.invalid.example.net`, name: `Attr ${n}`, status: 'enabled', lists: [attrList], attribs, preconfirm_subscriptions: true,
+  });
+
+  before(() => {
+    cy.loginAndVisit('/admin/campaigns');
+    cy.request('POST', '/api/lists', {
+      name: `Attr ${s127}`, type: 'private', optin: 'single', no_team: true,
+    }).then(({ body }) => { attrList = body.data.id; });
+    cy.then(() => {
+      // One with both, one with neither, one with an empty company.
+      attrPerson('a', { company: 'Acme', follower: 1500 });
+      attrPerson('b', {});
+      attrPerson('c', { company: '', follower: 20 });
+      cy.request('POST', '/api/campaigns', {
+        name: `Attr ${s127}`,
+        subject: '{{ .Subscriber.Attribs.company }} news',
+        type: 'regular',
+        messenger: 'email',
+        content_type: 'html',
+        lists: [attrList],
+        body: '<p>{{ if gt .Subscriber.Attribs.follower 1000.0 }}VIP{{ end }} <a href="{{ UnsubscribeURL }}">leave</a></p>',
+      }).then(({ body }) => { attrCamp = body.data.id; });
+      cy.request('POST', '/api/campaigns', {
+        name: `Attr plain ${s127}`, subject: 'Plain', type: 'regular', messenger: 'email', content_type: 'html',
+        lists: [attrList], body: '<p>Hi <a href="{{ UnsubscribeURL }}">leave</a></p>',
+      });
+    });
+  });
+
+  it('warns about empty attributes, <no value> and a mail that cannot be made, without blocking', () => {
+    cy.visit(`/admin/campaigns/${attrCamp}`);
+    cy.get('[data-cy=btn-start]').click();
+    ready();
+    cy.get('[data-cy=send-check-attribs\\.missing]').should('have.attr', 'data-level', 'warn')
+      .and('contain', 'Recipients with nothing in attributes the campaign reads: 2.')
+      .and('contain', 'company(Company) 2')
+      .and('contain', 'follower(Followers) 1');
+    cy.get('[data-cy=send-check-subject\\.novalue]').should('have.attr', 'data-level', 'warn')
+      .and('contain', '<no value> news');
+    cy.get('[data-cy=send-check-render\\.skip]').should('have.attr', 'data-level', 'warn')
+      .and('contain', 'the body, line 1')
+      .and('contain', 'follower');
+    // No quota is set in the test app: the usage only, as information.
+    cy.get('[data-cy=send-check-quota\\.unknown]').should('have.attr', 'data-level', 'info')
+      .and('contain', 'No sending quota is set');
+    cy.get('[data-cy=send-ok]').should('not.be.disabled');
+
+    // It goes out: the person whose mail cannot be made is skipped, and the page says so.
+    cy.get('[data-cy=send-ok]').click();
+    cy.location('pathname').should('match', /\/admin\/campaigns$/);
+    const finished = (tries = 30) => cy.request(`/api/campaigns/${attrCamp}`).then(({ body }) => {
+      if ((body.data.status !== 'finished' || !body.data.send_skips) && tries > 0) {
+        cy.wait(1000);
+        return finished(tries - 1);
+      }
+      return body.data;
+    });
+    finished().then((c) => {
+      expect(c.status).to.equal('finished');
+      expect(c.sent).to.equal(2);
+      expect(c.send_skips.render).to.equal(1);
+      expect(c.send_skips.total).to.equal(1);
+      expect(c.send_skips.minimum).to.equal(false);
+      expect(JSON.stringify(c.send_skips)).not.to.contain('attr-b');
+    });
+    cy.visit(`/admin/campaigns/${attrCamp}`);
+    cy.get('[data-cy=send-skips]').within(() => {
+      cy.get('[data-cy=send-skips-title]').should('have.text', 'Skipped while sending: 1');
+      cy.get('[data-cy=send-skips-row]').should('have.length', 1).first()
+        .should('contain', 'Mail not made: 1').and('contain', 'gt').and('contain', 'the body, line 1');
+    });
+  });
+
+  it('shows a running count on the page of a paused campaign, and the skipped line in the window', () => {
+    const skips = {
+      render: 0, send: 212, total: 212, minimum: true, last_at: '2026-12-18T04:20:00Z',
+      reasons: [{ kind: 'send', code: 454, text: 'Daily message quota exceeded', n: 212 }],
+    };
+    cy.intercept('GET', `/api/campaigns/${attrCamp}`, (req) => {
+      req.continue((res) => { res.body.data.status = 'paused'; res.body.data.send_skips = skips; });
+    });
+    cy.visit(`/admin/campaigns/${attrCamp}`);
+    cy.get('[data-cy=send-skips]').should('contain', 'Skipped while sending: at least 212')
+      .and('contain', 'confirmed so far')
+      .and('contain', 'Refused by the mail server: 212')
+      .and('contain', '454 Daily message quota exceeded')
+      .and('contain', 'A run left no record');
+
+    // The resume window's line, as the server gives it for a paused campaign.
+    cy.intercept('GET', preflight, (req) => {
+      req.continue((res) => {
+        res.body.data.checks.push({
+          key: 'skips.recorded', level: 'info', params: { n: 1212, render: 1000, send: 212, minimum: false },
+        });
+      });
+    }).as('pf');
+    cy.visit('/admin/campaigns');
+    cy.contains('tbody tr', `Attr plain ${s127}`).find('[data-cy=btn-start]').click();
+    cy.wait('@pf');
+    ready();
+    cy.get('[data-cy=send-check-skips\\.recorded]').should('have.attr', 'data-level', 'info')
+      .and('contain', 'So far this campaign skipped 1,212 recipients')
+      .and('contain', 'Mail not made: 1,000, Refused by the mail server: 212');
+    cy.get('[data-cy=send-cancel]').click();
+  });
+});

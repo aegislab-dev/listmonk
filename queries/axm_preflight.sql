@@ -2,7 +2,8 @@
 --
 -- The eligibility rule below is COPIED from next-campaigns (the to_send count and the
 -- dynamic counts) and from the batch queries next-campaign-subscribers and
--- next-campaign-subscribers-dynamic. If one of those changes, change these two the same way.
+-- next-campaign-subscribers-dynamic. If one of those changes, change these the same way
+-- (axm-preflight-audience, axm-preflight-sample, and axm-preflight-empty-attribs of LST-127).
 -- cmd/axm_preflight_db_test.go compares them with what a running campaign really reaches.
 --
 --   * An optin campaign reaches only 'unconfirmed' subscribers of double opt-in lists
@@ -119,6 +120,173 @@ FROM c CROSS JOIN totals CROSS JOIN campLists cl
 LEFT JOIN counts per ON per.list_id = cl.list_id
 ORDER BY cl.name, cl.list_id;
 
+-- name: axm-preflight-empty-attribs
+-- AXM (LST-127). Of the people campaign $1 will send to, how many have nothing in each of the
+-- attribute paths $4 to $13 (each a path of keys, NULL when not used), and in any of them.
+-- The people are those the window counts as "will send", by the rule of axm-preflight-audience
+-- (keep the two the same) written for speed. A person with an eligible membership of a regular
+-- list (not blocklisted) or a member of a dynamic list (not for opt-in campaigns), with $3 (resume)
+-- after the checkpoint $2 and without a send record or a recent exclusion, else all less the
+-- recent exclusions. A follow-up's people that a check would hold now (list $14, 0 when none, $15
+-- individual tracking) are left out as the window leaves them out. total is how many were counted,
+-- which the caller compares with the window's count. Empty is what axm_filter_match calls empty
+-- (missing, null, []) and a text of blanks only, read at any depth with #> (axm_filter_match reads
+-- top-level keys only). Each person is read once, the lists through hashed lookups (a join per
+-- person and a subquery per path took 30 seconds at 400,000 people).
+WITH c AS (
+    SELECT id, type FROM campaigns WHERE id = $1
+),
+campLists AS (
+    SELECT cl.list_id, l.optin,
+        COALESCE(l.axm_filter IS NOT NULL, false) AS is_dynamic, l.id IS NOT NULL AS live
+    FROM c JOIN campaign_lists cl ON cl.campaign_id = c.id
+    LEFT JOIN lists l ON l.id = cl.list_id
+),
+people AS MATERIALIZED (
+    SELECT s.id, s.attribs FROM subscribers s
+    WHERE (s.status != 'blocklisted' AND s.id IN (
+            SELECT sl.subscriber_id FROM c, campLists cl
+            JOIN subscriber_lists sl ON sl.list_id = cl.list_id
+            WHERE cl.live AND NOT cl.is_dynamic AND CASE
+                WHEN c.type = 'optin' THEN sl.status = 'unconfirmed' AND cl.optin = 'double'
+                WHEN cl.optin = 'double' THEN sl.status = 'confirmed'
+                ELSE sl.status != 'unsubscribed'
+            END))
+        OR s.id IN (
+            SELECT m.subscriber_id FROM c, campLists cl
+            CROSS JOIN LATERAL axm_dynamic_list_members(cl.list_id) m
+            WHERE cl.live AND cl.is_dynamic AND c.type != 'optin')
+),
+recent_rule AS MATERIALIZED (
+    SELECT axm_recent_rule_on($1) AS enabled
+),
+held AS (
+    SELECT h.subscriber_id AS id
+    FROM recent_rule CROSS JOIN axm_campaign_recent_holds h
+    WHERE recent_rule.enabled AND h.campaign_id = $1
+),
+fresh AS (
+    SELECT r.subscriber_id AS id
+    FROM recent_rule
+    CROSS JOIN LATERAL axm_recent_received($1, ARRAY(
+        SELECT id FROM people WHERE NOT $3::BOOLEAN OR id > $2
+    )) r
+    WHERE recent_rule.enabled
+        AND NOT EXISTS (SELECT 1 FROM held h WHERE h.id = r.subscriber_id)
+),
+recent_out AS (
+    SELECT id FROM fresh
+    UNION
+    SELECT id FROM held
+),
+pending_exclusions AS (
+    SELECT subscriber_id AS id FROM axm_campaign_sends WHERE campaign_id = $1 AND subscriber_id > $2
+    UNION
+    SELECT subscriber_id FROM axm_campaign_followup_claims WHERE campaign_id = $1 AND subscriber_id > $2 AND sent
+    UNION
+    SELECT id FROM recent_out WHERE id > $2
+),
+followup_held AS (
+    SELECT j.subscriber_id AS id FROM axm_followup_judge($1, NULL, $15::BOOLEAN) j
+    WHERE $14::INT > 0 AND j.reason NOT IN (0, 1)
+        AND CASE WHEN j.optin = 'double' THEN j.sub_status = 'confirmed' ELSE j.sub_status != 'unsubscribed' END
+),
+recips AS (
+    SELECT p.id, p.attribs FROM people p
+    WHERE $3::BOOLEAN AND p.id > $2 AND p.id NOT IN (SELECT id FROM pending_exclusions)
+    UNION ALL
+    SELECT p.id, p.attribs FROM people p
+    WHERE NOT $3::BOOLEAN AND p.id NOT IN (SELECT id FROM recent_out)
+),
+flags AS (
+    SELECT x.* FROM recips p
+    CROSS JOIN LATERAL (SELECT
+        p.attribs #> $4::TEXT[] AS v1,
+        p.attribs #> $5::TEXT[] AS v2,
+        p.attribs #> $6::TEXT[] AS v3,
+        p.attribs #> $7::TEXT[] AS v4,
+        p.attribs #> $8::TEXT[] AS v5,
+        p.attribs #> $9::TEXT[] AS v6,
+        p.attribs #> $10::TEXT[] AS v7,
+        p.attribs #> $11::TEXT[] AS v8,
+        p.attribs #> $12::TEXT[] AS v9,
+        p.attribs #> $13::TEXT[] AS v10 OFFSET 0) v
+    CROSS JOIN LATERAL (SELECT
+        $4::TEXT[] IS NOT NULL AND (v.v1 IS NULL OR v.v1 = 'null'::JSONB OR v.v1 = '[]'::JSONB
+            OR (JSONB_TYPEOF(v.v1) = 'string' AND BTRIM(v.v1 #>> '{}', E' \t\r\n') = '')) AS e1,
+        $5::TEXT[] IS NOT NULL AND (v.v2 IS NULL OR v.v2 = 'null'::JSONB OR v.v2 = '[]'::JSONB
+            OR (JSONB_TYPEOF(v.v2) = 'string' AND BTRIM(v.v2 #>> '{}', E' \t\r\n') = '')) AS e2,
+        $6::TEXT[] IS NOT NULL AND (v.v3 IS NULL OR v.v3 = 'null'::JSONB OR v.v3 = '[]'::JSONB
+            OR (JSONB_TYPEOF(v.v3) = 'string' AND BTRIM(v.v3 #>> '{}', E' \t\r\n') = '')) AS e3,
+        $7::TEXT[] IS NOT NULL AND (v.v4 IS NULL OR v.v4 = 'null'::JSONB OR v.v4 = '[]'::JSONB
+            OR (JSONB_TYPEOF(v.v4) = 'string' AND BTRIM(v.v4 #>> '{}', E' \t\r\n') = '')) AS e4,
+        $8::TEXT[] IS NOT NULL AND (v.v5 IS NULL OR v.v5 = 'null'::JSONB OR v.v5 = '[]'::JSONB
+            OR (JSONB_TYPEOF(v.v5) = 'string' AND BTRIM(v.v5 #>> '{}', E' \t\r\n') = '')) AS e5,
+        $9::TEXT[] IS NOT NULL AND (v.v6 IS NULL OR v.v6 = 'null'::JSONB OR v.v6 = '[]'::JSONB
+            OR (JSONB_TYPEOF(v.v6) = 'string' AND BTRIM(v.v6 #>> '{}', E' \t\r\n') = '')) AS e6,
+        $10::TEXT[] IS NOT NULL AND (v.v7 IS NULL OR v.v7 = 'null'::JSONB OR v.v7 = '[]'::JSONB
+            OR (JSONB_TYPEOF(v.v7) = 'string' AND BTRIM(v.v7 #>> '{}', E' \t\r\n') = '')) AS e7,
+        $11::TEXT[] IS NOT NULL AND (v.v8 IS NULL OR v.v8 = 'null'::JSONB OR v.v8 = '[]'::JSONB
+            OR (JSONB_TYPEOF(v.v8) = 'string' AND BTRIM(v.v8 #>> '{}', E' \t\r\n') = '')) AS e8,
+        $12::TEXT[] IS NOT NULL AND (v.v9 IS NULL OR v.v9 = 'null'::JSONB OR v.v9 = '[]'::JSONB
+            OR (JSONB_TYPEOF(v.v9) = 'string' AND BTRIM(v.v9 #>> '{}', E' \t\r\n') = '')) AS e9,
+        $13::TEXT[] IS NOT NULL AND (v.v10 IS NULL OR v.v10 = 'null'::JSONB OR v.v10 = '[]'::JSONB
+            OR (JSONB_TYPEOF(v.v10) = 'string' AND BTRIM(v.v10 #>> '{}', E' \t\r\n') = '')) AS e10 OFFSET 0) x
+    WHERE p.id NOT IN (SELECT id FROM followup_held)
+)
+SELECT COUNT(*) AS total,
+    COUNT(*) FILTER (WHERE e1 OR e2 OR e3 OR e4 OR e5 OR e6 OR e7 OR e8 OR e9 OR e10) AS any_empty,
+    ARRAY[COUNT(*) FILTER (WHERE e1), COUNT(*) FILTER (WHERE e2), COUNT(*) FILTER (WHERE e3), COUNT(*) FILTER (WHERE e4), COUNT(*) FILTER (WHERE e5), COUNT(*) FILTER (WHERE e6), COUNT(*) FILTER (WHERE e7), COUNT(*) FILTER (WHERE e8), COUNT(*) FILTER (WHERE e9), COUNT(*) FILTER (WHERE e10)] AS per_key
+FROM flags;
+
+-- name: axm-send-quota-usage
+-- AXM (LST-127). How many campaign mails the send ledger holds in the 24 hours before $1 (the
+-- moving window SES counts in). Both senders (listmonk and Cairn) write the ledger. Test sends,
+-- transactional and system mails are not in it.
+SELECT COUNT(*) FROM axm_campaign_sends WHERE sent_at > $1::TIMESTAMPTZ - INTERVAL '24 hours' AND sent_at <= $1::TIMESTAMPTZ;
+
+-- name: axm-send-quota-others
+-- AXM (LST-127). The other campaigns that are being sent now, campaign $1 left out, as counts only.
+-- running and running_left are the ones listmonk sends and what they have left (to_send less sent).
+-- cairn are the ones the Cairn sender holds (paused with the tag $2, started), which do not fill
+-- to_send while they send; their ids go to axm-send-quota-left. scheduled are the campaigns
+-- scheduled in listmonk within 24 hours either side of $3, also as ids for axm-send-quota-left.
+SELECT
+    (SELECT COUNT(*) FROM campaigns WHERE id <> $1 AND status = 'running') AS running,
+    (SELECT COALESCE(SUM(GREATEST(to_send - sent, 0)), 0) FROM campaigns WHERE id <> $1 AND status = 'running') AS running_left,
+    ARRAY(SELECT id FROM campaigns WHERE id <> $1 AND status = 'paused' AND started_at IS NOT NULL
+        AND $2::TEXT = ANY(tags) ORDER BY id) AS cairn,
+    ARRAY(SELECT id FROM campaigns WHERE id <> $1 AND status = 'scheduled' AND send_at IS NOT NULL
+        AND send_at > $3::TIMESTAMPTZ - INTERVAL '24 hours' AND send_at < $3::TIMESTAMPTZ + INTERVAL '24 hours'
+        AND NOT ($2::TEXT = ANY(COALESCE(tags, '{}'))) ORDER BY id) AS scheduled;
+
+-- name: axm-send-quota-left
+-- AXM (LST-127). How many people the campaigns $1 still have to send to, all together: for each
+-- campaign the people it would reach by the sender's rule (as axm-preflight-audience, opt-in
+-- campaigns only the unconfirmed of double opt-in lists, dynamic lists for regular campaigns),
+-- each once, less those with a send record of that campaign. Exclusions by the recent-send rule
+-- and follow-up holds are not taken off (a little more than will go). One pass over the
+-- subscribers per campaign with hashed lookups (about 0.4 seconds per 400,000 people).
+SELECT COALESCE(SUM(x.n), 0) FROM campaigns c
+CROSS JOIN LATERAL (
+    SELECT COUNT(*) AS n FROM subscribers s
+    WHERE ((s.status != 'blocklisted' AND s.id IN (
+            SELECT sl.subscriber_id FROM campaign_lists cl
+            JOIN lists l ON l.id = cl.list_id AND l.axm_filter IS NULL
+            JOIN subscriber_lists sl ON sl.list_id = l.id
+            WHERE cl.campaign_id = c.id AND CASE
+                WHEN c.type = 'optin' THEN sl.status = 'unconfirmed' AND l.optin = 'double'
+                WHEN l.optin = 'double' THEN sl.status = 'confirmed'
+                ELSE sl.status != 'unsubscribed'
+            END))
+        OR s.id IN (
+            SELECT m.subscriber_id FROM campaign_lists cl
+            JOIN lists l ON l.id = cl.list_id AND l.axm_filter IS NOT NULL
+            CROSS JOIN LATERAL axm_dynamic_list_members(l.id) m
+            WHERE cl.campaign_id = c.id AND c.type != 'optin'))
+        AND s.id NOT IN (SELECT x.subscriber_id FROM axm_campaign_sends x WHERE x.campaign_id = c.id)
+) x
+WHERE c.id = ANY($1::INT[]);
 -- name: axm-preflight-has-recipient
 -- For a regular campaign during a scheduled save, only ask if the edited lists
 -- include anyone it can still send to. $2 is its checkpoint, $3 its active

@@ -222,6 +222,8 @@ func TestPreflightAudienceMatchesSend(t *testing.T) {
 					t.Fatalf("list %+v, want count %d", l, want)
 				}
 			}
+			// LST-127: the empty attributes are counted over the same people.
+			wantEmptyAttribsOver(t, e.core, camp, 0, false, aud.Total)
 			// What the sender reaches is what the confirmation said.
 			ids, toSend := e.reach(camp, 0)
 			if len(ids) != aud.Total || toSend != aud.Total {
@@ -1080,6 +1082,43 @@ func TestPreflightSpeed(t *testing.T) {
 			if n == 400000 && elapsed > time.Second {
 				t.Errorf("preflight %s run %d exceeded 1s", c.name, i)
 			}
+		}
+	}
+
+	// LST-127: the empty attributes of three paths over the same people, and the quota read (the
+	// ledger holds the resumed campaign's records, all of the last 24 hours).
+	e.db.MustExec(`UPDATE subscribers SET attribs = attribs || jsonb_build_object('company', CASE WHEN id % 5 = 0 THEN '' ELSE 'Acme' END,
+		'org', jsonb_build_object('size', id % 7)) WHERE id % 2 = 0`)
+	e.db.MustExec(`ANALYZE subscribers`)
+	paths := [][]string{{"company"}, {"follower"}, {"org", "size"}}
+	for _, c := range cases {
+		for i := 1; i <= runs; i++ {
+			start := time.Now()
+			got, err := e.core.CountEmptyAttribs(ctx, c.id, c.after, c.after > 0, paths, 10*time.Second)
+			elapsed := time.Since(start)
+			willSend := want[c.id].Total - want[c.id].Recent
+			if c.after > 0 {
+				willSend = want[c.id].Remaining
+			}
+			if err != nil || got.Total != willSend {
+				t.Fatalf("empty attributes %s: %+v, will send %d: %v", c.name, got, willSend, err)
+			}
+			t.Logf("attribs   %-26s run %d: %8s  total %d any %d per key %v", c.name, i, elapsed.Round(time.Millisecond), got.Total, got.AnyEmpty, got.PerKey)
+			if n == 400000 && elapsed > 2*time.Second {
+				t.Errorf("empty attributes %s run %d exceeded 2s", c.name, i)
+			}
+		}
+	}
+	for i := 1; i <= runs; i++ {
+		start := time.Now()
+		use, err := e.core.SendQuotaUse(ctx, one, time.Now(), 10*time.Second)
+		elapsed := time.Since(start)
+		if err != nil || use.Used != n/2+n/10 {
+			t.Fatalf("quota: %+v: %v", use, err)
+		}
+		t.Logf("quota     run %d: %8s  used %d", i, elapsed.Round(time.Millisecond), use.Used)
+		if n == 400000 && elapsed > time.Second {
+			t.Errorf("quota run %d exceeded 1s", i)
 		}
 	}
 

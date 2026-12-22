@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -474,6 +475,23 @@ func (s *store) BlockCampaignForSize(b manager.MessageSizeBlock) (bool, error) {
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// RecordSendSkips records, as the system, the people a run of campaign c skipped (AXM, LST-127).
+// The reasons hold no value of a subscriber; their texts are scrubbed of addresses all the same.
+func (s *store) RecordSendSkips(c *models.Campaign, r manager.SendSkips) error {
+	for i := range r.Reasons {
+		r.Reasons[i].Header = cutName(scrubAuditText(r.Reasons[i].Header))
+		r.Reasons[i].Func = cutName(scrubAuditText(r.Reasons[i].Func))
+		r.Reasons[i].Text = scrubAuditText(r.Reasons[i].Text)
+	}
+	reasons, err := json.Marshal(r.Reasons)
+	if err != nil {
+		return err
+	}
+	_, err = s.queries.AxmRecordSendSkips.Exec(c.ID, cutName(scrubAuditText(c.Name)), r.Render+r.Send, r.Run, r.Final,
+		r.Render, r.Send, string(reasons), auditCampaignSendSkips)
+	return err
 }
 
 // CreateLink registers a URL with a UUID for tracking clicks and returns the UUID.

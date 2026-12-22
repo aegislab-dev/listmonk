@@ -97,6 +97,9 @@ type preflightResponse struct {
 	CurrentSize   *sizeView      `json:"current_size"`
 	SizeError     string         `json:"size_error,omitempty"`
 	LastSizeBlock *sizeBlockView `json:"last_size_block"`
+
+	// AXM (LST-127): the people the campaign's send passed over so far (null when none were recorded).
+	SendSkips *models.SendSkips `json:"send_skips"`
 }
 
 // recentFacts is what the window says about the campaign's recent-send rule: whether it is on, its
@@ -159,6 +162,12 @@ type preflightFacts struct {
 
 	// Cairn: the Cairn sender sends the campaign (LST-123). Nothing is started here.
 	Cairn bool
+
+	// AXM (LST-127): the attributes the mail reads, the sending quota (nil: not an e-mail send or
+	// not read) and the people the campaign's send passed over so far (resume only).
+	Attribs *attribFacts
+	Quota   *quotaFacts
+	Skips   *models.SendSkips
 
 	RecentEnabled        bool
 	RecentLocked         bool
@@ -301,6 +310,9 @@ func preflightChecks(f preflightFacts) []models.PreflightCheck {
 		}
 	}
 
+	// AXM (LST-127): what the mail reads of the subscriber's attributes.
+	out = append(out, attribChecks(f.Attribs)...)
+
 	// Every mail also goes to the Cc and Bcc addresses: they get one copy per recipient, and
 	// the count of people in the title does not hold them (LST-48 review).
 	if len(f.Copies) > 0 {
@@ -328,6 +340,13 @@ func preflightChecks(f preflightFacts) []models.PreflightCheck {
 			"fresh": f.RecentFresh,
 		})
 	}
+
+	// AXM (LST-127): the people the send passed over so far, then the sending quota.
+	if f.Skips != nil && f.Mode == models.PreflightModeResume {
+		add("skips.recorded", models.PreflightInfo, map[string]any{"n": f.Skips.Total, "render": f.Skips.Render,
+			"send": f.Skips.Send, "minimum": f.Skips.Minimum})
+	}
+	out = append(out, quotaChecks(f.Quota)...)
 	return out
 }
 
@@ -426,6 +445,17 @@ func (a *App) GetCampaignPreflight(c echo.Context) error {
 	hasSendHistory := camp.Type == models.CampaignTypeRegular &&
 		(camp.StartedAt.Valid || camp.LastSubscriberID > 0 || camp.Sent > 0 || camp.LegacySendHistory)
 	countRemaining := mode == models.PreflightModeResume || mode == models.PreflightModeScheduled || hasSendHistory
+	// AXM (LST-127): the empty attributes and the quota are counted beside the audience.
+	attribs := a.startAttribCount(ctx, &camp, camp.LastSubscriberID, countRemaining)
+	isEmail := camp.Messenger == "email" || strings.HasPrefix(camp.Messenger, "email-")
+	var quota *quotaRead
+	if isEmail {
+		var sendAt *time.Time
+		if camp.SendAt.Valid {
+			sendAt = &camp.SendAt.Time
+		}
+		quota = a.startQuota(ctx, id, sendAt)
+	}
 	lists, aud, err := a.core.GetPreflightAudience(ctx, id, camp.LastSubscriberID, countRemaining)
 	if err != nil {
 		return err
@@ -606,13 +636,25 @@ func (a *App) GetCampaignPreflight(c echo.Context) error {
 	if countRemaining {
 		willSend = aud.Remaining
 	}
+
+	// AXM (LST-127): the attribute lines, the quota and what the send passed over so far.
+	facts.Attribs = a.preflightAttribs(ctx, attribs, &sendCamp, statuses, sample, willSend)
+	if quota != nil {
+		facts.Quota = a.preflightQuota(ctx, quota, id, willSend*(1+len(facts.Copies)))
+	}
+	var skips *models.SendSkips
+	if mode == models.PreflightModeResume || mode == models.PreflightModeScheduled {
+		skips = a.sendSkips(id, camp.UUID, camp.Status)
+		facts.Skips = skips
+	}
+
 	out := preflightResponse{
 		UpdatedAt: camp.UpdatedAt, Status: camp.Status, Type: camp.Type, Name: camp.Name,
 		Subject: subject, SubjectRendered: subjectNote == "rendered", SubjectNote: subjectNote, Varies: sortedKeys(varies), Copies: copies, CopyLists: map[string]string{"cc": kindAddresses(camp.Messenger, server, env.Headers, "Cc"), "bcc": kindAddresses(camp.Messenger, server, env.Headers, "Bcc")}, SenderPerSubscriber: senderPerSubscriber, Messenger: camp.Messenger, Mode: mode, Resumed: resumed,
 		FromEmail: from, ReplyTo: replyTo, SendAt: camp.SendAt,
 		Lists: lists, Recipients: aud.Total, WillSend: willSend, Recent: recent, Overlap: aud.Multi, Excluded: aud.Excluded, Remaining: aud.Remaining,
 		Sent: sent, SentIsMinimum: sentIsMinimum, ToSend: camp.ToSend, AsOf: aud.AsOf,
-		Checks: preflightChecks(facts),
+		Checks: preflightChecks(facts), SendSkips: skips,
 	}
 	if tz, ok := camp.Attribs["axm_send_tz"].(string); ok {
 		out.SendTZ = tz

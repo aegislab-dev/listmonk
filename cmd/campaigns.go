@@ -158,10 +158,12 @@ func (a *App) GetCampaign(c echo.Context) error {
 	// AXM (LST-126): the last time the sender stopped the campaign for the size of its mail, with
 	// the size and the limit of that moment (null when there is none). The permission above is the
 	// one that reads it.
+	// AXM (LST-127): and the people its send passed over (null when none were recorded).
 	return c.JSON(http.StatusOK, okResp{struct {
 		models.Campaign
-		LastSizeBlock *sizeBlockView `json:"last_size_block"`
-	}{out, a.lastSizeBlock(id, out.UUID)}})
+		LastSizeBlock *sizeBlockView    `json:"last_size_block"`
+		SendSkips     *models.SendSkips `json:"send_skips"`
+	}{out, a.lastSizeBlock(id, out.UUID), a.sendSkips(id, out.UUID, out.Status)}})
 }
 
 // PreviewCampaign renders the HTML preview of a campaign body.
@@ -513,10 +515,12 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 	}
 	// AXM (LST-126): the editor shows the answer of the save as the campaign; it keeps the last size
 	// block as the GET gives it.
+	// AXM (LST-127): and the people its send passed over (null when none were recorded).
 	return c.JSON(http.StatusOK, okResp{struct {
 		models.Campaign
-		LastSizeBlock *sizeBlockView `json:"last_size_block"`
-	}{out, a.lastSizeBlock(id, out.UUID)}})
+		LastSizeBlock *sizeBlockView    `json:"last_size_block"`
+		SendSkips     *models.SendSkips `json:"send_skips"`
+	}{out, a.lastSizeBlock(id, out.UUID), a.sendSkips(id, out.UUID, out.Status)}})
 }
 
 // UpdateCampaignStatus handles campaign status modification.

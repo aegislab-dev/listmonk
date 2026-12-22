@@ -36,6 +36,11 @@ type pipe struct {
 	saveMut sync.Mutex
 	saved   int
 
+	// AXM (LST-127): the people the send passes over without a mail (see axm_send_skips.go).
+	// skipMu guards skips.rendered and skips.causes; saveMut the rest.
+	skipMu sync.Mutex
+	skips  pipeSkips
+
 	// AXM (LST-126): the size of the first message that was over the limit, and when it was
 	// found. The reader loop stops there and cleanup() pauses the campaign for it.
 	sizeBlock *MessageSize
@@ -97,6 +102,7 @@ func (m *Manager) newPipe(c *models.Campaign) (*pipe, error) {
 		prog:        newProgress(c.LastSubscriberID),
 		alreadySent: alreadySent,
 		saved:       c.LastSubscriberID,
+		skips:       pipeSkips{run: newRunID(), lastWrite: time.Now()},
 	}
 
 	// Increment the waitgroup so that Wait() blocks immediately. This is necessary
@@ -180,6 +186,8 @@ func (p *pipe) NextSubscribers() (bool, error) {
 		}
 		if err != nil {
 			p.m.log.Printf("error rendering message (%s) (%s): %v", p.camp.Name, s.Email, err)
+			// AXM (LST-127): counted once the campaign will not read this subscriber again.
+			p.noteRenderSkip(s.ID, err)
 			continue
 		}
 
@@ -333,6 +341,13 @@ func (m *Manager) sentAfterCheckpoint(c *models.Campaign) (map[int]struct{}, err
 // Manager.Close() all go through it, so no count is written twice and the checkpoint
 // in the store never moves back.
 func (p *pipe) saveProgress() {
+	p.save(skipWriteIfDue)
+}
+
+// save is saveProgress that records the skipped people as skips says (AXM, LST-127): once the
+// checkpoint is in the store, the skips at or below it are confirmed, as the next run reads after
+// it. The checkpoint goes first so that a crash in between counts fewer, never twice.
+func (p *pipe) save(skips int) {
 	p.saveMut.Lock()
 	defer p.saveMut.Unlock()
 
@@ -340,21 +355,31 @@ func (p *pipe) saveProgress() {
 		checkpoint = p.prog.get()
 		sent       = p.sent.Swap(0)
 	)
-	if sent == 0 && checkpoint == p.saved {
-		return
+	if sent != 0 || checkpoint != p.saved {
+		// The store leaves last_subscriber_id alone when it is given 0.
+		lastID := 0
+		if checkpoint != p.saved {
+			lastID = checkpoint
+		}
+		if err := p.m.store.UpdateCampaignCounts(p.camp.ID, 0, int(sent), lastID); err != nil {
+			p.sent.Add(sent)
+			p.m.log.Printf("error updating campaign counts (%s): %v", p.camp.Name, err)
+		} else {
+			p.saved = checkpoint
+		}
 	}
 
-	// The store leaves last_subscriber_id alone when it is given 0.
-	lastID := 0
-	if checkpoint != p.saved {
-		lastID = checkpoint
-	}
-	if err := p.m.store.UpdateCampaignCounts(p.camp.ID, 0, int(sent), lastID); err != nil {
-		p.sent.Add(sent)
-		p.m.log.Printf("error updating campaign counts (%s): %v", p.camp.Name, err)
-		return
-	}
-	p.saved = checkpoint
+	p.confirmSkips(p.saved, false)
+	p.writeSkips(skips)
+}
+
+// endSkips records the rest of this run's skips when the run ends (AXM, LST-127). finished: the
+// campaign was finished, so everyone it skipped is confirmed, above the checkpoint too.
+func (p *pipe) endSkips(finished bool) {
+	p.saveMut.Lock()
+	defer p.saveMut.Unlock()
+	p.confirmSkips(p.saved, finished)
+	p.writeSkips(skipWriteFinal)
 }
 
 // logSendRecords logs, for a campaign that just finished, how many send records it has
@@ -394,7 +419,12 @@ func (p *pipe) cleanup() {
 	// AXM (LST-20): and its checkpoint, which only covers subscribers the campaign is
 	// done with. Upstream wrote the highest subscriber ID that was sent, and nothing
 	// when no message had gone out, which left the read-ahead position in the DB.
-	p.saveProgress()
+	p.save(skipWriteNone)
+
+	// AXM (LST-127): whichever way the run ends, the people it skipped are recorded, before the
+	// pipe is let go (this runs before the deferred delete above).
+	finished := false
+	defer func() { p.endSkips(finished) }()
 
 	// AXM (LST-126): a message was over the size limit. The campaign is paused for it, whatever
 	// the error count, and the total and the limit are recorded.
@@ -449,6 +479,7 @@ func (p *pipe) cleanup() {
 			p.m.log.Printf("error finishing campaign (%s): %v", p.camp.Name, err)
 		} else {
 			p.m.log.Printf("campaign (%s) finished", p.camp.Name)
+			finished = true
 		}
 
 		// Off this goroutine: cleanup must not take longer because of it.

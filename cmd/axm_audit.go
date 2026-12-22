@@ -55,6 +55,8 @@ const (
 	auditCampaignTest       = "campaign.test"
 	auditCampaignFollowup   = "campaign.followup"
 	auditCampaignFollowupCk = models.AuditActionFollowupCheck
+	// AXM (LST-127): written by the sender (queries/axm_send_skips.sql reads it by this name).
+	auditCampaignSendSkips = "campaign.send_skips"
 
 	auditRoleCreate     = "role.create"
 	auditRoleUpdate     = "role.update"

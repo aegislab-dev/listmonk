@@ -1128,11 +1128,14 @@ func TestFollowupPreflightLeavesOutWhoWouldBeHeld(t *testing.T) {
 		}
 		var out struct {
 			Recipients int                     `json:"recipients"`
+			WillSend   int                     `json:"will_send"`
 			Checks     []models.PreflightCheck `json:"checks"`
 		}
 		if err := json.Unmarshal(data, &out); err != nil {
 			t.Fatal(err)
 		}
+		// LST-127: the empty attributes are counted over the same people, the held left out.
+		wantEmptyAttribsOver(t, e.a.core, camp, 0, false, out.WillSend)
 		for _, c := range out.Checks {
 			if c.Key == "recipients.zero" {
 				zero = c.Level

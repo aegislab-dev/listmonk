@@ -217,41 +217,9 @@
 import Vue from 'vue';
 import dayjs from 'dayjs';
 import {
-  richParts, sendConfirmModel, sendProgress, sizeMB, untilKey,
+  fingerprint, richParts, sendConfirmModel, sendProgress, sizeMB, untilKey,
 } from '../send-confirm';
 import { splitAttribs, TZ_ATTRIB } from '../schedule-time';
-
-// What a reading of the checks shows, to tell whether a new reading differs from the one on
-// screen. Not the times of the reading itself, nor the passed send time that the window adds
-// on its own a few seconds early.
-// A part of the envelope that varies between mails (a subject with the campaign's change time,
-// Date) is rendered anew at each reading: its value is not compared, only that it varies (LST-48
-// review: such a subject never sent). Only those parts, Cc and Bcc apart: a fixed Bcc beside a
-// varying subject or Cc is still compared (LST-48 review: a changed SMTP Bcc went out unseen).
-const fingerprint = (pf) => {
-  const v = new Set(pf.varies || []);
-  const keep = (part, value) => (v.has(part) ? null : value);
-  const progress = pf.mode === 'resume' ? [pf.sent, pf.sentIsMinimum, pf.toSend] : null;
-  return JSON.stringify([
-    pf.mode, pf.sendAt, pf.sendTz, pf.subjectNote, [...v].sort(), pf.senderPerSubscriber,
-    keep('subject', pf.subject), keep('from', pf.fromEmail), keep('reply_to', pf.replyTo),
-    // Each header's own list: the merged list drops an address of the Bcc that the Cc also has.
-    keep('cc', (pf.copyLists || {}).cc), keep('bcc', (pf.copyLists || {}).bcc),
-    pf.recipients, pf.remaining, pf.willSend, pf.recent, progress,
-    (pf.lists || []).map((l) => [l.id, l.name, l.count, l.deleted]),
-    (pf.checks || []).filter((c) => c.key !== 'schedule.past')
-      .map((c) => {
-        // The addresses are compared above, kind by kind; the line itself by its count.
-        if (c.key === 'mail.copies') return [c.key, c.level, v.has('cc') || v.has('bcc') ? null : c.params];
-        if (c.key === 'from.placeholder') return [c.key, c.level, keep('from', c.params)];
-        return [c.key, c.level, c.params];
-      }),
-    pf.tracking ? [pf.tracking.state, pf.tracking.view, pf.tracking.links && pf.tracking.links.untracked] : null,
-    pf.trackingError || '',
-    // LST-126: whether the mail is over the limit now (the size itself is in the check's line).
-    pf.currentSize ? !!pf.currentSize.exceeded : null, !!pf.sizeError,
-  ]);
-};
 
 // Seconds before the send time that the window already says it has passed.
 const PAST_MARGIN = 3000;
@@ -318,7 +286,9 @@ export default Vue.extend({
     lang() { return (this.$store.state.serverConfig || {}).lang || 'ko'; },
 
     model() {
-      return this.pf ? sendConfirmModel(this.pf, { tz: this.zone, lang: this.lang, now: this.now }) : null;
+      return this.pf ? sendConfirmModel(this.pf, {
+        tz: this.zone, lang: this.lang, now: this.now, tr: { t: (k, p) => this.$t(k, p), te: (k) => this.$te(k) },
+      }) : null;
     },
 
     until() { return this.model && this.model.until ? untilKey(this.model.until) : null; },

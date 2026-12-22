@@ -62,7 +62,8 @@ func (m *CampaignMessage) render() error {
 	// Render the subject if it's a template.
 	if m.Campaign.SubjectTpl != nil {
 		if err := m.Campaign.SubjectTpl.ExecuteTemplate(&out, models.ContentTpl, m); err != nil {
-			return err
+			// AXM (LST-127): which part failed, with the same text.
+			return &RenderError{Part: AttribPartSubject, Err: err}
 		}
 		m.subject = out.String()
 		out.Reset()
@@ -70,7 +71,7 @@ func (m *CampaignMessage) render() error {
 
 	// Compile the main template.
 	if err := m.Campaign.Tpl.ExecuteTemplate(&out, models.BaseTpl, m); err != nil {
-		return err
+		return &RenderError{Part: AttribPartBody, Err: err}
 	}
 	m.body = out.Bytes()
 
@@ -79,7 +80,7 @@ func (m *CampaignMessage) render() error {
 		if m.Campaign.AltBodyTpl != nil {
 			b := bytes.Buffer{}
 			if err := m.Campaign.AltBodyTpl.ExecuteTemplate(&b, models.ContentTpl, m); err != nil {
-				return err
+				return &RenderError{Part: AttribPartAltBody, Err: err}
 			}
 			m.altBody = b.Bytes()
 		} else {
@@ -103,7 +104,7 @@ func (m *CampaignMessage) render() error {
 				}
 				hdrOut.Reset()
 				if err := tpl.ExecuteTemplate(&hdrOut, models.ContentTpl, m); err != nil {
-					return fmt.Errorf("error rendering header %q: %v", hdr, err)
+					return &RenderError{Part: AttribPartHeader, Header: hdr, Err: fmt.Errorf("error rendering header %q: %v", hdr, err)}
 				}
 				m.headers[i][hdr] = hdrOut.String()
 			}
